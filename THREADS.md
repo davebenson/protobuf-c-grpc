@@ -65,14 +65,15 @@ the method and ending `__sync`:
 
 The response is a copy in one allocation: do not free parts of it, or give it
 to `protobuf_c_message_free_unpacked()`. A `ProtobufCGrpcSyncCaller` sets a
-timeout (and a `status` callback) for the calls made through it.
+timeout (a `status` callback, request headers, and a `headers` callback for the
+response's) for the calls made through it.
 
 There is one event loop in the process, which every sync client shares. No
 thread runs it all the time: whichever threads are waiting take turns, so a
 program with one thread simply runs it while it waits. Nothing happens while no
 thread is in a call: pings go unanswered, and a lost connection goes unnoticed
 until the next call. Callbacks that run with the loop (`on_call_done`, a
-caller's `status`) run on the waiting thread that has it, and must not make a
+caller's `status` and `headers`) run on the waiting thread that has it, and must not make a
 call that waits: it fails with `FAILED_PRECONDITION`.
 
 Streams work as in the other sort of service: a method with a stream of

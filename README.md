@@ -364,7 +364,8 @@ does for each, and what it still lacks.
 ## Limitations
 
 Message compression is a plugin interface (`protobuf-c-grpc-compress.h`) with a zlib
-implementation; a call that a server refuses for its encoding is not retried with another. There is no general metadata API (only the
+implementation; a call that a server refuses for its encoding is not retried with another. Clients can send and read headers and trailers (see
+the caller in `protobuf-c-grpc.h`); servers have no way yet (only the
 authentication headers above), and handlers are not told of cancellation or of
 a passed deadline. The client has no retries, load
 balancing or name-resolution policies, and uses a single connection. Apart

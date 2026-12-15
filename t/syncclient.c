@@ -258,6 +258,32 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 static ProtobufCGrpcServer *server;
 
+/* the headers `x-test` of the calls that have them, as the server's
+ * authenticator saw them (a call ends after it has been decided) */
+static char auth_seen[8][64];
+static int n_auth_seen;
+
+static void
+check_x_test(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
+	     const ProtobufCGrpcHeader *headers, size_t n_headers,
+	     ProtobufCGrpcAuthDone done, void *done_data)
+{
+	size_t i;
+	(void) self; (void) info;
+
+	pthread_mutex_lock(&mu);
+	for (i = 0; i < n_headers && n_auth_seen < 8; i++)
+		snprintf(auth_seen[n_auth_seen++], sizeof auth_seen[0], "%s=%s",
+			 headers[i].name, headers[i].value);
+	pthread_mutex_unlock(&mu);
+	done(done_data, PROTOBUF_C_ERROR_OK, NULL, NULL);
+}
+
+static const char *const x_test_names[] = { "x-test", "x-multi" };
+static ProtobufCGrpcServerAuth x_test_auth = {
+	x_test_names, 2, check_x_test, NULL, NULL
+};
+
 static void *
 serve(void *unused)
 {
@@ -274,6 +300,7 @@ serve(void *unused)
 	counter.both = counter_both;
 	o.services = services;
 	o.n_services = 2;
+	o.auth = &x_test_auth;
 	pthread_mutex_lock(&mu);
 	server_io = test_loop_new_io(loop);
 	o.io = server_io;
@@ -362,6 +389,72 @@ expect(ProtobufCSyncSvc *service, const char *name, ProtobufCErrorCode code)
 		test_assert(r.response == NULL);
 	}
 	protobuf_c_sync_call_result_clear(service, &r);
+}
+
+static char sync_headers_log[256];
+static pthread_t sync_main_thread;
+
+static void
+sync_headers_cb(const ProtobufCGrpcHeadersInfo *info, void *data)
+{
+	size_t i;
+
+	test_assert(data == &sync_headers_log && info->call_id > 0);
+	snprintf(sync_headers_log + strlen(sync_headers_log),
+		 sizeof sync_headers_log - strlen(sync_headers_log), "%c[",
+		 info->kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? 'I' : 'T');
+	for (i = 0; i < info->n_headers; i++)
+		snprintf(sync_headers_log + strlen(sync_headers_log),
+			 sizeof sync_headers_log - strlen(sync_headers_log), "%s%s=%s",
+			 i ? "," : "", info->headers[i].name, info->headers[i].value);
+	strncat(sync_headers_log, "]", sizeof sync_headers_log - strlen(sync_headers_log) - 1);
+}
+
+/* request headers, and the response's, of a call that waits */
+static void
+test_sync_headers(void)
+{
+	ProtobufCGrpcSyncCaller caller;
+	ProtobufCGrpcHeader h[3];
+	ProtobufCSyncCallResult r;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	char value[16];
+
+	(void) sync_main_thread;
+	snprintf(value, sizeof value, "hello");
+	h[0].name = "x-test";
+	h[0].value = value;
+	h[1].name = "x-multi";
+	h[1].value = "1";
+	h[2].name = "x-multi";
+	h[2].value = "2";
+	test_assert(protobuf_c_grpc_sync_caller_init(&caller, svc) == 0);
+	caller.request_headers = h;
+	caller.n_request_headers = 3;
+	caller.headers = sync_headers_cb;
+	caller.data = &sync_headers_log;
+	n_auth_seen = 0;
+	sync_headers_log[0] = 0;
+	req.name = "headers";
+	r = invoke_result(&caller.service, M_SAY_HELLO, &req.base, NULL);
+	test_assert(r.error.code == PROTOBUF_C_ERROR_OK);
+	protobuf_c_sync_call_result_clear(&caller.service, &r);
+	/* the server saw them in order; the server's headers came before the end */
+	pthread_mutex_lock(&mu);
+	test_assert(n_auth_seen == 3);
+	test_assert(strcmp(auth_seen[0], "x-test=hello") == 0);
+	test_assert(strcmp(auth_seen[1], "x-multi=1") == 0);
+	test_assert(strcmp(auth_seen[2], "x-multi=2") == 0);
+	pthread_mutex_unlock(&mu);
+	test_assert(strcmp(sync_headers_log, "I[content-type=application/grpc]") == 0);
+
+	/* a bad one fails the call, and sends nothing */
+	h[0].name = "Bad-Name";
+	n_auth_seen = 0;
+	r = invoke_result(&caller.service, M_SAY_HELLO, &req.base, NULL);
+	test_assert(r.error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT && n_auth_seen == 0);
+	protobuf_c_sync_call_result_clear(&caller.service, &r);
+	puts("syncclient: headers ok");
 }
 
 static void
@@ -888,6 +981,7 @@ main(void)
 	expect(svc, "nobody", PROTOBUF_C_ERROR_NOT_FOUND);
 	expect_timeout();
 	expect(svc, "c", PROTOBUF_C_ERROR_OK);
+	test_sync_headers();
 
 	test_server_streaming();
 	counter_svc = protobuf_c_grpc_sync_client_get_service(client,

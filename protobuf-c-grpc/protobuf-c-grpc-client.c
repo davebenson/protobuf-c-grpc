@@ -713,6 +713,7 @@ typedef struct Op {
 	ProtobufCGrpcClient *client;
 	int kind;
 	ProtobufCGrpc__Target target;	/* OP_CALL */
+	ProtobufCGrpcHeader *request_headers;	/* OP_CALL: owned */
 	ProtobufCAsyncInvokeData data;	/* OP_CALL */
 	ForeignSink *sink;		/* not OP_CANCEL, if requests stream */
 	const ProtobufCMessageDescriptor *desc;	/* of the packed message */
@@ -720,6 +721,13 @@ typedef struct Op {
 	size_t len;
 	bool has_message;
 } Op;
+
+static void
+op_free(Op *op)
+{
+	free(op->request_headers);
+	free(op);
+}
 
 /* What the cancel() of a stream of responses needs, on whatever thread. */
 typedef struct {
@@ -896,7 +904,7 @@ op_run(void *arg)
 		protobuf_c_message_free_unpacked(m, NULL);
 	free(op->data_packed);
 	free(op->abort_text);
-	free(op);
+	op_free(op);
 
 	/* the client may only go once nothing posted is left to run */
 	pthread_mutex_lock(&c->mu);
@@ -940,7 +948,7 @@ op_new(ProtobufCGrpcClient *c, int kind, const ProtobufCMessageDescriptor *desc,
 
 		op->data_packed = malloc(n ? n : 1);
 		if (op->data_packed == NULL) {
-			free(op);
+			op_free(op);
 			return NULL;
 		}
 		protobuf_c_message_pack(msg, op->data_packed);
@@ -967,7 +975,7 @@ foreign_sink_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 		if (op_post(fs->client, op) == 0)
 			return;
 		free(op->data_packed);
-		free(op);
+		op_free(op);
 	}
 	fs->lost = true;	/* so the upload must not look complete */
 }
@@ -1001,7 +1009,7 @@ foreign_sink_finish(ProtobufCPushStream *s, int kind,
 	}
 	if (op_post(fs->client, op) != 0) {
 		free(op->abort_text);
-		free(op);		/* the client is closing */
+		op_free(op);		/* the client is closing */
 	}
 }
 
@@ -1057,7 +1065,7 @@ protobuf_c_grpc__client_set_paused(ProtobufCGrpcClient *c, int64_t call_id,
 		return;
 	op->cancel_id = call_id;
 	if (op_post(c, op) != 0)
-		free(op);
+		op_free(op);
 }
 
 int
@@ -1072,7 +1080,7 @@ protobuf_c_grpc__client_on_drained(ProtobufCGrpcClient *c, int64_t call_id,
 	op->drained = fn;
 	op->drained_data = data;
 	if (op_post(c, op) != 0) {
-		free(op);
+		op_free(op);
 		return -1;
 	}
 	return 0;
@@ -1106,7 +1114,7 @@ protobuf_c_grpc_client_cancel(ProtobufCGrpcClient *c, int64_t call_id)
 				return;
 			op->cancel_id = call_id;
 			if (op_post(c, op) != 0)
-				free(op);
+				op_free(op);
 			return;
 		}
 	}
@@ -1132,6 +1140,16 @@ protobuf_c_grpc__client_invoke_foreign(const ProtobufCGrpc__Target *t,
 		goto fail;
 	op->target = *t;
 	op->data = *data;
+	if (t->n_request_headers > 0) {
+		/* the program's array may be gone by the time the loop looks */
+		bool nomem;
+
+		op->request_headers = protobuf_c_grpc__headers_copy(
+			t->request_headers, t->n_request_headers, &nomem);
+		if (nomem)
+			goto fail;
+		op->target.request_headers = op->request_headers;
+	}
 	if (data->requests != NULL) {
 		sink = foreign_sink_new(c, data->requests);
 		if (sink == NULL)
@@ -1192,7 +1210,7 @@ protobuf_c_grpc__client_invoke_foreign(const ProtobufCGrpc__Target *t,
 fail:
 	if (op != NULL) {
 		free(op->data_packed);
-		free(op);
+		op_free(op);
 	}
 	if (sink != NULL) {
 		protobuf_c_push_stream_free(sink->real);

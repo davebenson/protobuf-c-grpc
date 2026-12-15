@@ -44,11 +44,12 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 | grpcurl flag | here |
 | --- | --- |
 | `-plaintext`, `-insecure`, `-cacert`, `-cert`, `-key`, `-servername`, `-authority` | yes (needs OpenSSL for TLS) |
-| `-d` (including `@`), `-H`, `-rpc-header`, `-reflect-header` | yes: headers are call credentials (see gap 1) |
+| `-d` (including `@`), `-H`, `-rpc-header` | yes: the headers go with each call (`request_headers` of the caller), in the clear too |
+| `-reflect-header` | yes: for reflection only, as call credentials of the client that asks |
 | `-emit-defaults`, `-allow-unknown-fields` | yes |
 | `-msg-template` | yes, for `describe` of a message of the program or of a `-proto` or `-protoset` file (the template has the defaults, not sample values); not for what reflection describes |
 | `-max-time`, `-connect-timeout`, `-keepalive-time`, `-max-msg-sz` | yes |
-| `-v` | says what it resolved; the headers and trailers it should show are gap 1 |
+| `-v` | says what it resolved, and shows the response headers and trailers as the library passes them on (not `grpc-status` and the like) |
 | `-version`, `-help` | yes |
 | `-proto`, `-protoset`, `-import-path` | yes, imports followed; with the registry's limits (see below) |
 | `-use-reflection` | yes: the descriptors of a call come from the server's reflection, compiled in or not |
@@ -75,17 +76,11 @@ wrote has everything and is the way for those.
 What writing it showed that protobuf-c-grpc (or protobuf-c) does not have, most
 important first:
 
-1. **Response metadata and per-call request metadata.** A call's outcome is the
-   messages and a status: there is no way to read the response headers or the
-   trailers (grpcurl's `-v` prints them), and request headers are those of the
-   client's call credentials, the same for every call (`-H` is one such
-   object), not an argument of a call. Cleartext headers need
-   `allow_insecure_credentials`.
-2. **Status details.** An error carries a code and a message, and library-made
+1. **Status details.** An error carries a code and a message, and library-made
    details (`ProtobufCGrpcTlsFailure`, `ProtobufCGrpcIoFailure`), but not the
    `grpc-status-details-bin` that servers send (a `google.rpc.Status` with
    `Any` details), which grpcurl prints.
-3. **Not gaps of the library, but simplifications:**
+2. **Not gaps of the library, but simplifications:**
    a server that refuses `-use-compression` (UNIMPLEMENTED) is not retried
    without it; the requests are all read
    before the first is sent (a stream could be fed from standard input as it

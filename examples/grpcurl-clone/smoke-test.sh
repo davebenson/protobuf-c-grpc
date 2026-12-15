@@ -125,6 +125,11 @@ for api in async sync; do
 		check "$api: compressed with $algo" 0 "Hello, z" $c -compression $algo -d "{\"name\":\"$long\"}" $p example.Greeter/SayHello
 	done
 	check "$api: an unknown algorithm" 2 "no such algorithm" $c -compression nope -d '{}' $p example.Greeter/SayHello
+	# request headers go with the call, and -v shows the response's
+	check "$api: -v shows the response headers" 0 "content-type: application/grpc" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
+	check "$api: -v names them" 0 "Response headers received:" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
+	check "$api: -H is sent" 0 "Hello, hh!" $c -H 'X-Trace: abc' -rpc-header 'x-b: 1' -d '{"name":"hh"}' $p example.Greeter/SayHello
+	check "$api: a bad -H fails the call" 67 "INVALID_ARGUMENT" $c -H 'bad name: x' -d '{"name":"hh"}' $p example.Greeter/SayHello
 	check "$api: text format" 0 'message: "Hello, txt!"' $c -format text -d 'name: "txt"' $p example.Greeter/SayHello
 	check "$api: two requests to a unary method" 2 "takes one request" $c -d '{} {}' $p example.Greeter/SayHello
 	echo '{"name":"stdin"}' | $c -d @ $p example.Greeter/SayHello >"$dir/out" 2>&1 || fail "$api: -d @"

@@ -245,11 +245,19 @@ typedef struct {
 	void *begin_data;
 	ProtobufCGrpcStatusFn status_fn;
 	void *status_data;
+	const ProtobufCGrpcHeader *request_headers;	/* borrowed */
+	size_t n_request_headers;
+	ProtobufCGrpcHeadersFn headers_fn;
+	void *headers_data;
 	/* set for a call handed from another thread to the loop */
 	int64_t call_id;		/* nonzero: begin_call has run */
 	bool cancelled;			/* before the loop took it up */
 } ProtobufCGrpc__Target;
 
+/* A copy of the headers, in one allocation (free() it); NULL if there are none
+ * or there is no memory (then `*nomem` is set). */
+ProtobufCGrpcHeader *protobuf_c_grpc__headers_copy(const ProtobufCGrpcHeader *h,
+						    size_t n, bool *nomem);
 /* build the info structs and call `fn` (not NULL) with them */
 void protobuf_c_grpc__tell_begin(const ProtobufCGrpc__Target *target,
 				  int64_t call_id,

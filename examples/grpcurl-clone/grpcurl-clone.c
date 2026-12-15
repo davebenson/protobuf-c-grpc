@@ -632,6 +632,19 @@ ms(double seconds)
 	return seconds > 0 ? (uint64_t) (seconds * 1000) : 0;
 }
 
+/* -v: the headers and the trailers of the response, as grpcurl shows them */
+static void
+show_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
+{
+	size_t i;
+
+	(void) data;
+	printf("\nResponse %s received:\n",
+	       info->kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "headers" : "trailers");
+	for (i = 0; i < info->n_headers; i++)
+		printf("%s: %s\n", info->headers[i].name, info->headers[i].value);
+}
+
 /* ---- async: ProtobufCGrpcClient on the poll loop ---- */
 
 typedef struct {
@@ -699,6 +712,7 @@ call_async(Call *c)
 	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
 	Async a;
 	ProtobufCAsyncSvc *svc;
+	ProtobufCGrpcClientCaller caller;
 	ProtobufCAsyncInvokeData d;
 	ProtobufCPushStream *requests = NULL;
 	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
@@ -721,14 +735,20 @@ call_async(Call *c)
 	co.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
 	if (!o->plaintext)
 		co.secure_transport = make_tls(o);
-	co.credentials = make_header_credentials(c->headers, c->n_headers);
-	co.allow_insecure_credentials = o->plaintext;	/* as grpcurl: headers go in the clear */
 	a.client = protobuf_c_grpc_client_new(&co);
 	if (a.client == NULL)
 		die(1, "cannot create the client");
 	svc = protobuf_c_grpc_client_get_service(a.client, c->service);
 	if (o->max_time > 0)
 		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
+	/* the headers go with the call (as grpcurl does, in the clear too) */
+	if (protobuf_c_grpc_client_caller_init(&caller, svc) != 0)
+		die(1, "cannot make a caller");
+	caller.request_headers = (const ProtobufCGrpcHeader *) c->headers;
+	caller.n_request_headers = c->n_headers;
+	if (o->verbose)
+		caller.headers = show_headers;
+	svc = &caller.service;
 
 	memset(&d, 0, sizeof d);
 	d.struct_size = sizeof d;
@@ -818,6 +838,7 @@ call_sync(Call *c)
 	ProtobufCGrpcSyncClientOptions so = PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT;
 	ProtobufCGrpcSyncClient *client;
 	ProtobufCSyncSvc *svc;
+	ProtobufCGrpcSyncCaller caller;
 	ProtobufCSyncInvokeData d;
 	ProtobufCSyncCallResult result;
 	ProtobufCPullStream *responses = NULL;
@@ -835,12 +856,16 @@ call_sync(Call *c)
 	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
 	if (!o->plaintext)
 		so.secure_transport = make_tls(o);
-	so.credentials = make_header_credentials(c->headers, c->n_headers);
-	so.allow_insecure_credentials = o->plaintext;
 	client = protobuf_c_grpc_sync_client_new(&so);
 	if (client == NULL)
 		die(1, "cannot create the client");
 	svc = protobuf_c_grpc_sync_client_get_service(client, c->service);
+	if (protobuf_c_grpc_sync_caller_init(&caller, svc) != 0)
+		die(1, "cannot make a caller");
+	caller.request_headers = (const ProtobufCGrpcHeader *) c->headers;
+	caller.n_request_headers = c->n_headers;
+	if (o->verbose)
+		caller.headers = show_headers;
 
 	memset(&d, 0, sizeof d);
 	memset(&result, 0, sizeof result);
@@ -854,7 +879,7 @@ call_sync(Call *c)
 		d.responses = &responses;
 	else
 		d.result = &result;
-	protobuf_c_sync_svc_invoke(svc, c->service, &d);
+	protobuf_c_sync_svc_invoke(&caller.service, c->service, &d);
 
 	if (!output_streams(c)) {
 		ProtobufCError error;

@@ -27,7 +27,7 @@ was found by reading it and has not been tested.
 | [Health Checking](#health-checking) | By implementing the service yourself |
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
-| [Metadata](#metadata) | Authentication headers only |
+| [Metadata](#metadata) | Clients only; servers not yet |
 | [OpenTelemetry Metrics](#opentelemetry-metrics) | By writing a stats updater |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
@@ -415,19 +415,28 @@ move new calls to a new connection.
 
 [Guide](https://grpc.io/docs/guides/metadata/)
 
-There is no metadata API: no custom headers or trailers for calls or handlers.
+**Clients** can send headers with a call and read those of the response, through
+the caller (`ProtobufCGrpcClientCaller`, and the sync one): `request_headers`
+(copied as the call is made; sent with the request, after those of the client's
+call credentials), and `headers`, a callback told of each part of the response's
+headers: the initial headers, before the first message, and the trailers, before
+the call ends (or both at once when the server sent only trailers). They never
+come after the call is over, and a call that ends without a response (reset,
+deadline, cancel, lost connection) has only the parts that arrived. gRPC has no
+request trailers, so nothing is sent after the request begins. The status headers
+the library reads itself (`grpc-status`, `grpc-message`,
+`grpc-status-details-bin`) are not passed on. Values of `-bin` headers are base64
+text; `protobuf_c_grpc_header_is_binary()` says which they are.
 
-A limited way to send *request* headers is through authentication: a custom call
-credentials plugin may add headers (lower-case names, not starting `grpc-`), and
-an authenticator that names them in `header_names` receives them. It can pass
-one string on to the handler as the principal. Values of `-bin` headers are not
-encoded or decoded for you.
+**Servers** have none yet: handlers cannot read request headers (only an
+authenticator can, those it names in `header_names`) or send headers or trailers.
 
 **To improve**
 
-* A per-call context: request metadata for handlers; initial and trailing
-  metadata from handlers; the same on the client through the caller.
-* `-bin` encoding.
+* The server's side: request metadata for handlers; initial and trailing metadata
+  from handlers.
+* `-bin` encoding and decoding helpers, and `grpc-status-details-bin` read into
+  the status of a call.
 
 Metadata, deadlines and cancellation all want the same per-call context, so they
 should be designed together.

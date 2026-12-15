@@ -441,6 +441,10 @@ sync_target(ProtobufCSyncSvc *service, ProtobufCGrpc__Target *t)
 		t->begin_data = caller.data;
 		t->status_fn = caller.status;
 		t->status_data = caller.data;
+		t->request_headers = caller.request_headers;
+		t->n_request_headers = caller.n_request_headers;
+		t->headers_fn = caller.headers;
+		t->headers_data = caller.data;
 		return 0;
 	}
 	return -1;

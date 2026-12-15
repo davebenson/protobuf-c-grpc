@@ -169,6 +169,12 @@ typedef struct ProtobufCGrpcSyncCaller {
 	ProtobufCGrpcStatusFn status;
 	void *data;			/* passed to the callbacks */
 	ProtobufCSyncSvc *handle;	/* private */
+	/** As the same-named members of ProtobufCGrpcClientCaller, which says what
+	 *  they mean. `headers` runs with the loop, on whichever thread is running
+	 *  it, and must neither make calls that wait nor wait, like `status`. */
+	const ProtobufCGrpcHeader *request_headers;
+	size_t n_request_headers;
+	ProtobufCGrpcHeadersFn headers;
 } ProtobufCGrpcSyncCaller;
 
 /** Returns -1, leaving `caller` unusable, if `handle` is not a sync client's

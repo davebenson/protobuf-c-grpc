@@ -8,6 +8,7 @@
  *         gRPC status the application sees.
  */
 #include "t/test-assert.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +114,9 @@ typedef struct {
 	int mode;
 	int closed;
 	char timeout_hdr[32];			/* grpc-timeout the client sent */
+	/* the fields received that are no pseudo-headers, in order */
+	char seen[24][2][80];
+	int n_seen;
 } Raw;
 
 static void
@@ -133,6 +137,7 @@ raw_clear(Raw *r)
 	r->sent_body = 0;
 	r->timeout_hdr[0] = 0;
 	r->timeout_seen = -2;
+	r->n_seen = 0;
 }
 
 static int
@@ -144,6 +149,11 @@ raw_recv_field(nghttp2_conn *c, int64_t id, int32_t token, nghttp2_rcbuf *name,
 	nghttp2_vec v = nghttp2_rcbuf_get_buf(value);
 	(void) c; (void) id; (void) token; (void) flags; (void) sud;
 
+	if (n.len > 0 && n.base[0] != ':' && r->n_seen < 24) {
+		snprintf(r->seen[r->n_seen][0], sizeof r->seen[0][0], "%.*s", (int) n.len, n.base);
+		snprintf(r->seen[r->n_seen][1], sizeof r->seen[0][1], "%.*s", (int) v.len, v.base);
+		r->n_seen++;
+	}
 	if (n.len == 7 && memcmp(n.base, ":status", 7) == 0) {
 		r->status = atoi((const char *) v.base);
 	} else if (n.len == 11 && memcmp(n.base, "grpc-status", 11) == 0) {
@@ -747,9 +757,258 @@ test_client_mapping(void)
 	puts("protocol: RST_STREAM mapping ok");
 }
 
+/* ---- part 3: the headers of a call, a raw server and our client ---- */
+
+enum { H_FULL = 1, H_TRAILERS_ONLY, H_BARE_TRAILERS_ONLY, H_INITIAL_THEN_HOLD, H_TWO_BLOCKS };
+
+static int hmode;
+static uint8_t hbody[64];		/* a framed Rsp, for H_FULL */
+
+static nghttp2_ssize
+hrsp_reader(nghttp2_conn *c, int64_t id, nghttp2_vec *vec, size_t cnt,
+	    uint32_t *flags, void *cud, void *sud)
+{
+	Raw *r = cud;
+	(void) c; (void) id; (void) cnt; (void) sud;
+
+	if (hmode == H_INITIAL_THEN_HOLD)
+		return NGHTTP2_ERR_WOULDBLOCK;
+	if (r->sent_body) {
+		*flags |= NGHTTP2_READ_DATA_FLAG_EOF;
+		return 0;
+	}
+	r->sent_body = 1;
+	vec[0].base = hbody;
+	vec[0].len = 5 + 2;
+	*flags |= NGHTTP2_READ_DATA_FLAG_EOF;	/* the trailers follow */
+	return 1;
+}
+
+static int
+hdr_end_headers(nghttp2_conn *c, int64_t id, int fin, void *cud, void *sud)
+{
+	Raw *r = cud;
+	nghttp2_nv nv[8];
+	nghttp2_data_reader dr;
+	(void) fin; (void) sud;
+
+	dr.read_data = hrsp_reader;
+	if (hmode == H_TRAILERS_ONLY || hmode == H_BARE_TRAILERS_ONLY) {
+		set_nv(&nv[0], ":status", "200");
+		set_nv(&nv[1], "content-type", "application/grpc");
+		set_nv(&nv[2], "grpc-status", "5");
+		set_nv(&nv[3], "grpc-message", "nf");
+		if (hmode == H_TRAILERS_ONLY) {
+			set_nv(&nv[4], "x-only", "o");
+			set_nv(&nv[5], "x-only", "o2");
+			test_assert(nghttp2_conn_submit_response(c, id, nv, 6, NULL) == 0);
+		} else {
+			test_assert(nghttp2_conn_submit_response(c, id, nv, 4, NULL) == 0);
+		}
+		return 0;
+	}
+	set_nv(&nv[0], ":status", "200");
+	set_nv(&nv[1], "content-type", "application/grpc");
+	set_nv(&nv[2], "x-initial", "a");
+	set_nv(&nv[3], "x-dup", "1");
+	set_nv(&nv[4], "x-dup", "2");
+	test_assert(nghttp2_conn_submit_response(c, id, nv, 5, &dr) == 0);
+	if (hmode == H_FULL) {
+		set_nv(&nv[0], "grpc-status", "0");
+		set_nv(&nv[1], "x-trailer", "t");
+		test_assert(nghttp2_conn_submit_trailers(c, id, nv, 2) == 0);
+	}
+	(void) r;
+	return 0;
+}
+
+/* what the client's callbacks saw, as text: I[..] initial headers, T[..]
+ * trailers, O[..] trailers only, C a response, E an error, S<code> the end */
+static char hlog[512];
+
+static void
+hlog_add(const char *fmt, ...)
+{
+	va_list ap;
+	size_t n = strlen(hlog);
+
+	va_start(ap, fmt);
+	vsnprintf(hlog + n, sizeof hlog - n, fmt, ap);
+	va_end(ap);
+}
+
+static void
+h_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
+{
+	size_t i;
+
+	test_assert(data == &hlog && info->struct_size >= sizeof *info && info->call_id > 0);
+	hlog_add("%c[", info->kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? 'I'
+			: info->kind == PROTOBUF_C_GRPC_HEADERS_TRAILING ? 'T' : 'O');
+	for (i = 0; i < info->n_headers; i++)
+		hlog_add("%s%s=%s", i ? "," : "", info->headers[i].name, info->headers[i].value);
+	hlog_add("]");
+}
+
+static void
+h_rsp(const Loopback__Rsp *r, const ProtobufCError *error, void *d)
+{
+	(void) d;
+	hlog_add(r != NULL ? "C" : "E");
+	test_assert((r != NULL) == (error == NULL));
+}
+
+static void
+h_status(const ProtobufCGrpcCallStatus *s, void *data)
+{
+	test_assert(data == &hlog);
+	hlog_add("S%d", (int) s->code);
+}
+
+/* Make a call with `hdrs`, to a raw server in `mode`; `after` (if not NULL)
+ * is called with the raw server after the first exchange, and then they pump
+ * once more. */
+static void
+headers_case(int mode, const ProtobufCGrpcHeader *hdrs, size_t n_hdrs,
+	     void (*after)(nghttp2_conn *raw), Raw *seen)
+{
+	nghttp2_conn *raw;
+	nghttp2_callbacks cb;
+	nghttp2_settings st;
+	ProtobufCGrpcConn *ours;
+	ProtobufCGrpcConnOptions o;
+	ProtobufCAsyncSvc *svc;
+	ProtobufCGrpcClientCaller caller;
+	Loopback__Req req = LOOPBACK__REQ__INIT;
+	Raw r;
+
+	memset(&r, 0, sizeof r);
+	raw_clear(&r);
+	hmode = mode;
+	raw_callbacks(&cb);
+	cb.end_headers = hdr_end_headers;
+	nghttp2_settings_default(&st);
+	st.max_concurrent_streams_remote = 10;
+	test_assert(nghttp2_conn_server_new(&raw, &cb, &st, NULL, &r) == 0);
+	o = (ProtobufCGrpcConnOptions) PROTOBUF_C_GRPC_CONN_OPTIONS_INIT;
+	ours = protobuf_c_grpc_conn_client_new(&o);
+	svc = protobuf_c_grpc_conn_client_service(ours, &loopback__counter__svc_descriptor);
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+	caller.request_headers = hdrs;
+	caller.n_request_headers = n_hdrs;
+	caller.headers = h_headers;
+	caller.status = h_status;
+	caller.data = &hlog;
+
+	hlog[0] = 0;
+	req.n = 1;
+	loopback__counter__async_svc__unary(&caller.service, &req, h_rsp, NULL);
+	pump_raw(raw, ours);
+	if (after != NULL) {
+		after(raw);
+		pump_raw(raw, ours);
+	}
+	if (seen != NULL)
+		*seen = r;
+	nghttp2_conn_del(raw);
+	protobuf_c_grpc_conn_free(ours);
+}
+
+static void
+hold_then_reset(nghttp2_conn *raw)
+{
+	nghttp2_conn_shutdown_stream(raw, 0, 1, 8);	/* CANCEL */
+}
+
+static void
+test_headers(void)
+{
+	static const ProtobufCGrpcHeader send[] = {
+		{ "x-a", "1" }, { "x-b", "two words" }, { "x-a", "3" },
+		{ "x-trace-bin", "AAEC" },
+	};
+	static const ProtobufCGrpcHeader bad[][1] = {
+		{ { "X-Upper", "v" } }, { { "grpc-foo", "v" } }, { { ":path", "/x" } },
+		{ { "content-type", "text/plain" } }, { { "te", "x" } },
+		{ { "user-agent", "x" } }, { { "x-nl", "a\nb" } }, { { "has space", "v" } },
+		{ { "", "v" } }, { { "x-null", NULL } },
+	};
+	Raw seen;
+	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
+	size_t i, k;
+	int found;
+
+	rsp.n = 2;
+	hbody[0] = 0;				/* not compressed */
+	hbody[1] = hbody[2] = hbody[3] = 0;
+	hbody[4] = 2;
+	test_assert(protobuf_c_message_pack(&rsp.base, hbody + 5) == 2);
+
+	/* request headers go out with the request, after the library's own, in
+	 * the order given, duplicates included; binary ones as they are */
+	headers_case(H_FULL, send, 4, NULL, &seen);
+	for (i = 0, found = 0; i < (size_t) seen.n_seen; i++) {
+		if (strcmp(seen.seen[i][0], "x-a") == 0 && found == 0) {
+			test_assert(strcmp(seen.seen[i][1], "1") == 0);
+			test_assert(strcmp(seen.seen[i + 1][0], "x-b") == 0);
+			test_assert(strcmp(seen.seen[i + 1][1], "two words") == 0);
+			test_assert(strcmp(seen.seen[i + 2][0], "x-a") == 0 &&
+				    strcmp(seen.seen[i + 2][1], "3") == 0);
+			test_assert(strcmp(seen.seen[i + 3][0], "x-trace-bin") == 0 &&
+				    strcmp(seen.seen[i + 3][1], "AAEC") == 0);
+			found = 1;
+		}
+		test_assert(strcmp(seen.seen[i][0], "content-type") != 0 ||
+			    strcmp(seen.seen[i][1], "application/grpc") == 0);
+	}
+	test_assert(found);
+	/* the library's: the user-agent is there once, and before them */
+	for (i = 0, k = 0; i < (size_t) seen.n_seen; i++)
+		k += strcmp(seen.seen[i][0], "user-agent") == 0;
+	test_assert(k == 1);
+	puts("protocol: request headers ok");
+
+	/* a header that breaks the rules fails the call at once, sending nothing */
+	for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+		headers_case(H_FULL, bad[i], 1, NULL, &seen);
+		test_assert(strcmp(hlog, "ES3") == 0);		/* INVALID_ARGUMENT */
+		test_assert(seen.headers_blocks == 0);
+	}
+	puts("protocol: invalid request headers ok");
+
+	/* the response: initial headers, then trailers, before the closure and the
+	 * status; what the library reads itself is not among them */
+	headers_case(H_FULL, NULL, 0, NULL, NULL);
+	test_assert(strcmp(hlog, "I[content-type=application/grpc,x-initial=a,x-dup=1,x-dup=2]"
+				 "T[x-trailer=t]CS0") == 0);
+
+	/* a call that is answered with trailers only: one part, both at once */
+	headers_case(H_TRAILERS_ONLY, NULL, 0, NULL, NULL);
+	test_assert(strcmp(hlog, "O[content-type=application/grpc,x-only=o,x-only=o2]ES5") == 0);
+
+	/* ...and with nothing but the status in it: nothing to tell of */
+	headers_case(H_BARE_TRAILERS_ONLY, NULL, 0, NULL, NULL);
+	test_assert(strcmp(hlog, "O[content-type=application/grpc]ES5") == 0);
+
+	/* initial headers, then the stream is reset: no trailers, still the
+	 * initial ones, before the failure */
+	headers_case(H_INITIAL_THEN_HOLD, NULL, 0, hold_then_reset, NULL);
+	test_assert(strcmp(hlog, "I[content-type=application/grpc,x-initial=a,x-dup=1,x-dup=2]"
+				 "ES1") == 0);		/* CANCELLED */
+	puts("protocol: response headers ok");
+
+	test_assert(protobuf_c_grpc_header_is_binary("x-bin"));
+	test_assert(protobuf_c_grpc_header_is_binary("grpc-status-details-bin"));
+	test_assert(!protobuf_c_grpc_header_is_binary("-bin"));
+	test_assert(!protobuf_c_grpc_header_is_binary("x-bind"));
+	test_assert(!protobuf_c_grpc_header_is_binary("bin"));
+	test_assert(!protobuf_c_grpc_header_is_binary(NULL));
+}
+
 int
 main(void)
 {
+	test_headers();
 	test_server_responses();
 	test_client_mapping();
 	test_client_deadlines();

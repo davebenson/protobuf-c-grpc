@@ -545,6 +545,60 @@ void protobuf_c_grpc_client_cancel(ProtobufCGrpcClient *client,
 				    int64_t call_id);
 
 /**
+ * Which part of a response a set of headers is. gRPC (over HTTP/2) has two: the
+ * headers that come before the first message, and the trailers, the last
+ * thing the server sends, which end the call and hold its status. A server
+ * that has nothing to send before the status (it failed the call at once, say)
+ * sends only that: one set of headers that is both.
+ */
+typedef enum {
+	/** Before the first message (or, for a call without messages, before
+	 *  the trailers). */
+	PROTOBUF_C_GRPC_HEADERS_INITIAL = 0,
+	/** After the last message; the call is over right after. */
+	PROTOBUF_C_GRPC_HEADERS_TRAILING = 1,
+	/** The only headers of the call, the trailers of a call that has no
+	 *  messages: the headers and the trailers in one. */
+	PROTOBUF_C_GRPC_HEADERS_TRAILERS_ONLY = 2
+} ProtobufCGrpcHeadersKind;
+
+/**
+ * The headers of a response, as ProtobufCGrpcClientCaller::headers is told of
+ * them. The library fills it in, and may add members at the end: `struct_size`
+ * says how many it knows of.
+ */
+typedef struct ProtobufCGrpcHeadersInfo {
+	size_t struct_size;
+	/** The call, as its caller's `begin_call` was told (or as
+	 *  protobuf_c_grpc_client_next_call_id() said). */
+	int64_t call_id;
+	ProtobufCGrpcHeadersKind kind;
+	/** The headers of this part of the response, in the order they came
+	 *  and with their names in lower case: NOT the pseudo-headers (`:status`),
+	 *  and not `grpc-status`, `grpc-message` and `grpc-status-details-bin`,
+	 *  which the library reads (the first two are the call's status). Names
+	 *  that end in "-bin" hold base64 (see protobuf_c_grpc_header_is_binary()).
+	 *  Valid only during the callback. */
+	const ProtobufCGrpcHeader *headers;
+	size_t n_headers;
+} ProtobufCGrpcHeadersInfo;
+
+/**
+ * The headers of a response: see ProtobufCGrpcClientCaller::headers. `data` is
+ * the caller's `data`; `info` is valid only during the call.
+ */
+typedef void (*ProtobufCGrpcHeadersFn)(const ProtobufCGrpcHeadersInfo *info,
+					void *data);
+
+/**
+ * Does the header of that name hold binary data? By gRPC's convention (not
+ * HTTP/2's, which has no such thing) a name that ends in "-bin" does, as the
+ * base64 of it (which senders write without the `=` padding, and receivers
+ * accept either way).
+ */
+int protobuf_c_grpc_header_is_binary(const char *name);
+
+/**
  * A service handle with settings of its own, which the program allocates
  * (on the stack, say) and need not clear. Initialise it from a handle of
  * protobuf_c_grpc_client_get_service(), set the
@@ -582,6 +636,44 @@ typedef struct ProtobufCGrpcClientCaller {
 	ProtobufCGrpcStatusFn status;
 	void *data;			/* passed to the callbacks */
 	ProtobufCAsyncSvc *handle;	/* private */
+	/**
+	 * Optional: headers to send with the request, that is, in the HEADERS
+	 * frame that starts the call: the metadata of gRPC. Only there: gRPC has
+	 * no request trailers, and the call cannot be changed once it is made,
+	 * so a program that must send something later sends it as a message.
+	 * The array is copied as the call is made (it may go away at once),
+	 * and may be NULL if `n_request_headers` is 0.
+	 *
+	 * A name is in lower case, with no space or `:`, and is none of those that
+	 * the library sets itself, `content-type`, `te` and `user-agent`, or
+	 * starts with `grpc-`, which gRPC keeps for itself; a value has no
+	 * control characters. A header that breaks that fails the call at once
+	 * with INVALID_ARGUMENT. The same name may be given more than once. They go
+	 * after those of the client's call credentials. Binary values: see
+	 * protobuf_c_grpc_header_is_binary().
+	 */
+	const ProtobufCGrpcHeader *request_headers;
+	size_t n_request_headers;
+	/**
+	 * Optional: told of the headers of the response, as each part of it
+	 * arrives, with `data` (see ProtobufCGrpcHeadersInfo for what it gets):
+	 *
+	 *  - Only parts that have headers to tell of. By the protocol that is at
+	 *    most twice for a call (initial headers, then trailers), or once
+	 *    when the server sent only trailers, and never if the call ends
+	 *    without a response (connection lost, reset, deadline, cancelled).
+	 *  - Always before the call is over: before the first response message
+	 *    for initial headers, and before the closure or the end of the
+	 *    stream of responses for trailers, and before `status`. Not at all
+	 *    once the call is over or cancelled.
+	 *  - On the loop thread, where the response closure runs (so it must not
+	 *    wait, as for `status`); it may cancel the call.
+	 *
+	 * `data` is the caller's `data` as the call was made, so a call that
+	 * keeps state in it frees it in `status`, which is called once for
+	 * every call, last.
+	 */
+	ProtobufCGrpcHeadersFn headers;
 } ProtobufCGrpcClientCaller;
 
 /**

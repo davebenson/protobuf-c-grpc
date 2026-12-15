@@ -110,6 +110,32 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 
 /* ---- the test ---- */
 
+/* The headers that unary calls are made with, from other threads, whose arrays
+ * are gone by the time the loop sends them: the server's authenticator sees
+ * them, and the response headers come to a callback on the loop thread. */
+static atomic_int n_auth_ok, n_auth_bad;
+static atomic_int n_headers_seen;
+
+static void
+check_seq(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
+	  const ProtobufCGrpcHeader *headers, size_t n_headers,
+	  ProtobufCGrpcAuthDone done, void *done_data)
+{
+	size_t i;
+	(void) self; (void) info;
+
+	for (i = 0; i < n_headers; i++) {
+		if (strncmp(headers[i].value, "seq-", 4) == 0)
+			atomic_fetch_add(&n_auth_ok, 1);
+		else
+			atomic_fetch_add(&n_auth_bad, 1);
+	}
+	done(done_data, PROTOBUF_C_ERROR_OK, NULL, NULL);
+}
+
+static const char *const seq_names[] = { "x-seq" };
+static ProtobufCGrpcServerAuth seq_auth = { seq_names, 1, check_seq, NULL, NULL };
+
 static pthread_t main_thread;
 static TestLoop *loop;
 static Example__Greeter_AsyncSvc greeter;
@@ -223,6 +249,19 @@ replies_to(ProtobufCAsyncSvcClosure fn, void *data)
 
 static ProtobufCAsyncSvc *svc;	/* obtained on the loop thread */
 
+static void
+on_response_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
+{
+	size_t i;
+
+	in_main_thread();
+	if (data != (void *) 7 || info->kind != PROTOBUF_C_GRPC_HEADERS_INITIAL)
+		n_bad++;
+	for (i = 0; i < info->n_headers; i++)
+		if (strcmp(info->headers[i].name, "content-type") == 0)
+			atomic_fetch_add(&n_headers_seen, 1);
+}
+
 static void *
 worker(void *arg)
 {
@@ -239,7 +278,24 @@ worker(void *arg)
 		atomic_fetch_add(&outstanding, 3);
 		snprintf(name, sizeof name, "w%ld-%d", w, i);
 		req.name = name;		/* copied: the stack is reused */
-		example__greeter__async_svc__say_hello(svc, &req, on_hello, (void *) 1);
+		{
+			ProtobufCGrpcClientCaller caller;
+			char seq[32];
+			ProtobufCGrpcHeader h[1];
+
+			snprintf(seq, sizeof seq, "seq-%ld-%d", w, i);
+			h[0].name = "x-seq";
+			h[0].value = seq;
+			test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+			caller.request_headers = h;
+			caller.n_request_headers = 1;
+			caller.headers = on_response_headers;
+			caller.data = (void *) 7;
+			example__greeter__async_svc__say_hello(&caller.service, &req,
+							       on_hello, (void *) 1);
+			memset(seq, 'x', sizeof seq - 1);	/* must not matter now */
+			h[0].name = "y";
+		}
 		req.count = 3;
 		example__greeter__async_svc__say_hello_many(svc, &req,
 			replies_to((ProtobufCAsyncSvcClosure) on_many, NULL));
@@ -274,6 +330,7 @@ main(void)
 	so.services = services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
+	so.auth = &seq_auth;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
@@ -327,6 +384,9 @@ main(void)
 		fprintf(stderr, "failed=%d bad=%d wrong_thread=%d\n", n_failed, n_bad, n_wrong_thread);
 	test_assert(n_failed == 0 && n_bad == 0 && n_wrong_thread == 0);
 	test_assert(n_unary == N_THREADS * N_ROUNDS + 1);
+	/* every unary call of a worker had its header, and was told the response's */
+	test_assert(atomic_load(&n_auth_ok) == N_THREADS * N_ROUNDS && atomic_load(&n_auth_bad) == 0);
+	test_assert(atomic_load(&n_headers_seen) == N_THREADS * N_ROUNDS);
 	test_assert(n_many == N_THREADS * N_ROUNDS && many_seen == 3 * n_many);
 	test_assert(n_sum == N_THREADS * N_ROUNDS);
 	test_assert(test_loop_close(loop) == 0);

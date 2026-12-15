@@ -202,6 +202,15 @@ struct Call {
 	int http_status;
 	int grpc_status;		/* -1 until seen */
 	char *grpc_message;
+	/* client: the headers of the request, and of the response */
+	ProtobufCGrpcHeader *req_headers;	/* one allocation; NULL: none */
+	size_t n_req_headers;
+	ProtobufCGrpcHeadersFn headers_fn;	/* NULL: nobody asked */
+	void *headers_data;
+	ProtobufCGrpcHeader *rcv;	/* the part of the response arriving: */
+	size_t n_rcv, cap_rcv, rcv_bytes;	/* (strings owned, one each) */
+	bool rcv_trailers;		/* it is the trailers */
+	bool rcv_informational;		/* it is a 1xx: not told of */
 };
 
 /* ------------------------------------------------------------------ */
@@ -530,6 +539,59 @@ call_unlink(Call *c)
 	c->conn = NULL;
 }
 
+/* the strings of the part of the response being collected */
+static void
+rcv_clear(Call *c)
+{
+	size_t i;
+
+	for (i = 0; i < c->n_rcv; i++) {
+		free((char *) c->rcv[i].name);
+		free((char *) c->rcv[i].value);
+	}
+	c->n_rcv = c->rcv_bytes = 0;
+}
+
+/* One allocation: the array, then the strings. */
+ProtobufCGrpcHeader *
+protobuf_c_grpc__headers_copy(const ProtobufCGrpcHeader *h, size_t n, bool *nomem)
+{
+	size_t total = n * sizeof *h, i;
+	ProtobufCGrpcHeader *out;
+	char *p;
+
+	*nomem = false;
+	if (n == 0 || h == NULL)
+		return NULL;
+	for (i = 0; i < n; i++)
+		total += strlen(h[i].name) + strlen(h[i].value) + 2;
+	out = malloc(total);
+	if (out == NULL) {
+		*nomem = true;
+		return NULL;
+	}
+	p = (char *) (out + n);
+	for (i = 0; i < n; i++) {
+		size_t a = strlen(h[i].name) + 1, b = strlen(h[i].value) + 1;
+
+		memcpy(p, h[i].name, a);
+		out[i].name = p;
+		p += a;
+		memcpy(p, h[i].value, b);
+		out[i].value = p;
+		p += b;
+	}
+	return out;
+}
+
+int
+protobuf_c_grpc_header_is_binary(const char *name)
+{
+	size_t n = name != NULL ? strlen(name) : 0;
+
+	return n > 4 && strcmp(name + n - 4, "-bin") == 0;
+}
+
 static void
 call_unref(Call *c)
 {
@@ -555,6 +617,9 @@ call_unref(Call *c)
 	free(c->principal);
 	free(c->held);
 	free(c->req_path);
+	free(c->req_headers);
+	rcv_clear(c);
+	free(c->rcv);
 	free(c->cancel_text);
 	if (c->response != NULL)
 		protobuf_c_message_free_unpacked(c->response, NULL);
@@ -1837,8 +1902,8 @@ client_submit(Call *c, uint64_t timeout_ms,
 	nghttp2_data_reader dr;
 	int64_t sid;
 
-	if (n_extra + 10 > sizeof small / sizeof small[0]) {
-		nva = malloc((n_extra + 10) * sizeof(*nva));
+	if (n_extra + c->n_req_headers + 10 > sizeof small / sizeof small[0]) {
+		nva = malloc((n_extra + c->n_req_headers + 10) * sizeof(*nva));
 		if (nva == NULL)
 			return NGHTTP2_ERR_NOMEM;
 	}
@@ -1867,6 +1932,15 @@ client_submit(Call *c, uint64_t timeout_ms,
 		nv->value = (const uint8_t *) extra[i].value;
 		nv->valuelen = strlen(extra[i].value);
 		nv->flags = NGHTTP2_NV_FLAG_NEVER_INDEX;	/* both are copied */
+	}
+	for (i = 0; i < c->n_req_headers; i++) {	/* the call's own */
+		nghttp2_nv *nv = &nva[nnv++];
+
+		nv->name = (const uint8_t *) c->req_headers[i].name;
+		nv->namelen = strlen(c->req_headers[i].name);
+		nv->value = (const uint8_t *) c->req_headers[i].value;
+		nv->valuelen = strlen(c->req_headers[i].value);
+		nv->flags = NGHTTP2_NV_FLAG_NEVER_INDEX;
 	}
 	dr.read_data = read_data_cb;
 	sid = nghttp2_conn_submit_request(ng_out(conn), nva, nnv, &dr, c);
@@ -2096,7 +2170,22 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	int64_t sid;
 	ProtobufCGrpcStatsUpdater *su = cs->client
 		? protobuf_c_grpc__client_stats_updater(cs->client) : NULL;
+	size_t hi;
 
+	for (hi = 0; hi < t->n_request_headers; hi++)
+		if (!credential_header_ok(&t->request_headers[hi])) {
+			char text[120];
+
+			snprintf(text, sizeof text, "invalid request header \"%.60s\"",
+				 t->request_headers[hi].name != NULL
+				 ? t->request_headers[hi].name : "(null)");
+			count_instant_failure(su, d, index);
+			protobuf_c_grpc__refuse_requests(data->requests);
+			protobuf_c_grpc__fail_unstarted(
+				t, NULL, NULL, m, data,
+				PROTOBUF_C_ERROR_INVALID_ARGUMENT, text);
+			return;
+		}
 	if (conn == NULL && cs->client != NULL && m->name != NULL) {
 		/* the client is backing off after a failed connection attempt */
 		const ProtobufCGrpcConnOptions *o =
@@ -2145,6 +2234,25 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
 	c->status_fn = t->status_fn;
 	c->status_data = t->status_data;
+	c->headers_fn = t->headers_fn;
+	c->headers_data = t->headers_data;
+	if (t->n_request_headers > 0) {
+		bool nomem;
+
+		c->req_headers = protobuf_c_grpc__headers_copy(
+			t->request_headers, t->n_request_headers, &nomem);
+		if (nomem) {
+			free(path);
+			call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED);
+			call_unref(c);
+			protobuf_c_grpc__refuse_requests(data->requests);
+			protobuf_c_grpc__fail_unstarted(
+				t, NULL, NULL, m, data,
+				PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+			return;
+		}
+		c->n_req_headers = t->n_request_headers;
+	}
 	/* a call from another thread has its ID, and may have heard it */
 	c->call_id = t->call_id != 0 ? t->call_id : new_call_id(t);
 	if (protobuf_c_grpc__idmap_insert(conn->ids, c->call_id, c) != 0) {
@@ -2285,6 +2393,10 @@ protobuf_c_grpc__resolve(ProtobufCAsyncSvc *service, ProtobufCGrpc__Target *t)
 		t->begin_data = caller.data;
 		t->status_fn = caller.status;
 		t->status_data = caller.data;
+		t->request_headers = caller.request_headers;
+		t->n_request_headers = caller.n_request_headers;
+		t->headers_fn = caller.headers;
+		t->headers_data = caller.data;
 	} else if (service->invoke == client_invoke) {
 		t->handle = service;
 		t->timeout_ms = ((ClientService *) service)->timeout_ms;
@@ -2447,6 +2559,97 @@ begin_headers_cb(nghttp2_conn *ng, int64_t stream_id, void *conn_ud,
 		c->stream_id = stream_id;
 		nghttp2_conn_set_stream_user_data(ng, stream_id, c);
 		conn_note_streams(conn);
+	} else if (!conn->is_server && stream_ud != NULL) {
+		Call *c = stream_ud;
+
+		rcv_clear(c);
+		c->rcv_trailers = false;
+		c->rcv_informational = false;
+	}
+	return 0;
+}
+
+/* ---- the headers of a response, for the caller's `headers` ---- */
+
+/* The most that a part of a response may collect, in name and value bytes: more
+ * is dropped (nghttp2 has its own limit on a whole header block). */
+#define MAX_COLLECTED_HEADER_BYTES ((size_t) 64 * 1024)
+
+/* What the library reads itself, or that is no header at all. */
+static bool
+header_is_ours(const nghttp2_vec *n)
+{
+	return (n->len > 0 && n->base[0] == ':') ||
+	       (n->len == 11 && memcmp(n->base, "grpc-status", 11) == 0) ||
+	       (n->len == 12 && memcmp(n->base, "grpc-message", 12) == 0) ||
+	       (n->len == 23 && memcmp(n->base, "grpc-status-details-bin", 23) == 0);
+}
+
+/* A header of the response arrived: keep it, if the call's caller wants them. */
+static void
+client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
+{
+	char *name, *value;
+
+	if (c->headers_fn == NULL || c->done || c->cancelled || header_is_ours(n))
+		return;
+	if (c->rcv_bytes + n->len + v->len > MAX_COLLECTED_HEADER_BYTES)
+		return;
+	if (c->n_rcv == c->cap_rcv) {
+		size_t cap = c->cap_rcv ? c->cap_rcv * 2 : 8;
+		ProtobufCGrpcHeader *p = realloc(c->rcv, cap * sizeof *p);
+
+		if (p == NULL)
+			return;
+		c->rcv = p;
+		c->cap_rcv = cap;
+	}
+	name = xstrndup(n->base, n->len);
+	value = xstrndup(v->base, v->len);
+	if (name == NULL || value == NULL) {
+		free(name);
+		free(value);
+		return;
+	}
+	c->rcv[c->n_rcv].name = name;
+	c->rcv[c->n_rcv].value = value;
+	c->n_rcv++;
+	c->rcv_bytes += n->len + v->len;
+}
+
+/* A part of the response is complete: tell the caller (if it has headers),
+ * before anything that could end the call. */
+static void
+client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
+{
+	if (c->n_rcv > 0 && c->headers_fn != NULL && !c->done && !c->cancelled &&
+	    !c->rcv_informational) {
+		ProtobufCGrpcHeadersInfo info;
+
+		memset(&info, 0, sizeof info);
+		info.struct_size = sizeof info;
+		info.call_id = c->call_id;
+		info.kind = kind;
+		info.headers = c->rcv;
+		info.n_headers = c->n_rcv;
+		c->refs++;		/* it may cancel the call, or free the client */
+		c->headers_fn(&info, c->headers_data);
+		call_unref(c);
+	}
+	rcv_clear(c);
+}
+
+static int
+begin_trailers_cb(nghttp2_conn *ng, int64_t stream_id, void *conn_ud,
+		  void *stream_ud)
+{
+	Call *c = stream_ud;
+	(void) ng; (void) stream_id; (void) conn_ud;
+
+	if (c != NULL && !c->is_server) {
+		rcv_clear(c);
+		c->rcv_trailers = true;
+		c->rcv_informational = false;
 	}
 	return 0;
 }
@@ -2531,8 +2734,11 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 		}
 		return 0;
 	}
+	client_collect_header(c, &n, &v);
 	if (token == NGHTTP2_HPACK_TOKEN__STATUS) {
 		c->http_status = atoi((const char *) v.base);
+		/* a 1xx answer is no part of the response: another follows */
+		c->rcv_informational = c->http_status >= 100 && c->http_status < 200;
 	} else if (n.len == 11 && memcmp(n.base, "grpc-status", 11) == 0) {
 		char *s = xstrndup(v.base, v.len);
 		if (s != NULL) {
@@ -2570,9 +2776,17 @@ end_headers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 		}
 		return 0;
 	}
+	if (c->rcv_informational) {	/* not the response yet */
+		rcv_clear(c);
+		return 0;
+	}
 	if (fin) {
+		/* the headers and the trailers in one */
+		client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILERS_ONLY);
 		c->remote_ended = true;
 		client_finish_from_trailers(c);
+	} else {
+		client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_INITIAL);
 	}
 	return 0;
 }
@@ -2584,8 +2798,10 @@ end_trailers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 	Call *c = stream_ud;
 	(void) ng; (void) stream_id; (void) fin; (void) conn_ud;
 
-	if (c != NULL && !c->is_server)
+	if (c != NULL && !c->is_server) {
+		client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILING);
 		client_finish_from_trailers(c);
+	}
 	return 0;
 }
 
@@ -2893,6 +3109,7 @@ fill_callbacks(nghttp2_callbacks *cb)
 	cb->begin_headers = begin_headers_cb;
 	cb->recv_header = recv_header_cb;
 	cb->end_headers = end_headers_cb;
+	cb->begin_trailers = begin_trailers_cb;
 	cb->recv_trailer = recv_header_cb;
 	cb->end_trailers = end_trailers_cb;
 	cb->recv_data = recv_data_cb;
