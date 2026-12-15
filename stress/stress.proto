@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package stress;
+
+// Every request carries the sender's clock reading, which the server echoes
+// back, so the client can measure latency without keeping per-call state.
+message Req {
+  int64 id = 1;
+  int64 sent_ns = 2;
+  int32 duration_ms = 3;   // Spin and Delay: how long
+}
+
+message Rsp {
+  int64 id = 1;
+  int64 sent_ns = 2;
+}
+
+// An address book lookup: a person's name in, their address records out.
+// An empty first_name or last_name matches any; matching ignores case.
+message Query {
+  int64 id = 1;
+  int64 sent_ns = 2;
+  string first_name = 3;
+  string last_name = 4;
+}
+
+message Address {
+  int64 id = 1;
+  int64 sent_ns = 2;
+  string first_name = 3;
+  string last_name = 4;
+  string street = 5;
+  string city = 6;
+  string state = 7;
+  string zip = 8;
+  string phone = 9;
+}
+
+service Stress {
+  // Answers immediately.
+  rpc Noop(Req) returns (Rsp);
+  // Burns CPU in the server for duration_ms, then answers.
+  rpc Spin(Req) returns (Rsp);
+  // Answers after duration_ms, from a timer (the server stays free meanwhile).
+  rpc Delay(Req) returns (Rsp);
+  // Answers every request message with one response message.
+  rpc Echo(stream Req) returns (stream Rsp);
+  // Server streaming: one Address per matching record (none: an empty stream).
+  rpc Lookup(Query) returns (stream Address);
+}

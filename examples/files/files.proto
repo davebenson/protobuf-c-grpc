@@ -1,0 +1,44 @@
+// A store of files of address records, served and filled as streams.
+syntax = "proto3";
+
+package files;
+
+message Record {
+  int64 id = 1;
+  string first_name = 2;
+  string last_name = 3;
+  string city = 4;
+  string phone = 5;
+}
+
+// The name of a file in the store. Its ending says the format it is kept in:
+// .pb (varint-delimited), .tfrecord or .json (JSON lines).
+message Name {
+  string name = 1;
+}
+
+message Empty {
+}
+
+message Listing {
+  repeated string names = 1;
+}
+
+// An upload is a name, and then the records: a call carries no other place to
+// say what the stream is for.
+message UploadItem {
+  oneof item {
+    string name = 1;
+    Record record = 2;
+  }
+}
+
+message Summary {
+  int64 records = 1;
+}
+
+service FileStore {
+  rpc List(Empty) returns (Listing);
+  rpc Download(Name) returns (stream Record);
+  rpc Upload(stream UploadItem) returns (Summary);
+}

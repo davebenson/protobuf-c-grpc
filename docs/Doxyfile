@@ -1,0 +1,48 @@
+# Doxygen configuration for the API documentation of protobuf-c-grpc:
+#   doxygen docs/Doxyfile        (from the top of the source tree)
+# The output is in docs/html/ (not checked in); the GitHub workflow in
+# .github/workflows/docs.yml publishes it with GitHub Pages.
+
+PROJECT_NAME           = "protobuf-c-grpc"
+PROJECT_BRIEF          = "gRPC for C, on protobuf-c"
+OUTPUT_DIRECTORY       = docs/out
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_XML           = NO
+HTML_OUTPUT            = html
+
+# the public headers, and the README as the front page
+INPUT                  = README.md AUTH.md TRANSPORTS.md THREADS.md METRICS.md \
+                         BENCHMARKS.md COMPARISONS.md GUIDES_FOR_C.md \
+                         protobuf-c-grpc
+FILE_PATTERNS          = *.h *.md
+RECURSIVE              = NO
+EXCLUDE_PATTERNS       = *.pb-c.h */google/* */protobuf-c-grpc-internal.h
+USE_MDFILE_AS_MAINPAGE = README.md
+MARKDOWN_SUPPORT       = YES
+TOC_INCLUDE_HEADINGS   = 4
+AUTOLINK_SUPPORT       = YES
+
+# these headers are C
+OPTIMIZE_OUTPUT_FOR_C  = YES
+EXTRACT_ALL            = NO
+EXTRACT_STATIC         = NO
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = NO
+TYPEDEF_HIDES_STRUCT   = NO
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = PROTOBUF_C__API= PROTOBUF_C__BEGIN_DECLS= PROTOBUF_C__END_DECLS=
+
+SOURCE_BROWSER         = NO
+GENERATE_TREEVIEW      = YES
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+HAVE_DOT               = NO
+SEARCHENGINE           = YES
+
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_AS_ERROR          = NO

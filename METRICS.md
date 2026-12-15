@@ -1,0 +1,91 @@
+# Metrics
+
+Servers and clients count their calls and connections, and hand out a snapshot
+on request.
+
+## Printing a snapshot
+
+    ProtobufCGrpcStats *st = protobuf_c_grpc_server_get_stats(server);
+    char *text = protobuf_c_grpc_stats_to_string(st);
+    if (text != NULL)
+        fputs(text, stdout);
+    free(text);
+    protobuf_c_grpc_server_free_stats(server, st);
+
+`protobuf_c_grpc_stats_to_string()` gives a line of totals, then a line per
+method, with the durations if the snapshot has them:
+
+    server: 7 calls (0 pending, 7 completed, 1 failed), 9 in, 8 out; 1 connections opened, 0 closed
+      example.Greeter/SayHello: 0 pending, 5 completed (1 failed), 5 in, 4 out, total 1.2 ms, mean 240.0 us, max 600.0 us
+
+The format is meant for people, and may change.
+
+## Reading the counters
+
+A program that wants the numbers reads them from the snapshot:
+
+    ProtobufCGrpcStats *st = protobuf_c_grpc_server_get_stats(server);
+    printf("%llu calls pending, %llu completed (%llu failed)\n",
+           (unsigned long long) st->pending, (unsigned long long) st->completed,
+           (unsigned long long) st->failed);
+    for (size_t i = 0; i < st->n_methods; i++) {
+        const ProtobufCGrpcMethodStats *m = &st->methods[i];
+        printf("  %s.%s: %llu in, %llu out\n", m->service->name, m->method->name,
+               (unsigned long long) m->inbound, (unsigned long long) m->outbound);
+    }
+    protobuf_c_grpc_server_free_stats(server, st);
+
+## What is counted
+
+`protobuf_c_grpc_client_get_stats()` and `_free_stats()` are the same for a
+client. `pending` calls have begun and are not over, `completed` calls are
+over, and `failed` is the part of those that ended with a status other than
+OK. `inbound` and `outbound` count messages, from the point of view of whoever
+is asked: a server's inbound messages are requests and its outbound ones
+responses, a client's the other way round. For a unary method on a server,
+`inbound` is therefore about `completed + pending` and `outbound` about
+`completed - failed`; streaming methods count every message. The snapshot also
+has the numbers of connections made and ended and, for a client, connection
+attempts that failed.
+
+A server counts a call from the moment it knows the method (so calls an
+authenticator turns down count as failed) and ignores requests for methods it
+does not have; a client counts a call when it is invoked, including one that
+fails at once. Snapshots list the methods that have had a call, and leave out the
+others (which would be all zeros); a client adds up all the handles of a
+service and all its connections.
+
+## Stats updaters
+
+The counting is done by a plugin, defined in `protobuf-c-grpc-stats.h`, a
+*stats updater* that the server or client makes with the `stats_factory` of its
+options and then tells what happens: `method_start` (which returns a cookie
+for the other calls), `method_input`, `method_output`, `method_end`,
+`service_added`, `get_stats` and, for the two kinds of updater, which are
+different structs so that neither carries what only the other needs, the
+connection events (`connection_opened`, `connection_closed`, and for a client
+`connect_failed`). They only increment counters. Without a `stats_factory`
+you get `protobuf_c_grpc_stats_factory_default()`, which keeps totals and a
+breakdown per method; `protobuf_c_grpc_stats_factory_small()` keeps the
+totals only (`n_methods` is then 0), a few numbers instead of a table. Write a
+factory of your own to feed a metrics system as things happen.
+
+## Timing
+
+Timing is optional too. An updater that sets `method_finished_duration` gets
+each call's duration in nanoseconds, after `method_end`; the library reads the
+clock only for updaters that do. Of the stock factories,
+`protobuf_c_grpc_stats_factory_default_timed()` and
+`protobuf_c_grpc_stats_factory_small_timed()` do (the others do not, and cost
+no clock reads): their snapshots have `has_timings` set, and the total and
+longest duration of all calls and of every method (`total_duration_ns` with
+`completed` gives the mean). A logger should print the durations only when
+`has_timings` is true, as they are 0 otherwise.
+
+## Threads
+
+Updaters run on the loop thread, like everything else in the library, and have
+no locking: ask for snapshots on that thread too (post to it from another
+thread, with the I/O system's `post`). Clients and servers made only with the
+sans-I/O API's connections (`protobuf_c_grpc_conn_client_new()`) have no
+statistics to ask for.

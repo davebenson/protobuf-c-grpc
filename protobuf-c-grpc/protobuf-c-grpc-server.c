@@ -1,0 +1,689 @@
+/*
+ * Servers that run their own connections: creation, the listeners and the
+ * list of connections. The per-connection work (moving bytes between the I/O
+ * stream, the optional TLS session and the HTTP/2 connection) is in pump.c.
+ */
+#include <stdbool.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "protobuf-c-grpc-internal.h"
+
+#define IO_CHUNK 16384
+
+/* ------------------------------------------------------------------ */
+/* the authenticator */
+
+void
+protobuf_c_grpc__server_release_auth(ProtobufCGrpcServer *server)
+{
+	size_t i;
+
+	for (i = 0; i < server->n_auth_names; i++)
+		free(server->auth_names[i]);
+	free(server->auth_names);
+	server->auth_names = NULL;
+	server->n_auth_names = 0;
+	if (server->auth != NULL && server->auth->destroy != NULL)
+		server->auth->destroy(server->auth);
+	server->auth = NULL;
+}
+
+/* Copy the header names the authenticator wants, lower-cased. */
+static int
+server_setup_auth(ProtobufCGrpcServer *server, ProtobufCGrpcServerAuth *auth)
+{
+	static const char *const dflt[] = { "authorization" };
+	const char *const *names = auth->n_header_names > 0 ? auth->header_names
+							     : dflt;
+	size_t n = auth->n_header_names > 0 ? auth->n_header_names : 1;
+	size_t i, j;
+
+	if (auth->check == NULL)
+		return -1;
+	server->auth_names = calloc(n, sizeof(char *));
+	if (server->auth_names == NULL)
+		return -1;
+	for (i = 0; i < n; i++) {
+		char *s = names[i] != NULL ? strdup(names[i]) : NULL;
+
+		if (s == NULL) {
+			server->n_auth_names = i;
+			return -1;
+		}
+		for (j = 0; s[j] != 0; j++)
+			if (s[j] >= 'A' && s[j] <= 'Z')
+				s[j] = (char) (s[j] - 'A' + 'a');
+		server->auth_names[i] = s;
+	}
+	server->n_auth_names = n;
+	return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* responses from other threads (thread_safe servers) */
+
+void
+protobuf_c_grpc__server_shared_unref(ServerShared *shared)
+{
+	if (--shared->refs > 0)
+		return;
+	if (shared->io->destroy != NULL)
+		shared->io->destroy(shared->io);
+	free(shared);
+}
+
+/* What a handler of a thread_safe server calls instead of the call's own
+ * closure. One per call, alive until the response has been given, and holding
+ * a reference to `shared` so that it works even if the server is freed first.
+ * (The call itself is kept alive by the reference the closure holds, as for
+ * any closure.) */
+typedef struct {
+	ServerShared *shared;
+	struct Call *call;
+	const ProtobufCMessageDescriptor *output;	/* of the response */
+} SafeClosure;
+
+/* A message and an error, copied so as to cross to the loop thread. */
+typedef struct {
+	uint8_t *data;			/* the packed message, if any */
+	size_t len;
+	bool has_message;
+	bool has_error;
+	ProtobufCErrorCode code;
+	char *text;
+} Parcel;
+
+static void
+parcel_clear(Parcel *p)
+{
+	free(p->data);
+	free(p->text);
+}
+
+static int
+parcel_fill(Parcel *p, const ProtobufCMessage *msg, const ProtobufCError *error)
+{
+	if (msg != NULL) {
+		size_t n = protobuf_c_message_get_packed_size(msg);
+
+		p->data = malloc(n ? n : 1);
+		if (p->data == NULL)
+			return -1;
+		protobuf_c_message_pack(msg, p->data);
+		p->len = n;
+		p->has_message = true;
+	}
+	if (error != NULL) {
+		p->has_error = true;
+		p->code = error->code;
+		if (error->message != NULL &&
+		    (p->text = strdup(error->message)) == NULL)
+			return -1;
+	}
+	return 0;
+}
+
+typedef struct {
+	SafeClosure *sc;
+	Parcel parcel;
+} Response;
+
+static void
+safe_closure_free(SafeClosure *sc)
+{
+	protobuf_c_grpc__server_shared_unref(sc->shared);
+	free(sc);
+}
+
+void *
+protobuf_c_grpc__safe_closure_new(ServerShared *shared, struct Call *call,
+				   const ProtobufCMessageDescriptor *output)
+{
+	SafeClosure *sc = calloc(1, sizeof(*sc));
+
+	if (sc == NULL)
+		return NULL;
+	sc->shared = shared;
+	shared->refs++;
+	sc->call = call;
+	sc->output = output;
+	return sc;
+}
+
+static void
+response_run(void *arg)
+{
+	Response *r = arg;
+	SafeClosure *sc = r->sc;
+	ProtobufCMessage *m = NULL;
+	ProtobufCError error =
+		PROTOBUF_C_ERROR_MAKE(r->parcel.code,
+				      r->parcel.text);
+
+	/* a response that cannot be unpacked (it was packed from a valid
+	 * message, so only out of memory) ends the call as a failure */
+	if (r->parcel.has_message)
+		m = protobuf_c_message_unpack(sc->output, NULL, r->parcel.len,
+					      r->parcel.data);
+	protobuf_c_grpc__server_respond(sc->call, m,
+					 r->parcel.has_error ? &error : NULL);
+	if (m != NULL)
+		protobuf_c_message_free_unpacked(m, NULL);
+	parcel_clear(&r->parcel);
+	free(r);
+	safe_closure_free(sc);
+}
+
+void
+protobuf_c_grpc__safe_closure(const ProtobufCMessage *msg,
+			       const ProtobufCError *error, void *data)
+{
+	SafeClosure *sc = data;
+	Response *r;
+
+	if (pthread_equal(pthread_self(), sc->shared->home)) {
+		protobuf_c_grpc__server_respond(sc->call, msg, error);
+		safe_closure_free(sc);
+		return;
+	}
+	r = calloc(1, sizeof(*r));
+	/* nowhere to report a failure to: the response would be lost and the
+	 * call would never end */
+	if (r == NULL || parcel_fill(&r->parcel, msg, error) != 0)
+		abort();
+	r->sc = sc;
+	if (sc->shared->io->post(sc->shared->io, response_run, r) != 0)
+		abort();
+}
+
+/* ------------------------------------------------------------------ */
+/* streams of responses */
+
+/* Freed on the loop thread, once the handler has finished the stream. With a
+ * thread_safe server `mu` guards `stream`: the loop holds it while calling the
+ * stream's cancel(), so that the handler's thread cannot finish (and free) the
+ * stream meanwhile. */
+struct ResponseStream {
+	ServerShared *shared;		/* NULL unless thread_safe */
+	struct Call *call;
+	const ProtobufCMessageDescriptor *output;
+	pthread_mutex_t mu;
+	ProtobufCPushStream *stream;	/* NULL once finished */
+};
+
+typedef struct {
+	ResponseStream *rs;
+	bool last;			/* end() or error() */
+	Parcel parcel;
+} StreamOp;
+
+static void
+responses_free(ResponseStream *rs)
+{
+	if (rs->shared != NULL) {
+		pthread_mutex_destroy(&rs->mu);
+		protobuf_c_grpc__server_shared_unref(rs->shared);
+	}
+	free(rs);
+}
+
+static void
+stream_op_run(void *arg)
+{
+	StreamOp *op = arg;
+	ResponseStream *rs = op->rs;
+	ProtobufCError error =
+		PROTOBUF_C_ERROR_MAKE(op->parcel.code,
+				      op->parcel.text);
+	ProtobufCMessage *m;
+
+	if (op->last) {
+		protobuf_c_grpc__server_stream_done(
+			rs->call, op->parcel.has_error ? &error : NULL);
+		responses_free(rs);
+	} else {
+		m = protobuf_c_message_unpack(rs->output, NULL, op->parcel.len,
+					      op->parcel.data);
+		if (m != NULL) {
+			protobuf_c_grpc__server_stream_message(rs->call, m);
+			protobuf_c_message_free_unpacked(m, NULL);
+		} else {
+			abort();	/* as below */
+		}
+	}
+	parcel_clear(&op->parcel);
+	free(op);
+}
+
+static int
+responses_foreign(const ResponseStream *rs)
+{
+	return rs->shared != NULL &&
+	       !pthread_equal(pthread_self(), rs->shared->home);
+}
+
+static void
+stream_op_post(ResponseStream *rs, bool last, const ProtobufCMessage *msg,
+	       const ProtobufCError *error)
+{
+	StreamOp *op = calloc(1, sizeof(*op));
+
+	/* a response lost in silence would look like success */
+	if (op == NULL || parcel_fill(&op->parcel, msg, error) != 0)
+		abort();
+	op->rs = rs;
+	op->last = last;
+	if (rs->shared->io->post(rs->shared->io, stream_op_run, op) != 0)
+		abort();
+}
+
+static void
+responses_message(ProtobufCPushStream *stream, const ProtobufCMessage *msg)
+{
+	ResponseStream *rs = stream->consumer_data;
+
+	if (responses_foreign(rs))
+		stream_op_post(rs, false, msg, NULL);
+	else
+		protobuf_c_grpc__server_stream_message(rs->call, msg);
+}
+
+static void
+responses_finish(ProtobufCPushStream *stream, const ProtobufCError *error)
+{
+	ResponseStream *rs = stream->consumer_data;
+
+	if (rs->shared != NULL) {
+		pthread_mutex_lock(&rs->mu);
+		rs->stream = NULL;
+		pthread_mutex_unlock(&rs->mu);
+	} else {
+		rs->stream = NULL;
+	}
+	if (responses_foreign(rs)) {
+		stream_op_post(rs, true, NULL, error);
+		return;
+	}
+	protobuf_c_grpc__server_stream_done(rs->call, error);
+	responses_free(rs);
+}
+
+static void
+responses_end(ProtobufCPushStream *stream)
+{
+	responses_finish(stream, NULL);
+}
+
+static void
+responses_error(ProtobufCPushStream *stream, const ProtobufCError *error)
+{
+	static const ProtobufCError unknown =
+		PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_UNKNOWN,
+				      "method failed");
+
+	/* a failure must never look like success */
+	responses_finish(stream, error != NULL ? error : &unknown);
+}
+
+ResponseStream *
+protobuf_c_grpc__responses_new(ServerShared *shared, struct Call *call,
+				const ProtobufCMessageDescriptor *output,
+				ProtobufCPushStream **stream)
+{
+	ResponseStream *rs = calloc(1, sizeof(*rs));
+	ProtobufCPushStream *s;
+
+	if (rs == NULL)
+		return NULL;
+	s = protobuf_c_push_stream_alloc(output, NULL);
+	if (s == NULL || (shared != NULL &&
+			  pthread_mutex_init(&rs->mu, NULL) != 0)) {
+		if (s != NULL)
+			protobuf_c_push_stream_free(s);
+		free(rs);
+		return NULL;
+	}
+	rs->shared = shared;
+	if (shared != NULL)
+		shared->refs++;
+	rs->call = call;
+	rs->output = output;
+	rs->stream = s;
+	s->message = responses_message;
+	s->end = responses_end;
+	s->error = responses_error;
+	s->consumer_data = rs;
+	*stream = s;
+	return rs;
+}
+
+bool
+protobuf_c_grpc__responses_pause(ResponseStream *rs, bool paused)
+{
+	bool told = false;
+
+	if (rs->shared != NULL)
+		pthread_mutex_lock(&rs->mu);
+	if (rs->stream != NULL && rs->stream->pause != NULL) {
+		protobuf_c_push_stream_pause(rs->stream, paused);
+		told = true;
+	}
+	if (rs->shared != NULL)
+		pthread_mutex_unlock(&rs->mu);
+	return told;
+}
+
+void
+protobuf_c_grpc__responses_cancel(ResponseStream *rs)
+{
+	if (rs->shared == NULL) {
+		if (rs->stream != NULL)
+			protobuf_c_push_stream_cancel(rs->stream);
+		return;
+	}
+	pthread_mutex_lock(&rs->mu);
+	if (rs->stream != NULL)
+		protobuf_c_push_stream_cancel(rs->stream);
+	pthread_mutex_unlock(&rs->mu);
+}
+
+/* ------------------------------------------------------------------ */
+/* connections (the per-connection work is in pump.c) */
+
+static void
+server_maybe_finish(ProtobufCGrpcServer *server)
+{
+	if (!server->shutting_down || server->n_conns > 0)
+		return;
+	if (server->hook != NULL)
+		server->io->remove_iteration_hook(server->io, server->hook);
+	if (server->shared != NULL)
+		protobuf_c_grpc__server_shared_unref(server->shared);
+	else if (server->io->destroy != NULL)
+		server->io->destroy(server->io);
+	if (server->sts != NULL && server->sts->destroy != NULL)
+		server->sts->destroy(server->sts);
+	protobuf_c_grpc__server_release_auth(server);
+	free(server->listeners);
+	protobuf_c_grpc__server_free_registry(server);
+	free(server);
+}
+
+static void
+server_conn_closing(ConnPump *p, void *arg)
+{
+	ProtobufCGrpcServer *server = arg;
+	(void) server;
+	*p->pprev = p->next;
+	if (p->next != NULL)
+		p->next->pprev = p->pprev;
+}
+
+static void
+server_conn_closed(void *arg, bool established)
+{
+	ProtobufCGrpcServer *server = arg;
+	(void) established;
+	server->stats->connection_closed(server->stats);
+	server->n_conns--;
+	server_maybe_finish(server);
+}
+
+static void
+server_iteration_hook(void *data)
+{
+	ProtobufCGrpcServer *server = data;
+
+	/* Only the connections that were marked. One that is marked again
+	 * while it, or another, is being flushed is flushed again before the
+	 * loop waits. */
+	while (server->dirty != NULL) {
+		ConnPump *p = server->dirty;
+
+		protobuf_c_grpc__pump_unmark(p);
+		protobuf_c_grpc__pump_flush(p);
+	}
+}
+
+static void
+server_conn_wake(void *data)
+{
+	protobuf_c_grpc__pump_mark(data);
+}
+
+static void
+server_accepted(void *data, void *stream)
+{
+	ProtobufCGrpcServer *server = data;
+	ProtobufCGrpcIoSystem *io = server->io;
+	ProtobufCGrpcConn *conn;
+	ProtobufCGrpcSecureTransport *tls = NULL;
+	ConnPump *p;
+
+	if (server->shutting_down) {
+		io->stream_close(io, stream);
+		return;
+	}
+	conn = protobuf_c_grpc_conn_server_new(server, &server->conn_options);
+	if (server->sts != NULL)
+		tls = server->sts->new_server(server->sts);
+	if (conn == NULL || (server->sts != NULL && tls == NULL)) {
+		if (conn != NULL)
+			protobuf_c_grpc_conn_free(conn);
+		if (tls != NULL)
+			tls->vtable->destroy(tls);
+		io->stream_close(io, stream);
+		return;
+	}
+	p = protobuf_c_grpc__pump_new(io, stream, conn, tls, server_conn_closing,
+				       server_conn_closed, server);
+	if (p == NULL) {
+		protobuf_c_grpc_conn_free(conn);
+		if (tls != NULL)
+			tls->vtable->destroy(tls);
+		return;
+	}
+	p->next = server->conns;
+	p->pprev = &server->conns;
+	if (server->conns != NULL)
+		server->conns->pprev = &p->next;
+	server->conns = p;
+	server->n_conns++;
+	p->dirty_list = &server->dirty;
+	protobuf_c_grpc__conn_set_wake(conn, server_conn_wake, p);
+	protobuf_c_grpc__pump_mark(p);		/* our SETTINGS */
+	server->stats->connection_opened(server->stats);
+}
+
+/* ------------------------------------------------------------------ */
+/* server */
+
+/* The services and their statistics (not the server itself). */
+void
+protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
+{
+	free(server->services);
+	free(server->reflection);
+	free(server->server_header);
+	free(server->compressors);
+	if (server->stats != NULL && server->stats->base.destroy != NULL)
+		server->stats->base.destroy(&server->stats->base);
+}
+
+ProtobufCGrpcServer *
+protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
+{
+	ProtobufCGrpcServerOptions o;
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcStatsUpdaterFactory *factory;
+	size_t i;
+
+	memset(&o, 0, sizeof o);
+	if (options != NULL &&
+	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
+		return NULL;
+	if ((o.n_services > 0 && o.services == NULL) ||
+	    (o.io == NULL && o.secure_transport != NULL))
+		return NULL;
+	if (o.thread_safe && (o.io == NULL || o.io->post == NULL))
+		return NULL;
+	server = calloc(1, sizeof(*server));
+	if (server == NULL)
+		return NULL;
+	factory = o.stats_factory != NULL ? o.stats_factory
+					  : protobuf_c_grpc_stats_factory_default();
+	server->stats = factory->new_server(factory);
+	if (server->stats == NULL) {
+		free(server);
+		return NULL;
+	}
+	for (i = 0; i < o.n_services; i++) {
+		if (protobuf_c_grpc_server_add_service(server, o.services[i]) != 0) {
+			protobuf_c_grpc__server_free_registry(server);
+			free(server);
+			return NULL;
+		}
+	}
+	if (o.reflection &&
+	    protobuf_c_grpc__server_add_reflection(server) != 0) {
+		protobuf_c_grpc__server_free_registry(server);
+		free(server);
+		return NULL;
+	}
+	if (o.auth != NULL) {
+		if (server_setup_auth(server, o.auth) != 0) {
+			size_t k;
+
+			for (k = 0; k < server->n_auth_names; k++)
+				free(server->auth_names[k]);
+			free(server->auth_names);
+			protobuf_c_grpc__server_free_registry(server);
+			free(server);
+			return NULL;
+		}
+	}
+	server->conn_options.struct_size = sizeof server->conn_options;
+	if (o.server_header != NULL) {
+		server->server_header = strdup(o.server_header);
+		if (server->server_header == NULL) {
+			size_t k;
+
+			for (k = 0; k < server->n_auth_names; k++)
+				free(server->auth_names[k]);
+			free(server->auth_names);
+			protobuf_c_grpc__server_free_registry(server);
+			free(server);
+			return NULL;
+		}
+		server->conn_options.server_header = server->server_header;
+	}
+	if (o.n_compressors > 0) {
+		size_t k;
+
+		server->compressors = malloc(o.n_compressors * sizeof *server->compressors);
+		if (server->compressors == NULL) {
+			for (k = 0; k < server->n_auth_names; k++)
+				free(server->auth_names[k]);
+			free(server->auth_names);
+			protobuf_c_grpc__server_free_registry(server);
+			free(server);
+			return NULL;
+		}
+		memcpy(server->compressors, o.compressors,
+		       o.n_compressors * sizeof *server->compressors);
+		server->conn_options.compressors = server->compressors;
+		server->conn_options.n_compressors = o.n_compressors;
+	}
+	server->conn_options.send_compression = o.send_compression;
+	server->conn_options.compression_min_size = o.compression_min_size;
+	server->conn_options.max_message_size = o.max_message_size;
+	server->conn_options.default_timeout_ms = o.default_timeout_ms;
+	server->conn_options.max_timeout_ms = o.max_timeout_ms;
+	server->conn_options.on_call_done = o.on_call_done;
+	server->conn_options.user_data = o.user_data;
+	server->conn_options.glitch_ratelim_burst = o.glitch_ratelim_burst;
+	server->conn_options.glitch_ratelim_rate = o.glitch_ratelim_rate;
+	server->conn_options.keepalive_time_ms = o.keepalive_time_ms;
+	server->conn_options.keepalive_timeout_ms = o.keepalive_timeout_ms;
+	server->conn_options.keepalive_without_calls = o.keepalive_without_calls;
+	server->conn_options.max_connection_idle_ms = o.max_connection_idle_ms;
+	server->conn_options.max_connection_age_ms = o.max_connection_age_ms;
+	server->conn_options.max_connection_age_grace_ms =
+		o.max_connection_age_grace_ms;
+	if (o.io != NULL) {
+		server->hook = o.io->add_iteration_hook(o.io, server_iteration_hook,
+							server);
+		if (server->hook == NULL) {
+			/* io and secure_transport stay with the caller */
+			protobuf_c_grpc__server_release_auth(server);
+			protobuf_c_grpc__server_free_registry(server);
+			free(server);
+			return NULL;
+		}
+		if (o.thread_safe) {
+			server->shared = calloc(1, sizeof(*server->shared));
+			if (server->shared == NULL) {
+				o.io->remove_iteration_hook(o.io, server->hook);
+				protobuf_c_grpc__server_release_auth(server);
+				protobuf_c_grpc__server_free_registry(server);
+				free(server);
+				return NULL;
+			}
+			server->shared->refs = 1;	/* the server's */
+			server->shared->io = o.io;
+			server->shared->home = pthread_self();
+		}
+		server->io = o.io;
+		if (o.io->ref != NULL)
+			o.io->ref(o.io);	/* else ownership is transferred */
+		server->sts = o.secure_transport;
+		if (o.secure_transport != NULL && o.secure_transport->ref != NULL)
+			o.secure_transport->ref(o.secure_transport);
+	}
+	if (o.auth != NULL) {
+		server->auth = o.auth;
+		if (o.auth->ref != NULL)
+			o.auth->ref(o.auth);	/* else ownership is transferred */
+	}
+	return server;
+}
+
+int
+protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
+			       unsigned port)
+{
+	void **l;
+	void *listener = NULL;
+
+	if (server->io == NULL || server->shutting_down)
+		return -1;
+	l = realloc(server->listeners, (server->n_listeners + 1) * sizeof(*l));
+	if (l == NULL)
+		return -1;
+	server->listeners = l;
+	if (server->io->listen(server->io, host, port, server_accepted, server,
+			       &listener) != 0)
+		return -1;
+	l[server->n_listeners++] = listener;
+	return 0;
+}
+
+void
+protobuf_c_grpc__server_io_free(ProtobufCGrpcServer *server)
+{
+	ConnPump *p;
+	size_t i;
+
+	if (server->shutting_down)
+		return;
+	server->shutting_down = 1;
+	for (i = 0; i < server->n_listeners; i++)
+		server->io->unlisten(server->io, server->listeners[i]);
+	server->n_listeners = 0;
+	for (p = server->conns; p != NULL; p = p->next)
+		protobuf_c_grpc__pump_close(p);
+	server_maybe_finish(server);
+}

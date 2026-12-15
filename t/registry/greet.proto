@@ -1,0 +1,5 @@
+syntax = "proto3";
+package greet;
+message Hello { string name = 1; }
+message Reply { string text = 1; }
+service Greeter { rpc Say(Hello) returns (Reply); }

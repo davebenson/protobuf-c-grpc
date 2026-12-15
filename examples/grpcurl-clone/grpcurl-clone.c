@@ -1,0 +1,1787 @@
+/*
+ * grpcurl-clone: a command line tool in the manner of grpcurl
+ * (https://github.com/fullstorydev/grpcurl), to call gRPC servers with JSON
+ * (or the protobuf text format) and to ask them what they serve. Its purpose
+ * is to find what protobuf-c-grpc lacks for such a tool: the gaps are listed
+ * in README.md.
+ *
+ *   grpcurl-clone [flags] [address] list [service]
+ *   grpcurl-clone [flags] [address] describe [symbol]
+ *   grpcurl-clone [flags] address service/method
+ *
+ * Where the descriptors come from (as in grpcurl): from the .proto files and
+ * descriptor sets of -proto and -protoset, if there are any (list and describe
+ * then do not ask the server); else, for list and describe, from the server's
+ * reflection service, or, with no address, from the services compiled into this
+ * program (Greeter, etcd's KV, Watch, Lease and Auth, the file store and the
+ * reflection service). For a call: those of the files, then the compiled-in
+ * ones, then (for a service that the program does not have, or always with
+ * -use-reflection) the server's reflection, which fills a registry
+ * (protobuf-c-registry.h) with descriptors made at run time. The request is read
+ * as JSON (-d), the responses are written as JSON.
+ *
+ * -api sync|async chooses which of the library's client APIs makes the calls:
+ * ProtobufCGrpcSyncClient (calls that wait) or ProtobufCGrpcClient on the
+ * poll loop (callbacks and push streams). Both do the same.
+ */
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <protobuf-c-grpc/protobuf-c-grpc-describe.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-poll.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-synchronous.h>
+#include <protobuf-c-grpc/protobuf-c-json.h>
+#include <protobuf-c-grpc/protobuf-c-registry-reflection.h>
+#include <protobuf-c-grpc/protobuf-c-text.h>
+#ifdef HAVE_ZLIB
+#include <protobuf-c-grpc/protobuf-c-grpc-zlib.h>
+#endif
+#ifdef HAVE_ZSTD
+#include <protobuf-c-grpc/protobuf-c-grpc-zstd.h>
+#endif
+#ifdef HAVE_SNAPPY
+#include <protobuf-c-grpc/protobuf-c-grpc-snappy.h>
+#endif
+#ifdef HAVE_OPENSSL
+#include <protobuf-c-grpc/protobuf-c-grpc-openssl.h>
+#endif
+
+#include "etcd.svc.pb-c.h"
+#include "files.svc.pb-c.h"
+#include "greeter.svc.pb-c.h"
+#include <protobuf-c-grpc/grpc-reflection.svc.pb-c.h>
+
+#define CLONE_VERSION "grpcurl-clone 0.1 (protobuf-c-grpc)"
+#define EXIT_RPC_BASE 64		/* as grpcurl: 64 + the gRPC status code */
+
+/* ================================================================== */
+/* what is compiled in */
+
+static ProtobufCSvcDescriptor reflection_v1;	/* the reflection service, named as servers have it */
+
+static const ProtobufCSvcDescriptor *known[] = {
+	&example__greeter__svc_descriptor,
+	&etcdserverpb__kv__svc_descriptor,
+	&etcdserverpb__watch__svc_descriptor,
+	&etcdserverpb__lease__svc_descriptor,
+	&etcdserverpb__auth__svc_descriptor,
+	&files__file_store__svc_descriptor,
+	&reflection_v1,
+};
+#define N_KNOWN (sizeof known / sizeof known[0])
+
+static void
+init_known(void)
+{
+	/* the descriptor of the reflection service is named for the library's own
+	 * package; servers (and so a client) know it as grpc.reflection.v1 */
+	reflection_v1 = pbc_grpc__reflection__server_reflection__svc_descriptor;
+	reflection_v1.name = "grpc.reflection.v1.ServerReflection";
+}
+
+/* ================================================================== */
+/* flags */
+
+typedef struct Header { const char *name, *value; } Header;
+
+typedef struct {
+	bool plaintext, insecure, emit_defaults, allow_unknown, verbose, msg_template;
+	bool use_sync, unix_socket, use_reflection, text_format;
+	const char *cacert, *cert, *key, *servername, *authority, *data, *user_agent;
+	double max_time, connect_timeout, keepalive_time;
+	long max_msg_sz;
+	const char *compression;	/* -compression, or gzip for -use-compression */
+	const char *protos[32], *protosets[32], *import_paths[32];
+	size_t n_protos, n_protosets, n_import_paths;
+	Header rpc_headers[32], reflect_headers[32];
+	size_t n_rpc_headers, n_reflect_headers;
+} Opts;
+
+static void
+die(int code, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	fputs("grpcurl-clone: ", stderr);
+	vfprintf(stderr, fmt, ap);
+	fputc('\n', stderr);
+	va_end(ap);
+	exit(code);
+}
+
+static const char *help_text =
+"Usage:\n"
+"  grpcurl-clone [flags] [address] [list|describe] [symbol]\n"
+"  grpcurl-clone [flags] address service/method\n"
+"\n"
+"Flags:\n"
+"  -plaintext               no TLS\n"
+"  -insecure                TLS, but do not verify the server's certificate\n"
+"  -cacert FILE             CA certificates to verify the server with\n"
+"  -cert FILE -key FILE     client certificate and key (mutual TLS)\n"
+"  -servername NAME         the name the certificate is verified against\n"
+"  -authority NAME          the :authority header\n"
+"  -unix                    the address is the path of a unix-domain socket\n"
+"  -user-agent NAME         the user-agent, put in front of the library's own\n"
+"  -d DATA                  request data, JSON; \"@\" reads standard input\n"
+"  -H 'name: value'         a header, for calls and reflection\n"
+"  -rpc-header 'n: v'       a header for calls only\n"
+"  -reflect-header 'n: v'   a header for reflection only\n"
+"  -proto FILE              a .proto file to take descriptors from (more than one is\n"
+"                           fine); its imports are followed, looked for in the\n"
+"                           -import-path directories; with it, list and describe do\n"
+"                           not ask the server\n"
+"  -protoset FILE           a descriptor set (protoc --descriptor_set_out) likewise\n"
+"  -import-path DIR         a directory to look for -proto files and their imports in\n"
+"                           (more than one is fine; default: the current directory)\n"
+"  -use-reflection          get the descriptors of a call from the server, even\n"
+"                           for the services that are compiled in; any other\n"
+"                           service is always looked up there\n"
+"  -format json|text        JSON (default), or the protobuf text format (the request\n"
+"                           is then one message: no stream of requests)\n"
+"  -emit-defaults           write fields that have their default value\n"
+"  -allow-unknown-fields    ignore JSON members that the message has no field for\n"
+"  -msg-template            describe a message: add a template of it, in JSON\n"
+"  -use-compression         send requests compressed (gzip); the algorithms built\n"
+"                           in (gzip, deflate, zstd, snappy) are always accepted\n"
+"  -compression NAME        send requests compressed with that algorithm\n"
+"  -max-time SECONDS        the longest a call may take\n"
+"  -connect-timeout SECONDS the longest to wait for the connection\n"
+"  -keepalive-time SECONDS  send keepalive pings this often\n"
+"  -max-msg-sz BYTES        the largest message to accept\n"
+"  -api sync|async          which client API to use (default async)\n"
+"  -v                       say what is being done\n"
+"  -version, -help\n"
+"Not supported (see README.md): -expand-headers.\n";
+
+/* "name: value" into a header, lower-casing the name as HTTP/2 wants */
+static Header
+parse_header(const char *s)
+{
+	Header h;
+	const char *colon = strchr(s, ':');
+	char *name;
+	size_t i;
+
+	if (colon == NULL || colon == s)
+		die(2, "a header is 'name: value', not \"%s\"", s);
+	name = strndup(s, (size_t) (colon - s));
+	for (i = 0; name[i] != '\0'; i++)
+		if (name[i] >= 'A' && name[i] <= 'Z')
+			name[i] = (char) (name[i] - 'A' + 'a');
+	colon++;
+	while (*colon == ' ' || *colon == '\t')
+		colon++;
+	h.name = name;
+	h.value = colon;
+	return h;
+}
+
+static void
+add_header(Header *list, size_t *n, const char *s)
+{
+	if (*n >= 32)
+		die(2, "too many headers");
+	list[(*n)++] = parse_header(s);
+}
+
+/* Parses the flags; returns the index of the first argument that is not one. */
+static int
+parse_flags(int argc, char **argv, Opts *o)
+{
+	int i;
+
+	for (i = 1; i < argc; i++) {
+		const char *a = argv[i], *val = NULL;
+		char *eq;
+		char name[40];
+
+		if (a[0] != '-' || a[1] == '\0')
+			break;
+		if (strcmp(a, "--") == 0) {
+			i++;
+			break;
+		}
+		a += a[1] == '-' ? 2 : 1;
+		snprintf(name, sizeof name, "%s", a);
+		eq = strchr(name, '=');
+		if (eq != NULL) {
+			*eq = '\0';
+			val = strchr(a, '=') + 1;
+		}
+#define IS(x) (strcmp(name, x) == 0)
+#define NEED() do { if (val == NULL) { \
+			if (i + 1 >= argc) die(2, "flag -%s needs a value", name); \
+			val = argv[++i]; } } while (0)
+		if (IS("plaintext")) o->plaintext = true;
+		else if (IS("insecure")) o->insecure = true;
+		else if (IS("unix")) o->unix_socket = true;
+		else if (IS("emit-defaults")) o->emit_defaults = true;
+		else if (IS("allow-unknown-fields")) o->allow_unknown = true;
+		else if (IS("msg-template")) o->msg_template = true;
+		else if (IS("v") || IS("vv")) o->verbose = true;
+		else if (IS("use-reflection")) o->use_reflection = true;
+		else if (IS("version")) { puts(CLONE_VERSION); exit(0); }
+		else if (IS("help") || IS("h")) { fputs(help_text, stdout); exit(0); }
+		else if (IS("cacert")) { NEED(); o->cacert = val; }
+		else if (IS("cert")) { NEED(); o->cert = val; }
+		else if (IS("key")) { NEED(); o->key = val; }
+		else if (IS("servername")) { NEED(); o->servername = val; }
+		else if (IS("authority")) { NEED(); o->authority = val; }
+		else if (IS("user-agent")) { NEED(); o->user_agent = val; }
+		else if (IS("d")) { NEED(); o->data = val; }
+		else if (IS("H")) { NEED(); add_header(o->rpc_headers, &o->n_rpc_headers, val);
+				    add_header(o->reflect_headers, &o->n_reflect_headers, val); }
+		else if (IS("rpc-header")) { NEED(); add_header(o->rpc_headers, &o->n_rpc_headers, val); }
+		else if (IS("reflect-header")) { NEED(); add_header(o->reflect_headers, &o->n_reflect_headers, val); }
+		else if (IS("max-time")) { NEED(); o->max_time = atof(val); }
+		else if (IS("connect-timeout")) { NEED(); o->connect_timeout = atof(val); }
+		else if (IS("keepalive-time")) { NEED(); o->keepalive_time = atof(val); }
+		else if (IS("max-msg-sz")) { NEED(); o->max_msg_sz = atol(val); }
+		else if (IS("api")) {
+			NEED();
+			if (strcmp(val, "sync") == 0) o->use_sync = true;
+			else if (strcmp(val, "async") == 0) o->use_sync = false;
+			else die(2, "-api is sync or async, not \"%s\"", val);
+		} else if (IS("format")) {
+			NEED();
+			if (strcmp(val, "text") == 0)
+				o->text_format = true;
+			else if (strcmp(val, "json") != 0)
+				die(2, "-format is json or text, not \"%s\"", val);
+		} else if (IS("proto")) {
+			NEED();
+			if (o->n_protos >= 32) die(2, "too many -proto");
+			o->protos[o->n_protos++] = val;
+		} else if (IS("protoset")) {
+			NEED();
+			if (o->n_protosets >= 32) die(2, "too many -protoset");
+			o->protosets[o->n_protosets++] = val;
+		} else if (IS("import-path")) {
+			NEED();
+			if (o->n_import_paths >= 32) die(2, "too many -import-path");
+			o->import_paths[o->n_import_paths++] = val;
+		} else if (IS("use-compression")) {
+#ifdef HAVE_ZLIB
+			o->compression = "gzip";
+		} else if (IS("compression")) {
+			NEED();
+			o->compression = val;
+#else
+			die(2, "-use-compression needs a build with zlib");
+		} else if (IS("compression")) {
+			die(2, "-compression needs a build with zlib");
+#endif
+		} else if (IS("expand-headers")) {
+			die(2, "-%s is not supported: see the gaps in README.md", name);
+		} else {
+			die(2, "unknown flag -%s (try -help)", name);
+		}
+#undef NEED
+#undef IS
+	}
+	return i;
+}
+
+/* ================================================================== */
+/* JSON */
+
+/* The types of `Any`: the messages of the registry that the call's descriptors
+ * come from (-proto, or the server's reflection), then those compiled in. */
+static ProtobufCRegistry *any_registry;
+static void collect_known(void);
+static const ProtobufCMessageDescriptor *seen_msgs[256];
+static size_t n_seen_msgs;
+
+static const ProtobufCMessageDescriptor *
+any_resolve(void *unused, const char *type_name)
+{
+	size_t i;
+
+	(void) unused;
+	if (any_registry != NULL) {
+		const ProtobufCMessageDescriptor *d = protobuf_c_registry_find_message(any_registry, type_name);
+
+		if (d != NULL)
+			return d;
+	}
+	collect_known();
+	for (i = 0; i < n_seen_msgs; i++)
+		if (strcmp(seen_msgs[i]->name, type_name) == 0)
+			return seen_msgs[i];
+	return NULL;
+}
+
+#ifdef HAVE_ZLIB
+/* What any client here can read; -use-compression also sends gzip. */
+static const ProtobufCGrpcCompressor *const readable[] = {
+	&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate,
+#ifdef HAVE_ZSTD
+	&protobuf_c_grpc_zstd,
+#endif
+#ifdef HAVE_SNAPPY
+	&protobuf_c_grpc_snappy,
+#endif
+};
+#define N_READABLE (sizeof readable / sizeof readable[0])
+
+/* the compressor of -compression (NULL: no such, or none asked) */
+static const ProtobufCGrpcCompressor *
+find_compressor(const char *name)
+{
+	size_t i;
+
+	for (i = 0; name != NULL && i < N_READABLE; i++)
+		if (strcmp(readable[i]->name, name) == 0)
+			return readable[i];
+	return NULL;
+}
+#define SET_COMPRESSION(opts, o) do { \
+		(opts).compressors = readable; \
+		(opts).n_compressors = N_READABLE; \
+		(opts).send_compression = find_compressor((o)->compression); \
+	} while (0)
+#else
+#define SET_COMPRESSION(opts, o) ((void) 0)
+#endif
+
+static bool text_output;		/* -format text */
+
+static void
+print_json(const ProtobufCMessage *m, bool emit_defaults)
+{
+	if (text_output) {
+		uint8_t tpad[512];
+		ProtobufCBufferSimple tbuf = PROTOBUF_C_BUFFER_SIMPLE_INIT(tpad);
+		ProtobufCTextPrintOptions to = PROTOBUF_C_TEXT_PRINT_OPTIONS_INIT;
+
+		to.resolve = any_resolve;
+		to.flags = PROTOBUF_C_TEXT_PRINT_EXPAND_ANY | PROTOBUF_C_TEXT_PRINT_UTF8 | PROTOBUF_C_TEXT_PRINT_SORT_MAPS |
+			   (emit_defaults ? PROTOBUF_C_TEXT_PRINT_EMIT_DEFAULTS : 0);
+		if (protobuf_c_text_print(m, &tbuf.base, &to))
+			fwrite(tbuf.data, 1, tbuf.len, stdout);
+		else
+			fprintf(stderr, "grpcurl-clone: cannot write a %s as text\n", m->descriptor->name);
+		PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&tbuf);
+		fputs("\n", stdout);		/* (a blank line between messages) */
+		fflush(stdout);
+		return;
+	}
+	uint8_t pad[512];
+	ProtobufCBufferSimple buf = PROTOBUF_C_BUFFER_SIMPLE_INIT(pad);
+	ProtobufCJsonPrintOptions po = PROTOBUF_C_JSON_PRINT_OPTIONS_INIT;
+
+	po.resolve = any_resolve;
+	po.flags = PROTOBUF_C_JSON_PRINT_NEWLINE |
+		   (emit_defaults ? PROTOBUF_C_JSON_PRINT_EMIT_DEFAULTS : 0);
+	po.format = PROTOBUF_C_JSON_PRINT_FORMAT_PRETTY;
+	if (protobuf_c_json_print(m, &buf.base, &po))
+		fwrite(buf.data, 1, buf.len, stdout);
+	else
+		fprintf(stderr, "grpcurl-clone: cannot write a %s as JSON\n", m->descriptor->name);
+	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&buf);
+	fflush(stdout);
+}
+
+/* a copy that outlives the call it was made in */
+static ProtobufCMessage *
+message_dup(const ProtobufCMessage *m)
+{
+	size_t n = protobuf_c_message_get_packed_size(m);
+	uint8_t *p = malloc(n + 1);
+	ProtobufCMessage *copy;
+
+	if (p == NULL)
+		return NULL;
+	protobuf_c_message_pack(m, p);
+	copy = protobuf_c_message_unpack(m->descriptor, NULL, n, p);
+	free(p);
+	return copy;
+}
+
+typedef struct {
+	ProtobufCMessage **msgs;
+	size_t n, cap;
+	const char *error;
+	char what[300];
+} Requests;
+
+static protobuf_c_boolean
+on_json_message(const ProtobufCMessage *m, void *data)
+{
+	Requests *r = data;
+	ProtobufCMessage *copy = message_dup(m);
+
+	if (copy == NULL)
+		return 0;
+	if (r->n == r->cap) {
+		r->cap = r->cap ? r->cap * 2 : 4;
+		r->msgs = realloc(r->msgs, r->cap * sizeof *r->msgs);
+	}
+	r->msgs[r->n++] = copy;
+	return 1;
+}
+
+/* The JSON values of `text`, as messages of `descriptor`. */
+static void
+parse_requests(const Opts *o, const ProtobufCMessageDescriptor *d, const char *text,
+	       Requests *out)
+{
+	ProtobufCJsonParserOptions po = PROTOBUF_C_JSON_PARSER_OPTIONS_INIT;
+	ProtobufCJsonParser *p;
+
+	memset(out, 0, sizeof *out);
+	if (o->text_format) {
+		/* the text format: one message */
+		ProtobufCTextParserOptions to = PROTOBUF_C_TEXT_PARSER_OPTIONS_INIT;
+		ProtobufCTextError te;
+
+		to.descriptor = d;
+		to.on_message = on_json_message;
+		to.user_data = out;
+		to.flags = o->allow_unknown ? PROTOBUF_C_TEXT_PARSER_IGNORE_UNKNOWN_FIELDS : 0;
+		if (text[0] != '\0' && !protobuf_c_text_parse(&to, text, strlen(text), &te))
+			die(2, "bad request data: %s", te.message);
+		return;
+	}
+	po.descriptor = d;
+	po.on_message = on_json_message;
+	po.user_data = out;
+	po.resolve = any_resolve;
+	po.flags = o->allow_unknown ? PROTOBUF_C_JSON_PARSER_IGNORE_UNKNOWN_FIELDS : 0;
+	p = protobuf_c_json_parser_new(&po);
+	if (p == NULL ||
+	    !protobuf_c_json_parser_feed(p, text, strlen(text)) ||
+	    !protobuf_c_json_parser_finish(p))
+		die(2, "bad request data: %s",
+		    p != NULL ? protobuf_c_json_parser_error(p)->message : "out of memory");
+	protobuf_c_json_parser_free(p);
+}
+
+static char *
+read_all(FILE *f)
+{
+	size_t n = 0, cap = 4096;
+	char *s = malloc(cap);
+
+	for (;;) {
+		size_t r = fread(s + n, 1, cap - n - 1, f);
+
+		n += r;
+		if (r == 0)
+			break;
+		if (n + 1 >= cap)
+			s = realloc(s, cap *= 2);
+	}
+	s[n] = '\0';
+	return s;
+}
+
+/* ================================================================== */
+/* connecting */
+
+typedef struct {
+	ProtobufCGrpcCallCredentials base;
+	Header *headers;
+	size_t n;
+} StaticHeaders;
+
+static void
+headers_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
+	    const ProtobufCGrpcAuthCallInfo *info, ProtobufCGrpcCredentialsDone done,
+	    void *done_data)
+{
+	StaticHeaders *s = (StaticHeaders *) self;
+	ProtobufCGrpcHeader h[32];
+	size_t i;
+
+	(void) io; (void) info;
+	for (i = 0; i < s->n; i++) {
+		h[i].name = s->headers[i].name;
+		h[i].value = s->headers[i].value;
+	}
+	done(done_data, PROTOBUF_C_ERROR_OK, NULL, h, s->n);
+}
+
+static void
+headers_destroy(ProtobufCGrpcCallCredentials *self)
+{
+	free(self);
+}
+
+static ProtobufCGrpcCallCredentials *
+make_header_credentials(const Header *list, size_t n)
+{
+	StaticHeaders *s;
+
+	if (n == 0)
+		return NULL;
+	s = calloc(1, sizeof *s);
+	s->base.get = headers_get;
+	s->base.destroy = headers_destroy;
+	s->headers = (Header *) list;		/* lives as long as the program */
+	s->n = n;
+	return &s->base;
+}
+
+static ProtobufCGrpcSecureTransportSystem *
+make_tls(const Opts *o)
+{
+#ifdef HAVE_OPENSSL
+	ProtobufCGrpcOpensslOptions so = PROTOBUF_C_GRPC_OPENSSL_OPTIONS_INIT;
+	ProtobufCGrpcSecureTransportSystem *sts;
+	SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+
+	if (ctx == NULL)
+		die(1, "cannot set up TLS");
+	if (o->insecure) {
+		SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+	} else {
+		if (o->cacert != NULL ? SSL_CTX_load_verify_locations(ctx, o->cacert, NULL) != 1
+				      : SSL_CTX_set_default_verify_paths(ctx) != 1)
+			die(1, "cannot load the CA certificates%s%s", o->cacert ? " from " : "",
+			    o->cacert ? o->cacert : "");
+		SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+	}
+	if (o->cert != NULL &&
+	    (o->key == NULL || SSL_CTX_use_certificate_chain_file(ctx, o->cert) != 1 ||
+	     SSL_CTX_use_PrivateKey_file(ctx, o->key, SSL_FILETYPE_PEM) != 1))
+		die(1, "cannot load the client certificate and key (-cert needs -key)");
+	so.ctx = ctx;
+	sts = protobuf_c_grpc_secure_transport_system_new_openssl(&so);
+	SSL_CTX_free(ctx);
+	return sts;
+#else
+	(void) o;
+	die(1, "built without OpenSSL: use -plaintext");
+	return NULL;
+#endif
+}
+
+static void
+split_address(const Opts *o, const char *address, char **host, unsigned *port)
+{
+	const char *colon = strrchr(address, ':');
+
+	if (o->unix_socket) {		/* a path: the library's "unix:" host */
+		size_t n = strlen(address) + 6;
+
+		*host = malloc(n);
+		snprintf(*host, n, "unix:%s", address);
+		*port = 0;
+		return;
+	}
+
+	if (colon == NULL || colon == address || colon[1] == '\0')
+		die(2, "the address is host:port, not \"%s\"", address);
+	if (address[0] == '[' && colon[-1] == ']')
+		*host = strndup(address + 1, (size_t) (colon - address) - 2);
+	else
+		*host = strndup(address, (size_t) (colon - address));
+	*port = (unsigned) atoi(colon + 1);
+}
+
+/* ================================================================== */
+/* one call, on either API */
+
+typedef void (*ResponseFn)(const ProtobufCMessage *response, void *data);
+
+typedef struct {
+	const Opts *o;
+	const char *host;
+	unsigned port;
+	const Header *headers;
+	size_t n_headers;
+	const ProtobufCSvcDescriptor *service;
+	unsigned method_index;
+	ProtobufCMessage **requests;
+	size_t n_requests;
+	ResponseFn on_response;
+	void *on_response_data;
+	/* the outcome */
+	ProtobufCErrorCode code;
+	char message[400];
+} Call;
+
+static bool
+input_streams(const Call *c)
+{
+	return c->service->methods[c->method_index].flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING;
+}
+
+static bool
+output_streams(const Call *c)
+{
+	return c->service->methods[c->method_index].flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING;
+}
+
+static void
+set_outcome(Call *c, ProtobufCErrorCode code, const char *message)
+{
+	c->code = code;
+	snprintf(c->message, sizeof c->message, "%s", message != NULL ? message : "");
+}
+
+static uint64_t
+ms(double seconds)
+{
+	return seconds > 0 ? (uint64_t) (seconds * 1000) : 0;
+}
+
+/* ---- async: ProtobufCGrpcClient on the poll loop ---- */
+
+typedef struct {
+	Call *call;
+	ProtobufCGrpcClient *client;
+	ProtobufCGrpcIoSystem *io;
+	bool finished;
+} Async;
+
+static void
+async_free_client(void *arg)
+{
+	Async *a = arg;
+
+	protobuf_c_grpc_client_free(a->client);	/* then the loop runs out */
+}
+
+static void
+async_finish(Async *a, ProtobufCErrorCode code, const char *message)
+{
+	if (a->finished)
+		return;
+	a->finished = true;
+	set_outcome(a->call, code, message);
+	a->io->post(a->io, async_free_client, a);
+}
+
+static void
+async_unary(const ProtobufCMessage *response, const ProtobufCError *error, void *data)
+{
+	Async *a = data;
+
+	if (response != NULL)
+		a->call->on_response(response, a->call->on_response_data);
+	async_finish(a, error != NULL ? error->code : PROTOBUF_C_ERROR_OK,
+		     error != NULL ? error->message : NULL);
+}
+
+static void
+async_message(ProtobufCPushStream *s, const ProtobufCMessage *m)
+{
+	Async *a = s->consumer_data;
+
+	a->call->on_response(m, a->call->on_response_data);
+}
+
+static void
+async_end(ProtobufCPushStream *s)
+{
+	async_finish(s->consumer_data, PROTOBUF_C_ERROR_OK, NULL);
+}
+
+static void
+async_error(ProtobufCPushStream *s, const ProtobufCError *error)
+{
+	async_finish(s->consumer_data, error->code, error->message);
+}
+
+static void
+call_async(Call *c)
+{
+	const Opts *o = c->o;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
+	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
+	Async a;
+	ProtobufCAsyncSvc *svc;
+	ProtobufCAsyncInvokeData d;
+	ProtobufCPushStream *requests = NULL;
+	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
+	size_t i;
+
+	memset(&a, 0, sizeof a);
+	a.call = c;
+	po.loop = loop;
+	a.io = protobuf_c_grpc_io_system_new_poll(&po);
+	a.io->ref(&*a.io);			/* ours, to post with */
+	co.host = c->host;
+	co.port = c->port;
+	co.io = a.io;
+	co.server_name = o->servername;
+	co.authority = o->authority;
+	co.user_agent = o->user_agent;
+	SET_COMPRESSION(co, o);
+	co.connect_timeout_ms = ms(o->connect_timeout);
+	co.keepalive_time_ms = ms(o->keepalive_time);
+	co.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
+	if (!o->plaintext)
+		co.secure_transport = make_tls(o);
+	co.credentials = make_header_credentials(c->headers, c->n_headers);
+	co.allow_insecure_credentials = o->plaintext;	/* as grpcurl: headers go in the clear */
+	a.client = protobuf_c_grpc_client_new(&co);
+	if (a.client == NULL)
+		die(1, "cannot create the client");
+	svc = protobuf_c_grpc_client_get_service(a.client, c->service);
+	if (o->max_time > 0)
+		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
+
+	memset(&d, 0, sizeof d);
+	d.struct_size = sizeof d;
+	d.method_index = c->method_index;
+	if (input_streams(c)) {
+		requests = protobuf_c_push_stream_alloc(m->input, NULL);
+		d.requests = requests;
+	} else {
+		d.input = c->requests[0];
+	}
+	if (output_streams(c)) {
+		ProtobufCPushStream *responses = protobuf_c_push_stream_alloc(m->output, NULL);
+
+		responses->message = async_message;
+		responses->end = async_end;
+		responses->error = async_error;
+		responses->consumer_data = &a;
+		d.responses = responses;
+	} else {
+		d.closure = async_unary;
+		d.closure_data = &a;
+	}
+	svc->invoke(svc, &d);
+	if (requests != NULL) {		/* the requests, and the end of them */
+		for (i = 0; i < c->n_requests; i++)
+			protobuf_c_push_stream_message(requests, c->requests[i]);
+		protobuf_c_push_stream_end(requests);
+	}
+	protobuf_c_grpc_poll_loop_run(loop);
+	a.io->destroy(a.io);
+	protobuf_c_grpc_poll_loop_run_once(loop, 0);
+	protobuf_c_grpc_poll_loop_close(loop);
+}
+
+/* ---- sync: ProtobufCGrpcSyncClient ---- */
+
+typedef struct {
+	ProtobufCMessage **m;
+	size_t n, i;
+} Vec;
+
+static ProtobufCPullResult
+vec_get(ProtobufCPullStream *s, ProtobufCMessage **out, ProtobufCError *error)
+{
+	Vec *v = s->producer_data;
+
+	(void) error;
+	if (v->i < v->n) {
+		*out = v->m[v->i++];
+		return PROTOBUF_C_PULL_MESSAGE;
+	}
+	*out = NULL;
+	return PROTOBUF_C_PULL_END;
+}
+
+static void
+vec_free_message(ProtobufCPullStream *s, ProtobufCMessage *m)
+{
+	(void) s; (void) m;		/* the messages are the program's */
+}
+
+static void
+vec_destroy(ProtobufCPullStream *s)
+{
+	free(s->producer_data);
+}
+
+static ProtobufCPullStream *
+vec_stream(const ProtobufCMessageDescriptor *d, ProtobufCMessage **m, size_t n)
+{
+	ProtobufCPullStream *s = protobuf_c_pull_stream_alloc(d, NULL);
+	Vec *v = calloc(1, sizeof *v);
+
+	v->m = m;
+	v->n = n;
+	s->get_message = vec_get;
+	s->free_message = vec_free_message;
+	s->producer_data = v;
+	s->producer_destroy = vec_destroy;
+	return s;
+}
+
+static void
+call_sync(Call *c)
+{
+	const Opts *o = c->o;
+	ProtobufCGrpcSyncClientOptions so = PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcSyncClient *client;
+	ProtobufCSyncSvc *svc;
+	ProtobufCSyncInvokeData d;
+	ProtobufCSyncCallResult result;
+	ProtobufCPullStream *responses = NULL;
+	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
+
+	so.host = c->host;
+	so.port = c->port;
+	so.server_name = o->servername;
+	so.authority = o->authority;
+	so.user_agent = o->user_agent;
+	SET_COMPRESSION(so, o);
+	so.default_timeout_ms = ms(o->max_time);
+	so.connect_timeout_ms = ms(o->connect_timeout);
+	so.keepalive_time_ms = ms(o->keepalive_time);
+	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
+	if (!o->plaintext)
+		so.secure_transport = make_tls(o);
+	so.credentials = make_header_credentials(c->headers, c->n_headers);
+	so.allow_insecure_credentials = o->plaintext;
+	client = protobuf_c_grpc_sync_client_new(&so);
+	if (client == NULL)
+		die(1, "cannot create the client");
+	svc = protobuf_c_grpc_sync_client_get_service(client, c->service);
+
+	memset(&d, 0, sizeof d);
+	memset(&result, 0, sizeof result);
+	d.struct_size = sizeof d;
+	d.method_index = c->method_index;
+	if (input_streams(c))
+		d.requests = vec_stream(m->input, c->requests, c->n_requests);
+	else
+		d.input = c->requests[0];
+	if (output_streams(c))
+		d.responses = &responses;
+	else
+		d.result = &result;
+	protobuf_c_sync_svc_invoke(svc, c->service, &d);
+
+	if (!output_streams(c)) {
+		ProtobufCError error;
+		ProtobufCMessage *response = protobuf_c_sync_call_result_take(&result, &error);
+
+		if (response != NULL) {
+			c->on_response(response, c->on_response_data);
+			protobuf_c_sync_svc_free_message(svc, response);
+		}
+		set_outcome(c, error.code, error.message);
+		protobuf_c_error_clear(&error);
+	} else if (responses == NULL) {
+		set_outcome(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+	} else {
+		for (;;) {
+			ProtobufCMessage *response;
+			ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+			ProtobufCPullResult r = protobuf_c_pull_stream_get_message(responses, &response, &error);
+
+			if (r == PROTOBUF_C_PULL_MESSAGE) {
+				c->on_response(response, c->on_response_data);
+				protobuf_c_pull_stream_free_message(responses, response);
+				continue;
+			}
+			if (r == PROTOBUF_C_PULL_ERROR)
+				set_outcome(c, error.code, error.message);
+			else if (r == PROTOBUF_C_PULL_END)
+				set_outcome(c, PROTOBUF_C_ERROR_OK, NULL);
+			else
+				set_outcome(c, PROTOBUF_C_ERROR_INTERNAL, "a stream of responses blocked");
+			protobuf_c_error_clear(&error);
+			break;
+		}
+		protobuf_c_pull_stream_close(responses);
+	}
+	protobuf_c_grpc_sync_client_free(client);
+}
+
+static void
+run_call(Call *c)
+{
+	if (c->o->use_sync)
+		call_sync(c);
+	else
+		call_async(c);
+}
+
+/* ================================================================== */
+/* reflection */
+
+typedef struct {
+	PbcGrpc__Reflection__ServerReflectionResponse *response;
+} Reflected;
+
+static void
+keep_response(const ProtobufCMessage *m, void *data)
+{
+	Reflected *r = data;
+
+	if (r->response == NULL)
+		r->response = (PbcGrpc__Reflection__ServerReflectionResponse *) message_dup(m);
+}
+
+/* One request to the server's reflection service; NULL (and a message) on failure. */
+static PbcGrpc__Reflection__ServerReflectionResponse *
+reflect(const Opts *o, const char *host, unsigned port,
+	PbcGrpc__Reflection__ServerReflectionRequest *req)
+{
+	Reflected r = { NULL };
+	Call c;
+	ProtobufCMessage *requests[1];
+
+	memset(&c, 0, sizeof c);
+	c.o = o;
+	c.host = host;
+	c.port = port;
+	c.headers = o->reflect_headers;
+	c.n_headers = o->n_reflect_headers;
+	c.service = &reflection_v1;
+	c.method_index = 0;		/* ServerReflectionInfo */
+	requests[0] = &req->base;
+	c.requests = requests;
+	c.n_requests = 1;
+	c.on_response = keep_response;
+	c.on_response_data = &r;
+	run_call(&c);
+	if (c.code != PROTOBUF_C_ERROR_OK)
+		die(EXIT_RPC_BASE + (int) c.code, "reflection failed: %s%s%s",
+		    protobuf_c_grpc_status_name(c.code), c.message[0] ? ": " : "", c.message);
+	if (r.response == NULL)
+		die(1, "the server's reflection service did not answer");
+	return r.response;
+}
+
+static Google__Protobuf__FileDescriptorProto **
+reflect_files(const Opts *o, const char *host, unsigned port, const char *symbol, size_t *n)
+{
+	PbcGrpc__Reflection__ServerReflectionRequest req = PBC_GRPC__REFLECTION__SERVER_REFLECTION_REQUEST__INIT;
+	PbcGrpc__Reflection__ServerReflectionResponse *resp;
+	Google__Protobuf__FileDescriptorProto **files;
+	size_t i;
+
+	req.message_request_case =
+		PBC_GRPC__REFLECTION__SERVER_REFLECTION_REQUEST__MESSAGE_REQUEST_FILE_CONTAINING_SYMBOL;
+	req.file_containing_symbol = (char *) symbol;
+	resp = reflect(o, host, port, &req);
+	if (resp->message_response_case ==
+	    PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__MESSAGE_RESPONSE_ERROR_RESPONSE) {
+		/* error_code is a gRPC status: 5, NOT_FOUND, is a symbol it does not have */
+		if (resp->error_response->error_code == PROTOBUF_C_ERROR_NOT_FOUND)
+			die(1, "Symbol not found: %s", symbol);
+		die(1, "reflection: %s", resp->error_response->error_message);
+	}
+	if (resp->message_response_case !=
+	    PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__MESSAGE_RESPONSE_FILE_DESCRIPTOR_RESPONSE)
+		die(1, "the server did not send a file for %s", symbol);
+	*n = resp->file_descriptor_response->n_file_descriptor_proto;
+	files = calloc(*n + 1, sizeof *files);
+	for (i = 0; i < *n; i++) {
+		ProtobufCBinaryData b = resp->file_descriptor_response->file_descriptor_proto[i];
+
+		files[i] = google__protobuf__file_descriptor_proto__unpack(NULL, b.len, b.data);
+		if (files[i] == NULL)
+			die(1, "the server sent a file descriptor that cannot be read");
+	}
+	return files;
+}
+
+/* ================================================================== */
+/* describing: a .proto-like text of a service, message or enum */
+
+static const char *
+field_type_name(const Google__Protobuf__FieldDescriptorProto *f)
+{
+	switch (f->type) {
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_DOUBLE: return "double";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_FLOAT: return "float";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_INT64: return "int64";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_UINT64: return "uint64";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_INT32: return "int32";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_FIXED64: return "fixed64";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_FIXED32: return "fixed32";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_BOOL: return "bool";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_STRING: return "string";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_BYTES: return "bytes";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_UINT32: return "uint32";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_SFIXED32: return "sfixed32";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_SFIXED64: return "sfixed64";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_SINT32: return "sint32";
+	case GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__TYPE__TYPE_SINT64: return "sint64";
+	default: return f->type_name != NULL ? f->type_name : "?";
+	}
+}
+
+static void
+render_enum(const Google__Protobuf__EnumDescriptorProto *e, int indent)
+{
+	size_t i;
+
+	printf("%*senum %s {\n", indent, "", e->name);
+	for (i = 0; i < e->n_value; i++)
+		printf("%*s%s = %d;\n", indent + 2, "", e->value[i]->name, e->value[i]->number);
+	printf("%*s}\n", indent, "");
+}
+
+static void
+render_message(const Google__Protobuf__DescriptorProto *m, int indent, bool proto3)
+{
+	size_t i, j;
+
+	printf("%*smessage %s {\n", indent, "", m->name);
+	for (i = 0; i < m->n_nested_type; i++)
+		if (m->nested_type[i]->options == NULL || !m->nested_type[i]->options->map_entry)
+			render_message(m->nested_type[i], indent + 2, proto3);
+	for (i = 0; i < m->n_enum_type; i++)
+		render_enum(m->enum_type[i], indent + 2);
+	for (i = 0; i < m->n_field; i++) {
+		const Google__Protobuf__FieldDescriptorProto *f = m->field[i];
+		const char *label = "";
+
+		/* a map is a repeated entry message, which has the key and value */
+		for (j = 0; j < m->n_nested_type; j++) {
+			const Google__Protobuf__DescriptorProto *n = m->nested_type[j];
+			const char *tn = f->type_name != NULL ? strrchr(f->type_name, '.') : NULL;
+
+			if (tn != NULL && strcmp(tn + 1, n->name) == 0 && n->options != NULL &&
+			    n->options->map_entry && n->n_field == 2) {
+				printf("%*smap<%s, %s> %s = %d;\n", indent + 2, "",
+				       field_type_name(n->field[0]), field_type_name(n->field[1]),
+				       f->name, f->number);
+				goto next;
+			}
+		}
+		if (f->label == GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__LABEL__LABEL_REPEATED)
+			label = "repeated ";
+		else if (f->label == GOOGLE__PROTOBUF__FIELD_DESCRIPTOR_PROTO__LABEL__LABEL_REQUIRED)
+			label = "required ";
+		else if (!proto3 || f->proto3_optional)
+			label = "optional ";
+		printf("%*s%s%s %s = %d;\n", indent + 2, "", label, field_type_name(f), f->name,
+		       f->number);
+next:		;
+	}
+	printf("%*s}\n", indent, "");
+}
+
+static void
+render_service(const Google__Protobuf__ServiceDescriptorProto *s)
+{
+	size_t i;
+
+	printf("service %s {\n", s->name);
+	for (i = 0; i < s->n_method; i++) {
+		const Google__Protobuf__MethodDescriptorProto *m = s->method[i];
+
+		printf("  rpc %s ( %s%s ) returns ( %s%s );\n", m->name,
+		       m->client_streaming ? "stream " : "", m->input_type,
+		       m->server_streaming ? "stream " : "", m->output_type);
+	}
+	printf("}\n");
+}
+
+/* ---- finding a symbol in the files that reflection sent ---- */
+
+static bool
+find_in_message(const Google__Protobuf__DescriptorProto *m, const char *prefix,
+		const char *symbol, bool proto3)
+{
+	char full[512];
+	size_t i;
+
+	snprintf(full, sizeof full, "%s%s", prefix, m->name);
+	if (strcmp(full, symbol) == 0) {
+		printf("%s is a message:\n", symbol);
+		render_message(m, 0, proto3);
+		return true;
+	}
+	strncat(full, ".", sizeof full - strlen(full) - 1);
+	for (i = 0; i < m->n_enum_type; i++) {
+		char ef[512];
+
+		snprintf(ef, sizeof ef, "%s%s", full, m->enum_type[i]->name);
+		if (strcmp(ef, symbol) == 0) {
+			printf("%s is an enum:\n", symbol);
+			render_enum(m->enum_type[i], 0);
+			return true;
+		}
+	}
+	for (i = 0; i < m->n_nested_type; i++)
+		if (find_in_message(m->nested_type[i], full, symbol, proto3))
+			return true;
+	return false;
+}
+
+static bool
+find_in_file(const Google__Protobuf__FileDescriptorProto *f, const char *symbol)
+{
+	char prefix[256];
+	bool proto3 = f->syntax != NULL && strcmp(f->syntax, "proto3") == 0;
+	size_t i, j;
+
+	snprintf(prefix, sizeof prefix, "%s%s", f->package != NULL ? f->package : "",
+		 f->package != NULL && f->package[0] ? "." : "");
+	for (i = 0; i < f->n_service; i++) {
+		const Google__Protobuf__ServiceDescriptorProto *s = f->service[i];
+		char full[512];
+
+		snprintf(full, sizeof full, "%s%s", prefix, s->name);
+		if (strcmp(full, symbol) == 0) {
+			printf("%s is a service:\n", symbol);
+			render_service(s);
+			return true;
+		}
+		for (j = 0; j < s->n_method; j++) {
+			char mf[640];
+
+			snprintf(mf, sizeof mf, "%s.%s", full, s->method[j]->name);
+			if (strcmp(mf, symbol) == 0) {
+				const Google__Protobuf__MethodDescriptorProto *m = s->method[j];
+
+				printf("%s is a method:\nrpc %s ( %s%s ) returns ( %s%s );\n", symbol,
+				       m->name, m->client_streaming ? "stream " : "", m->input_type,
+				       m->server_streaming ? "stream " : "", m->output_type);
+				return true;
+			}
+		}
+	}
+	for (i = 0; i < f->n_message_type; i++)
+		if (find_in_message(f->message_type[i], prefix, symbol, proto3))
+			return true;
+	for (i = 0; i < f->n_enum_type; i++) {
+		char full[512];
+
+		snprintf(full, sizeof full, "%s%s", prefix, f->enum_type[i]->name);
+		if (strcmp(full, symbol) == 0) {
+			printf("%s is an enum:\n", symbol);
+			render_enum(f->enum_type[i], 0);
+			return true;
+		}
+	}
+	return false;
+}
+
+/* ---- the same, from what is compiled in ---- */
+
+static const ProtobufCEnumDescriptor *seen_enums[256];
+static size_t n_seen_enums;
+
+static void
+collect_message(const ProtobufCMessageDescriptor *d)
+{
+	size_t i;
+
+	for (i = 0; i < n_seen_msgs; i++)
+		if (seen_msgs[i] == d)
+			return;
+	if (n_seen_msgs >= 256)
+		return;
+	seen_msgs[n_seen_msgs++] = d;
+	for (i = 0; i < d->n_fields; i++) {
+		const ProtobufCFieldDescriptor *f = &d->fields[i];
+		size_t j;
+
+		if (f->type == PROTOBUF_C_TYPE_MESSAGE)
+			collect_message(f->descriptor);
+		else if (f->type == PROTOBUF_C_TYPE_ENUM) {
+			for (j = 0; j < n_seen_enums; j++)
+				if (seen_enums[j] == f->descriptor)
+					break;
+			if (j == n_seen_enums && n_seen_enums < 256)
+				seen_enums[n_seen_enums++] = f->descriptor;
+		}
+	}
+}
+
+static void
+collect_known(void)
+{
+	size_t i, j;
+
+	for (i = 0; i < N_KNOWN; i++)
+		for (j = 0; j < known[i]->n_methods; j++) {
+			collect_message(known[i]->methods[j].input);
+			collect_message(known[i]->methods[j].output);
+		}
+}
+
+static void
+describe_known(const Opts *o, const char *symbol)
+{
+	size_t i, j;
+	Google__Protobuf__DescriptorProto *mp;
+
+	for (i = 0; i < N_KNOWN; i++) {
+		const ProtobufCSvcDescriptor *s = known[i];
+
+		if (strcmp(s->name, symbol) == 0) {
+			Google__Protobuf__ServiceDescriptorProto *sp =
+				protobuf_c_service_descriptor_proto_new(s, NULL);
+
+			printf("%s is a service:\n", symbol);
+			render_service(sp);
+			return;
+		}
+		for (j = 0; j < s->n_methods; j++) {
+			char full[256];
+
+			snprintf(full, sizeof full, "%s.%s", s->name, s->methods[j].name);
+			if (strcmp(full, symbol) == 0) {
+				printf("%s is a method:\nrpc %s ( %s%s ) returns ( %s%s );\n", symbol,
+				       s->methods[j].name,
+				       s->methods[j].flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING ? "stream " : "",
+				       s->methods[j].input->name,
+				       s->methods[j].flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING ? "stream " : "",
+				       s->methods[j].output->name);
+				return;
+			}
+		}
+	}
+	collect_known();
+	for (i = 0; i < n_seen_msgs; i++)
+		if (strcmp(seen_msgs[i]->name, symbol) == 0) {
+			mp = protobuf_c_descriptor_proto_new(seen_msgs[i], NULL);
+			printf("%s is a message:\n", symbol);
+			render_message(mp, 0, true);
+			if (o->msg_template) {
+				ProtobufCMessage *t = calloc(1, seen_msgs[i]->sizeof_message);
+
+				protobuf_c_registry_message_init(seen_msgs[i], t);
+				printf("\nMessage template:\n");
+				print_json(t, true);
+				free(t);
+			}
+			return;
+		}
+	for (i = 0; i < n_seen_enums; i++)
+		if (strcmp(seen_enums[i]->name, symbol) == 0) {
+			Google__Protobuf__EnumDescriptorProto *ep =
+				protobuf_c_enum_descriptor_proto_new(seen_enums[i], NULL);
+
+			printf("%s is an enum:\n", symbol);
+			render_enum(ep, 0);
+			return;
+		}
+	die(1, "Symbol not found: %s", symbol);
+}
+
+/* ================================================================== */
+/* descriptors from files: -proto and -protoset */
+
+static ProtobufCRegistry *file_registry;
+
+static char *
+read_file(const char *path, size_t *len)
+{
+	FILE *fp = fopen(path, "rb");
+	size_t n = 0, cap = 1 << 16;
+	char *buf;
+
+	if (fp == NULL)
+		return NULL;
+	buf = malloc(cap);
+	for (;;) {
+		size_t r = fread(buf + n, 1, cap - n, fp);
+
+		n += r;
+		if (r == 0)
+			break;
+		if (n == cap)
+			buf = realloc(buf, cap *= 2);
+	}
+	fclose(fp);
+	*len = n;
+	return buf;
+}
+
+static void
+load_files(const Opts *o)
+{
+	size_t i;
+
+	if (o->n_protos == 0 && o->n_protosets == 0)
+		return;
+	file_registry = protobuf_c_registry_new(NULL);
+	for (i = 0; i < o->n_protosets; i++) {
+		size_t len;
+		char *data = read_file(o->protosets[i], &len);
+		ProtobufCRegistryResult r;
+
+		if (data == NULL)
+			die(2, "cannot read %s", o->protosets[i]);
+		if (!protobuf_c_registry_add_file_descriptor_set_data(file_registry, len,
+								      (const uint8_t *) data, &r))
+			die(2, "%s: %s", o->protosets[i], r.message);
+		protobuf_c_registry_result_clear(&r);
+		free(data);
+	}
+	{	/* as grpcurl: with no -import-path, names are relative to the working directory */
+		static const char *const here[] = { "." };
+		ProtobufCRegistryParseOptions po = PROTOBUF_C_REGISTRY_PARSE_OPTIONS_INIT;
+
+		po.import_dirs = o->n_import_paths > 0 ? o->import_paths : here;
+		po.n_import_dirs = o->n_import_paths > 0 ? o->n_import_paths : 1;
+		for (i = 0; i < o->n_protos; i++) {
+			ProtobufCRegistryResult r;
+
+			if (!protobuf_c_registry_parse_proto_file(file_registry, o->protos[i], &po, &r)) {
+				if (r.line > 0)
+					die(2, "%s:%zu:%zu: %s", r.file[0] ? r.file : o->protos[i],
+					    r.line, r.column, r.message);
+				die(2, "%s: %s", r.file[0] ? r.file : o->protos[i], r.message);
+			}
+			protobuf_c_registry_result_clear(&r);
+		}
+	}
+	any_registry = file_registry;
+}
+
+static void
+list_namespace(const ProtobufCRegistryNamespace *ns, const char *only)
+{
+	size_t i;
+
+	for (i = 0; i < protobuf_c_registry_namespace_n_services(ns); i++) {
+		const ProtobufCSvcDescriptor *d = protobuf_c_registry_namespace_service(ns, i);
+		size_t j;
+
+		if (only == NULL) {
+			puts(d->name);
+		} else if (strcmp(d->name, only) == 0) {
+			for (j = 0; j < d->n_methods; j++)
+				printf("%s.%s\n", d->name, d->methods[j].name);
+		}
+	}
+	for (i = 0; i < protobuf_c_registry_namespace_n_namespaces(ns); i++)
+		list_namespace(protobuf_c_registry_namespace_namespace(ns, i), only);
+}
+
+static void
+describe_services(const ProtobufCRegistryNamespace *ns)
+{
+	size_t i;
+
+	for (i = 0; i < protobuf_c_registry_namespace_n_services(ns); i++) {
+		const ProtobufCSvcDescriptor *d = protobuf_c_registry_namespace_service(ns, i);
+
+		printf("%s is a service:\n", d->name);
+		render_service(protobuf_c_service_descriptor_proto_new(d, NULL));
+		puts("");
+	}
+	for (i = 0; i < protobuf_c_registry_namespace_n_namespaces(ns); i++)
+		describe_services(protobuf_c_registry_namespace_namespace(ns, i));
+}
+
+/* a service, method, message or enum of the files, described; false if there is none */
+static bool
+describe_registry(const Opts *o, const ProtobufCRegistry *reg, const char *symbol)
+{
+	const ProtobufCSvcDescriptor *sv = protobuf_c_registry_find_service(reg, symbol);
+	const ProtobufCMessageDescriptor *m;
+	const ProtobufCEnumDescriptor *e;
+	char *dot;
+
+	if (sv != NULL) {
+		printf("%s is a service:\n", symbol);
+		render_service(protobuf_c_service_descriptor_proto_new(sv, NULL));
+		return true;
+	}
+	if ((m = protobuf_c_registry_find_message(reg, symbol)) != NULL) {
+		printf("%s is a message:\n", symbol);
+		render_message(protobuf_c_descriptor_proto_new(m, NULL), 0, true);
+		if (o->msg_template) {
+			ProtobufCMessage *t = calloc(1, m->sizeof_message);
+
+			protobuf_c_registry_message_init(m, t);
+			printf("\nMessage template:\n");
+			print_json(t, true);
+			free(t);
+		}
+		return true;
+	}
+	if ((e = protobuf_c_registry_find_enum(reg, symbol)) != NULL) {
+		printf("%s is an enum:\n", symbol);
+		render_enum(protobuf_c_enum_descriptor_proto_new(e, NULL), 0);
+		return true;
+	}
+	dot = strrchr(symbol, '.');
+	if (dot != NULL) {		/* service.method */
+		char *svc = strndup(symbol, (size_t) (dot - symbol));
+		const ProtobufCSvcDescriptor *d = protobuf_c_registry_find_service(reg, svc);
+		unsigned j;
+
+		free(svc);
+		for (j = 0; d != NULL && j < d->n_methods; j++)
+			if (strcmp(d->methods[j].name, dot + 1) == 0) {
+				const ProtobufCSvcMethodDescriptor *md = &d->methods[j];
+
+				printf("%s is a method:\nrpc %s ( %s%s ) returns ( %s%s );\n", symbol,
+				       md->name, md->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING ? "stream " : "",
+				       md->input->name,
+				       md->flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING ? "stream " : "",
+				       md->output->name);
+				return true;
+			}
+	}
+	return false;
+}
+
+/* ================================================================== */
+/* the commands */
+
+static void
+cmd_list(const Opts *o, const char *host, unsigned port, const char *service)
+{
+	size_t i;
+
+	if (file_registry != NULL) {		/* the files, as grpcurl: the server is not asked */
+		list_namespace(protobuf_c_registry_root(file_registry), service);
+		return;
+	}
+
+	if (host == NULL) {		/* what is compiled in */
+		for (i = 0; i < N_KNOWN; i++) {
+			if (service == NULL) {
+				puts(known[i]->name);
+			} else if (strcmp(known[i]->name, service) == 0) {
+				size_t j;
+
+				for (j = 0; j < known[i]->n_methods; j++)
+					printf("%s.%s\n", service, known[i]->methods[j].name);
+				return;
+			}
+		}
+		if (service != NULL)
+			die(1, "Service not found: %s", service);
+		return;
+	}
+	if (service == NULL) {
+		PbcGrpc__Reflection__ServerReflectionRequest req = PBC_GRPC__REFLECTION__SERVER_REFLECTION_REQUEST__INIT;
+		PbcGrpc__Reflection__ServerReflectionResponse *resp;
+
+		req.message_request_case =
+			PBC_GRPC__REFLECTION__SERVER_REFLECTION_REQUEST__MESSAGE_REQUEST_LIST_SERVICES;
+		req.list_services = "*";
+		resp = reflect(o, host, port, &req);
+		if (resp->message_response_case !=
+		    PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__MESSAGE_RESPONSE_LIST_SERVICES_RESPONSE)
+			die(1, "the server did not list its services%s%s",
+			    resp->message_response_case ==
+			    PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__MESSAGE_RESPONSE_ERROR_RESPONSE ? ": " : "",
+			    resp->message_response_case ==
+			    PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__MESSAGE_RESPONSE_ERROR_RESPONSE
+			    ? resp->error_response->error_message : "");
+		for (i = 0; i < resp->list_services_response->n_service; i++)
+			puts(resp->list_services_response->service[i]->name);
+	} else {
+		size_t n, j, k;
+		Google__Protobuf__FileDescriptorProto **files = reflect_files(o, host, port, service, &n);
+
+		for (i = 0; i < n; i++)
+			for (j = 0; j < files[i]->n_service; j++) {
+				char full[512];
+
+				snprintf(full, sizeof full, "%s%s%s", files[i]->package ? files[i]->package : "",
+					 files[i]->package && files[i]->package[0] ? "." : "",
+					 files[i]->service[j]->name);
+				if (strcmp(full, service) != 0)
+					continue;
+				for (k = 0; k < files[i]->service[j]->n_method; k++)
+					printf("%s.%s\n", service, files[i]->service[j]->method[k]->name);
+				return;
+			}
+		die(1, "Service not found: %s", service);
+	}
+}
+
+static void
+cmd_describe(const Opts *o, const char *host, unsigned port, const char *symbol)
+{
+	size_t i;
+
+	if (file_registry != NULL) {
+		if (symbol == NULL) {		/* every service of the files */
+			describe_services(protobuf_c_registry_root(file_registry));
+			return;
+		}
+		if (!describe_registry(o, file_registry, symbol))
+			die(1, "Symbol not found: %s", symbol);
+		return;
+	}
+
+	if (host == NULL) {
+		if (symbol != NULL) {
+			describe_known(o, symbol);
+		} else {
+			for (i = 0; i < N_KNOWN; i++) {
+				describe_known(o, known[i]->name);
+				puts("");
+			}
+		}
+		return;
+	}
+	if (symbol == NULL) {		/* everything the server lists */
+		PbcGrpc__Reflection__ServerReflectionRequest req = PBC_GRPC__REFLECTION__SERVER_REFLECTION_REQUEST__INIT;
+		PbcGrpc__Reflection__ServerReflectionResponse *resp;
+
+		req.message_request_case =
+			PBC_GRPC__REFLECTION__SERVER_REFLECTION_REQUEST__MESSAGE_REQUEST_LIST_SERVICES;
+		req.list_services = "*";
+		resp = reflect(o, host, port, &req);
+		for (i = 0; resp->message_response_case ==
+			    PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__MESSAGE_RESPONSE_LIST_SERVICES_RESPONSE &&
+			    i < resp->list_services_response->n_service; i++) {
+			cmd_describe(o, host, port, resp->list_services_response->service[i]->name);
+			puts("");
+		}
+		return;
+	}
+	{
+		size_t n;
+		Google__Protobuf__FileDescriptorProto **files = reflect_files(o, host, port, symbol, &n);
+
+		for (i = 0; i < n; i++)
+			if (find_in_file(files[i], symbol))
+				return;
+		die(1, "Symbol not found: %s", symbol);
+	}
+}
+
+/* service/method, or service.method */
+static bool
+find_method(const char *name, const ProtobufCSvcDescriptor **svc, unsigned *index)
+{
+	size_t i, j;
+
+	for (i = 0; i < N_KNOWN; i++) {
+		size_t n = strlen(known[i]->name);
+
+		if (strncmp(name, known[i]->name, n) != 0 || (name[n] != '/' && name[n] != '.'))
+			continue;
+		for (j = 0; j < known[i]->n_methods; j++)
+			if (strcmp(name + n + 1, known[i]->methods[j].name) == 0) {
+				*svc = known[i];
+				*index = (unsigned) j;
+				return true;
+			}
+	}
+	return false;
+}
+
+/* ---- services of the server: its reflection fills a registry ---- */
+
+typedef struct {
+	ProtobufCGrpcClient *client;
+	ProtobufCGrpcIoSystem *io;
+	bool ok;
+	char message[300];
+} Fetched;
+
+static void
+fetched_free_client(void *arg)
+{
+	protobuf_c_grpc_client_free(((Fetched *) arg)->client);	/* then the loop runs out */
+}
+
+static void
+fetched_done(const ProtobufCRegistryReflectionResult *r, void *data)
+{
+	Fetched *f = data;
+
+	f->ok = r->ok;
+	snprintf(f->message, sizeof f->message, "%s", r->message);
+	f->io->post(f->io, fetched_free_client, f);
+}
+
+/* Ask the server what it serves, into a registry (which lives for the rest of
+ * the program: what it makes is used by the call). The fetch is made with the
+ * asynchronous client, whichever API the call is then made with. */
+static ProtobufCRegistry *
+fetch_registry(const Opts *o, const char *host, unsigned port)
+{
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
+	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
+	ProtobufCRegistry *registry = protobuf_c_registry_new(NULL);
+	Fetched f;
+
+	memset(&f, 0, sizeof f);
+	po.loop = loop;
+	f.io = protobuf_c_grpc_io_system_new_poll(&po);
+	f.io->ref(f.io);			/* ours, to post with */
+	co.host = host;
+	co.port = port;
+	co.io = f.io;
+	co.server_name = o->servername;
+	co.authority = o->authority;
+	co.user_agent = o->user_agent;
+	SET_COMPRESSION(co, o);
+	co.connect_timeout_ms = ms(o->connect_timeout);
+	if (!o->plaintext)
+		co.secure_transport = make_tls(o);
+	co.credentials = make_header_credentials(o->reflect_headers, o->n_reflect_headers);
+	co.allow_insecure_credentials = o->plaintext;
+	f.client = protobuf_c_grpc_client_new(&co);
+	if (f.client == NULL || registry == NULL)
+		die(1, "cannot create the client");
+	any_registry = registry;
+	protobuf_c_registry_reflection_fetch(registry, f.client, ms(o->max_time), fetched_done, &f);
+	protobuf_c_grpc_poll_loop_run(loop);
+	f.io->destroy(f.io);
+	protobuf_c_grpc_poll_loop_run_once(loop, 0);
+	protobuf_c_grpc_poll_loop_close(loop);
+	if (!f.ok)
+		die(1, "cannot get the server's services by reflection: %s",
+		    f.message[0] ? f.message : "it failed");
+	return registry;
+}
+
+/* "pkg.Service/Method" or "pkg.Service.Method", among the services that the server told of */
+static bool
+find_dynamic_method(ProtobufCRegistry *registry, const char *name,
+		    const ProtobufCSvcDescriptor **svc, unsigned *index)
+{
+	char *copy = strdup(name), *sep = strchr(copy, '/');
+	const ProtobufCSvcDescriptor *d;
+	unsigned j;
+
+	if (sep == NULL)
+		sep = strrchr(copy, '.');
+	if (sep == NULL) {
+		free(copy);
+		return false;
+	}
+	*sep = '\0';
+	d = protobuf_c_registry_find_service(registry, copy);
+	if (d != NULL)
+		for (j = 0; j < d->n_methods; j++)
+			if (strcmp(sep + 1, d->methods[j].name) == 0) {
+				*svc = d;
+				*index = j;
+				free(copy);
+				return true;
+			}
+	free(copy);
+	return false;
+}
+
+static void
+print_response(const ProtobufCMessage *m, void *data)
+{
+	print_json(m, ((const Opts *) data)->emit_defaults);
+}
+
+static int
+cmd_invoke(const Opts *o, const char *host, unsigned port, const char *method_name)
+{
+	const ProtobufCSvcDescriptor *svc;
+	unsigned index;
+	Requests reqs;
+	Call c;
+	char *text;
+	const ProtobufCSvcMethodDescriptor *m;
+
+	if (file_registry != NULL && find_dynamic_method(file_registry, method_name, &svc, &index)) {
+		/* the descriptors of the files */
+	} else if (o->use_reflection || !find_method(method_name, &svc, &index)) {
+		/* not compiled in (or not wanted): the server's own descriptors */
+		if (host == NULL)
+			die(1, "this program has no method %s compiled in (see `list`)", method_name);
+		if (!find_dynamic_method(fetch_registry(o, host, port), method_name, &svc, &index))
+			die(1, "the server has no method %s", method_name);
+	}
+	m = &svc->methods[index];
+	text = o->data == NULL ? strdup("") :
+	       strcmp(o->data, "@") == 0 ? read_all(stdin) : strdup(o->data);
+	parse_requests(o, m->input, text, &reqs);
+	if (!(m->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING)) {
+		if (reqs.n > 1)
+			die(2, "method %s takes one request, and there are %zu", method_name, reqs.n);
+		if (reqs.n == 0) {		/* as grpcurl: an empty request */
+			ProtobufCMessage *empty = calloc(1, m->input->sizeof_message);
+
+			protobuf_c_registry_message_init(m->input, empty);
+			reqs.msgs = calloc(1, sizeof *reqs.msgs);
+			reqs.msgs[0] = message_dup(empty);
+			reqs.n = 1;
+			free(empty);
+		}
+	}
+	if (o->verbose)
+		fprintf(stderr, "Resolved method descriptor: rpc %s ( %s%s ) returns ( %s%s );\n"
+				"Sending %zu request message(s) with the %s API\n", m->name,
+			m->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING ? "stream " : "", m->input->name,
+			m->flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING ? "stream " : "", m->output->name,
+			reqs.n, o->use_sync ? "sync" : "async");
+	memset(&c, 0, sizeof c);
+	c.o = o;
+	c.host = host;
+	c.port = port;
+	c.headers = o->rpc_headers;
+	c.n_headers = o->n_rpc_headers;
+	c.service = svc;
+	c.method_index = index;
+	c.requests = reqs.msgs;
+	c.n_requests = reqs.n;
+	c.on_response = print_response;
+	c.on_response_data = (void *) o;
+	run_call(&c);
+	if (c.code != PROTOBUF_C_ERROR_OK) {
+		fprintf(stderr, "ERROR:\n  Code: %s\n  Message: %s\n", protobuf_c_grpc_status_name(c.code),
+			c.message);
+		return EXIT_RPC_BASE + (int) c.code;
+	}
+	return 0;
+}
+
+int
+main(int argc, char **argv)
+{
+	Opts o;
+	int first, n_args;
+	char **args;
+	char *host = NULL;
+	unsigned port = 0;
+
+	memset(&o, 0, sizeof o);
+	init_known();
+	first = parse_flags(argc, argv, &o);
+	text_output = o.text_format;
+#ifdef HAVE_ZLIB
+	if (o.compression != NULL && find_compressor(o.compression) == NULL)
+		die(2, "-compression: no such algorithm %s (this build has gzip, deflate"
+#ifdef HAVE_ZSTD
+		    ", zstd"
+#endif
+#ifdef HAVE_SNAPPY
+		    ", snappy"
+#endif
+		    ")", o.compression);
+#endif
+	load_files(&o);
+	args = argv + first;
+	n_args = argc - first;
+	if (n_args == 0) {
+		fputs(help_text, stderr);
+		return 2;
+	}
+	/* [address] list|describe [symbol]  |  address service/method */
+	if ((strcmp(args[0], "list") == 0 || strcmp(args[0], "describe") == 0) &&
+	    strchr(args[0], ':') == NULL && n_args <= 2) {
+		/* no address: what is compiled in */
+		if (strcmp(args[0], "list") == 0)
+			cmd_list(&o, NULL, 0, n_args > 1 ? args[1] : NULL);
+		else
+			cmd_describe(&o, NULL, 0, n_args > 1 ? args[1] : NULL);
+		return 0;
+	}
+	split_address(&o, args[0], &host, &port);
+	if (n_args == 1)
+		die(2, "what to do with %s? (list, describe, or service/method)", args[0]);
+	if (strcmp(args[1], "list") == 0) {
+		cmd_list(&o, host, port, n_args > 2 ? args[2] : NULL);
+		return 0;
+	}
+	if (strcmp(args[1], "describe") == 0) {
+		cmd_describe(&o, host, port, n_args > 2 ? args[2] : NULL);
+		return 0;
+	}
+	return cmd_invoke(&o, host, port, args[1]);
+}

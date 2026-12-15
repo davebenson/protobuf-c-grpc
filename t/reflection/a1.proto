@@ -1,0 +1,4 @@
+syntax = "proto2";
+package ra;
+import "b1.proto";
+message X { optional rb.Y y = 1; }

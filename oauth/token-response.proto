@@ -1,0 +1,26 @@
+// What the part of a token endpoint's answer (RFC 6749 section 5.1 and 5.2)
+// that protobuf-c-grpc-oauth uses looks like, to be read with protobuf-c's
+// JSON reader. Other members are ignored.
+//
+// The generated code, token-response.pb-c.[ch], is checked in: regenerate it
+// with protoc-gen-c after changing this file, from this directory:
+//
+//   protoc --plugin=protoc-gen-c -I. --c_out=. token-response.proto
+//
+// proto2 so that an absent member is distinct from an empty or zero one.
+syntax = "proto2";
+
+package grpc.oauth;
+
+message TokenResponse {
+  optional string access_token = 1;
+  optional string token_type = 2;
+  // Seconds. Servers send a number or, some of them, a string.
+  optional double expires_in = 3;
+  optional string refresh_token = 4;
+  optional string error = 5;
+  optional string error_description = 6;
+  // OpenID Connect: what an "ID token" request is answered with instead of
+  // an access_token.
+  optional string id_token = 7;
+}

@@ -1,0 +1,106 @@
+# grpcurl-clone
+
+A command line tool in the manner of [grpcurl](https://github.com/fullstorydev/grpcurl):
+it calls gRPC services with JSON (or the protobuf text format) and asks servers
+what they serve. It was written to find what protobuf-c-grpc lacks for such a
+tool, so the part that matters most is [the gaps](#gaps) below.
+
+    grpcurl-clone [flags] [address] list [service]
+    grpcurl-clone [flags] [address] describe [symbol]
+    grpcurl-clone [flags] address service/method
+
+* **Where the descriptors come from,** as in grpcurl, in this order:
+  1. the `.proto` files and descriptor sets of `-proto` and `-protoset` (more
+     than one of each; `-import-path` says where to look for a file that is not
+     there as given). With any, `list` and `describe` do not ask the server;
+  2. for a call, the services compiled into the program (Greeter, etcd's KV,
+     Watch, Lease and Auth, the file store, the reflection service), unless
+     `-use-reflection`;
+  3. the server's reflection service, which fills a registry
+     (`protobuf-c-registry.h`) with message and service descriptors made at run
+     time, streaming included: for a service the program does not have, for every
+     call with `-use-reflection`, and for `list` and `describe` of an address.
+     With no address, `list` and `describe` show the compiled-in services.
+* **`list`, `describe`:** `list` shows the services, or the methods of one;
+  `describe` prints a service, method, message or enum as `.proto` text (all
+  the services without a symbol, with `-proto` or `-protoset`).
+* **A call:** `-d` is the request, as JSON (several values, or `@` for standard
+  input, for a stream of requests) or, with `-format text`, as the protobuf text
+  format (one message); the responses are written the same way. Unary, server
+  streaming, client streaming and bidirectional methods all work. `Any` is
+  resolved from the messages of the registry in use and the compiled-in ones.
+* **`-api sync|async`:** which of the library's client APIs makes the calls and
+  the reflection requests of `list` and `describe`: `ProtobufCGrpcSyncClient`
+  (calls that wait, with `ProtobufCSyncSvc` and pull streams) or
+  `ProtobufCGrpcClient` on the poll loop (callbacks and push streams). The two
+  give the same results; the [smoke test](smoke-test.sh) runs everything on
+  both. (Getting the descriptors for a call from reflection always uses the
+  asynchronous client: that is what the registry's fetch is made with.)
+* **Exit status:** as grpcurl's, 64 plus the gRPC status of a failed call (so
+  `UNAVAILABLE`, 14, is 78); 2 for bad usage, 1 for other failures.
+
+## Flags
+
+| grpcurl flag | here |
+| --- | --- |
+| `-plaintext`, `-insecure`, `-cacert`, `-cert`, `-key`, `-servername`, `-authority` | yes (needs OpenSSL for TLS) |
+| `-d` (including `@`), `-H`, `-rpc-header`, `-reflect-header` | yes: headers are call credentials (see gap 1) |
+| `-emit-defaults`, `-allow-unknown-fields` | yes |
+| `-msg-template` | yes, for `describe` of a message of the program or of a `-proto` or `-protoset` file (the template has the defaults, not sample values); not for what reflection describes |
+| `-max-time`, `-connect-timeout`, `-keepalive-time`, `-max-msg-sz` | yes |
+| `-v` | says what it resolved; the headers and trailers it should show are gap 1 |
+| `-version`, `-help` | yes |
+| `-proto`, `-protoset`, `-import-path` | yes, imports followed; with the registry's limits (see below) |
+| `-use-reflection` | yes: the descriptors of a call come from the server's reflection, compiled in or not |
+| `-unix` | yes (the address is a socket path) |
+| `-format json\|text` | yes |
+| `-user-agent` | yes (`ProtobufCGrpcClientOptions::user_agent`) |
+| `-use-compression` | yes: requests are sent in gzip; needs a build with zlib. Every algorithm built in (gzip, deflate, zstd, snappy) is always read |
+| `-compression NAME` | (not in grpcurl) the algorithm for requests, instead of gzip |
+| `-expand-headers` | no (not done: it is no gap of the library) |
+
+`-proto` is read by the registry's own `.proto` parser
+(`protobuf_c_registry_parse_proto_file()` in `protobuf-c-registry.h`), which
+follows `import` as grpcurl does: a file is looked for as `<dir>/<name>` in each
+`-import-path` directory in order (with none given, in the working directory),
+a path under a directory is the same file as the import of it, and a file is
+read once however many import it. `google/protobuf/*.proto` need not be found:
+the well-known types are taken to be built in where the registry has them. The
+parser has its limits otherwise (no editions or groups, options mostly
+ignored); a descriptor set that `protoc --include_imports --descriptor_set_out`
+wrote has everything and is the way for those.
+
+## Gaps
+
+What writing it showed that protobuf-c-grpc (or protobuf-c) does not have, most
+important first:
+
+1. **Response metadata and per-call request metadata.** A call's outcome is the
+   messages and a status: there is no way to read the response headers or the
+   trailers (grpcurl's `-v` prints them), and request headers are those of the
+   client's call credentials, the same for every call (`-H` is one such
+   object), not an argument of a call. Cleartext headers need
+   `allow_insecure_credentials`.
+2. **Status details.** An error carries a code and a message, and library-made
+   details (`ProtobufCGrpcTlsFailure`, `ProtobufCGrpcIoFailure`), but not the
+   `grpc-status-details-bin` that servers send (a `google.rpc.Status` with
+   `Any` details), which grpcurl prints.
+3. **Not gaps of the library, but simplifications:**
+   a server that refuses `-use-compression` (UNIMPLEMENTED) is not retried
+   without it; the requests are all read
+   before the first is sent (a stream could be fed from standard input as it
+   arrives, with either API); `list` and `describe` ask for `grpc.reflection.v1`
+   only (the fetch for a call tries `v1alpha` too); a message template has
+   defaults rather than sample values; a request in the text format is one
+   message, so it cannot feed a stream of requests; `Any` through the registry
+   is wired but not covered by the smoke test.
+
+## Building and testing
+
+It is built with the examples (CMake and autotools), needs the poll adapter, and
+uses OpenSSL for TLS if there is any. `smoke-test.sh` runs `libuv-server` (which
+serves reflection and a Server header) and calls it with both APIs: in
+cleartext, over a unix-domain socket, over TLS with a throwaway certificate, by
+the compiled-in descriptors, by reflection, and by a `.proto` file and a
+descriptor set (protoc is used if there is one); and, if docker is there, runs
+the bidirectional calls against etcd (`etcdserverpb.Watch/Watch`).

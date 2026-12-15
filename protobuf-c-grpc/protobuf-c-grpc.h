@@ -1,0 +1,636 @@
+/*
+ * protobuf-c-grpc: gRPC over HTTP/2 for protobuf-c, built on nghttp2-v2.
+ *
+ * Servers and clients are both described using the standard ProtobufCAsyncSvc
+ * interface; streaming methods use ProtobufCPushStream (see
+ * protobuf-c-streams.h). Most programs give a server or client an I/O system and
+ * let it run its own connections (see README.md).
+ *
+ * Two parts have headers of their own:
+ *  - protobuf-c-grpc-synchronous.h: calls that wait for their answers;
+ *  - protobuf-c-grpc-conn.h: the protocol without I/O, for a caller that
+ *    owns the sockets itself.
+ *
+ * Nothing in this library is thread safe unless it says so: a connection, and
+ * every call made through it, must be used from one thread (or with external
+ * locking). The exceptions are a client created with `thread_safe` (see
+ * ProtobufCGrpcClientOptions), which can be called from any thread, and a
+ * server created with `thread_safe` (see ProtobufCGrpcServerOptions), whose
+ * handlers can answer from any thread.
+ */
+#ifndef PROTOBUF_C_GRPC_H
+#define PROTOBUF_C_GRPC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#include <protobuf-c/protobuf-c.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-svc.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-streams.h>
+
+#include "protobuf-c-grpc-io.h"
+#include "protobuf-c-grpc-stats.h"
+#include "protobuf-c-grpc-auth.h"
+#include "protobuf-c-grpc-compress.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * How a call ended, as callbacks are told; the codes are gRPC's
+ * (ProtobufCErrorCode). The library fills these in, and may add members at the
+ * end: `struct_size` says how many it knows of.
+ */
+typedef struct ProtobufCGrpcCallStatus {
+	size_t struct_size;
+	ProtobufCErrorCode code;
+	const char *message;		/* may be NULL */
+	/** The error the call ended with, with its details (see
+	 *  protobuf_c_error_get_detail()), or NULL if it has none: only a
+	 *  struct_size that covers this member says there is one. Valid only
+	 *  during the callback. */
+	const ProtobufCError *error;
+} ProtobufCGrpcCallStatus;
+
+/** Upper-case name of a status code, e.g. "NOT_FOUND". */
+const char *protobuf_c_grpc_status_name(ProtobufCErrorCode status);
+
+/** A set of services that connections can serve. */
+typedef struct ProtobufCGrpcServer ProtobufCGrpcServer;
+
+/**
+ * Called when a call finishes, on the client and the server alike.
+ * `status` is only valid during the callback. `method` is NULL on the server when the request
+ * named no known method (or was not gRPC).
+ */
+typedef void (*ProtobufCGrpcCallDoneFn)(const ProtobufCSvcMethodDescriptor *method,
+					 const ProtobufCGrpcCallStatus *status,
+					 void *user_data);
+
+/*
+ * About all the options structs in this library: set `struct_size` to
+ * sizeof the struct (the *_INIT macros do this) and leave every other field
+ * you do not use zeroed. The library reads only as many bytes as
+ * `struct_size` says, so a program built against an older version of a
+ * struct keeps working when fields are added at its end. A struct with
+ * `struct_size` 0 is rejected.
+ */
+
+/*
+ * The server type serves two uses. Without I/O components (options NULL,
+ * or no `io`) it is just a registry of services that you attach to
+ * connections you drive yourself. With an I/O system (see
+ * ProtobufCGrpcServerOptions below) it also listens and runs its own
+ * connections.
+ */
+typedef struct ProtobufCGrpcServerOptions ProtobufCGrpcServerOptions;
+
+/**
+ * Create a server from `options` (which may be NULL for an empty registry
+ * with default settings). Services are not owned by the server; they must
+ * outlive it. Returns NULL on failure, and then nothing has been taken. On
+ * success the server takes its own references to `io` and `secure_transport`
+ * (see ProtobufCGrpcIoSystem::ref).
+ */
+ProtobufCGrpcServer *protobuf_c_grpc_server_new(
+	const ProtobufCGrpcServerOptions *options);
+void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
+
+/**
+ * Register a service, which is looked up by its descriptor's full name.
+ *
+ * What a handler is given:
+ *  - a stream of requests is finished with end() only if the client sent all
+ *    it meant to, and otherwise with error(): for a call that was reset, timed
+ *    out or lost its connection. If the handler answers first, the stream is
+ *    finished when the client stops (or when the connection goes).
+ *  - for a stream of responses, if the call is over before the handler
+ *    finishes the stream, its cancel() is called, once, if it set one. The
+ *    handler must still finish the stream. Messages written meanwhile are
+ *    dropped.
+ *
+ * Sending is flow controlled for a producer that sets pause() on the stream:
+ * it is called (true) once 64 KiB wait to be sent, and (false) when no more
+ * than 32 KiB do, or when the call is over, after any cancel(). Nothing is
+ * refused or lost if it writes on regardless. As protobuf-c-streams.h says,
+ * do not write from inside pause(): have the loop do it (a timer, or the I/O
+ * system's post()). Both are called on the loop thread, so a producer on
+ * another thread should only set a flag or signal from them, and what it has
+ * written that the loop has not yet taken is not counted.
+ * A handler of a unary method is not told that its call is over (a deadline
+ * passed, say): it can go on running, and its response is ignored.
+ *
+ * Returns 0, or -1 if the descriptor has no name (CODE_SIZE) or the name is
+ * already registered.
+ */
+int protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service);
+
+/* ------------------------------------------------------------------ */
+/* Servers and clients that run their own connections */
+
+/**
+ * Options for protobuf_c_grpc_server_new(). Everything is optional except
+ * `struct_size` (see the note about options structs above), but a server
+ * that listens needs `io`.
+ *
+ *   ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+ *   ProtobufCAsyncSvc *services[] = { &my_service.base };
+ *   o.services = services;
+ *   o.n_services = 1;
+ *   o.io = protobuf_c_grpc_io_system_new_uv(&uv_options);    // -uv library
+ *   o.secure_transport = protobuf_c_grpc_secure_transport_system_new_openssl(&ssl_options);
+ *   ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(&o);
+ *   protobuf_c_grpc_server_listen(server, "0.0.0.0", 50051);
+ */
+struct ProtobufCGrpcServerOptions {
+	/** sizeof(ProtobufCGrpcServerOptions). */
+	size_t struct_size;
+	/** The services to serve, looked up by full name; the array is copied
+	 *  but the services are not and must outlive the server. */
+	ProtobufCAsyncSvc *const *services;
+	size_t n_services;
+	/**
+	 * The event loop (see protobuf-c-grpc-io.h). Ownership passes to the
+	 * server on success, which calls its `destroy` at the end. Without it
+	 * the server cannot listen.
+	 */
+	ProtobufCGrpcIoSystem *io;
+	/**
+	 * Optional TLS. With it, connections use TLS and must negotiate ALPN
+	 * "h2"; without it they are cleartext HTTP/2 (h2c), which is right
+	 * behind a TLS-terminating proxy. Ownership as for `io`.
+	 */
+	ProtobufCGrpcSecureTransportSystem *secure_transport;
+	/** Largest accepted message in bytes; 0 means 4 MiB. */
+	size_t max_message_size;
+	/** Deadline (ms) for calls whose client sent no `grpc-timeout`; 0 =
+	 *  none. */
+	uint64_t default_timeout_ms;
+	/** The longest deadline (ms) a client may ask for; 0 = unlimited. */
+	uint64_t max_timeout_ms;
+	/** Optional; see ProtobufCGrpcCallDoneFn. */
+	ProtobufCGrpcCallDoneFn on_call_done;
+	void *user_data;
+	/**
+	 * Nonzero: a service handler may call its response closure from any
+	 * thread, so it can hand a request to a thread pool and answer from
+	 * there. The thread that creates the server is taken to be the loop
+	 * thread. A response given from another thread is packed (the message
+	 * is copied, and may be freed when the closure returns) and posted to
+	 * the loop with the I/O system's `post` function (so `io` is required,
+	 * and must have one); the loop then sends it. Everything else stays
+	 * on the loop thread: the handlers themselves are invoked there, and so
+	 * are the `send` of the input stream a handler returns, `on_call_done`
+	 * and protobuf_c_grpc_server_new(), _listen() and _free().
+	 *
+	 * The usual rule for closures holds, and is what releases the call: the
+	 * final call (the NULL message, or the one response of a method without
+	 * a response stream) must be made exactly once, after which the closure
+	 * is not used again. Calls to one closure must not overlap.
+	 */
+	bool thread_safe;
+	/**
+	 * Optional authenticator (see protobuf-c-grpc-auth.h): every call to a
+	 * known method is checked before its handler runs, and refused with
+	 * the status it gives. Ownership as for `io`. Works without an I/O
+	 * system too, for connections you drive yourself.
+	 */
+	ProtobufCGrpcServerAuth *auth;
+	/**
+	 * Optional: what counts the server's calls and connections (see
+	 * protobuf-c-grpc-stats.h). NULL means
+	 * protobuf_c_grpc_stats_factory_default(). The factory is only used
+	 * by protobuf_c_grpc_server_new() and stays yours.
+	 */
+	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
+	/**
+	 * The flood protection of the HTTP/2 library: frames that are legal
+	 * but suspect (an empty DATA frame, a PING, a WINDOW_UPDATE for a
+	 * stream that has just closed, ...) each take a token from a bucket
+	 * that holds `glitch_ratelim_burst` tokens and refills at
+	 * `glitch_ratelim_rate` tokens per second; when it is empty the
+	 * connection is closed. 0 keeps the library's default for each
+	 * (10000 and 330). A busy server may need much more: a client such as
+	 * gRPC C++ sends a WINDOW_UPDATE for every response it reads, and that
+	 * reaches the server after the stream has closed whenever the response
+	 * was quick; at tens of thousands of calls per second the default
+	 * bucket runs dry in a second, and every call in flight is lost. Very
+	 * large values (UINT64_MAX / 2) effectively turn the protection off.
+	 * Applies to every connection.
+	 */
+	uint64_t glitch_ratelim_burst;
+	uint64_t glitch_ratelim_rate;
+	/**
+	 * Serve gRPC server reflection, as grpc.reflection.v1 and
+	 * grpc.reflection.v1alpha, so that tools such as grpcurl can call the
+	 * server without its .proto files. It describes the services that are
+	 * registered with the server when a reflection call makes its first
+	 * request (including the reflection services). `auth` applies to it
+	 * as to any service. protobuf_c_grpc_server_new() fails if
+	 * `services` has one of the name of the v1 service; one of the name
+	 * of the v1alpha service is served instead of the library's.
+	 *
+	 * The descriptors are rebuilt from the generated code, so they are
+	 * not those of the .proto files in every detail: see
+	 * protobuf_c_file_descriptor_set_new() in protobuf-c-grpc-describe.h.
+	 * grpc-reflection.pb-c.h has the
+	 * messages, for clients of the service.
+	 */
+	bool reflection;
+	/**
+	 * Keepalive: after `keepalive_time_ms` with nothing received (0: no
+	 * keepalive, the default), send an HTTP/2 PING; if it is not
+	 * answered within `keepalive_timeout_ms` (0: 20000), and nothing else
+	 * arrives either, the connection is dead and is closed. Pings are sent
+	 * only while calls are in progress, unless `keepalive_without_calls`.
+	 * Note that gRPC servers by default close a connection that pings more
+	 * often than every 5 minutes without sending data, so ask before using
+	 * a short time.
+	 */
+	uint64_t keepalive_time_ms;
+	uint64_t keepalive_timeout_ms;
+	bool keepalive_without_calls;
+	/**
+	 * Close a connection that has had no call for `max_connection_idle_ms`,
+	 * or is `max_connection_age_ms` old (0: no limit). The client is told
+	 * (GOAWAY) and calls in progress are left to finish, but for no longer
+	 * than `max_connection_age_grace_ms` after the age limit (0: as long as
+	 * they take).
+	 */
+	uint64_t max_connection_idle_ms;
+	uint64_t max_connection_age_ms;
+	uint64_t max_connection_age_grace_ms;
+	/**
+	 * The value of the `server` header that is sent with every response
+	 * (copied); NULL, the default, sends none. gRPC itself does not use it, but
+	 * proxies, load balancers and tools that show headers do.
+	 */
+	const char *server_header;
+	/**
+	 * Message compression (see protobuf-c-grpc-compress.h; protobuf-c-grpc-zlib.h
+	 * has "gzip" and "deflate"). `compressors` are the algorithms understood
+	 * for what is received: they are announced in `grpc-accept-encoding`, and
+	 * a message in another one is refused (UNIMPLEMENTED). The array is copied;
+	 * the compressors themselves must outlive the server. `send_compression`,
+	 * one of them or NULL (the default: send nothing compressed), is the
+	 * algorithm of what is sent: responses, used for a call only if its client
+	 * lists it in `grpc-accept-encoding`. Messages shorter than
+	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are
+	 * those that compression would not make smaller.
+	 */
+	const ProtobufCGrpcCompressor *const *compressors;
+	size_t n_compressors;
+	const ProtobufCGrpcCompressor *send_compression;
+	size_t compression_min_size;
+};
+
+#define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcServerOptions) }
+
+/** Start accepting connections; the server must have an I/O system. May be
+ *  called more than once. Returns 0, or -1. */
+int protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server,
+				   const char *host, unsigned port);
+
+/*
+ * protobuf_c_grpc_server_free() on a server with an I/O system closes the
+ * listeners and connections; the memory goes once the event loop has
+ * finished closing them.
+ */
+
+/*
+ * A client is a "channel" to one server (host and port). It connects lazily
+ * on the first call and queues calls until the connection is ready. If the
+ * connection is lost, calls in flight fail with UNAVAILABLE and the next
+ * call reconnects. If a connection attempt fails (or the connection is
+ * lost before the server ever answered, e.g. a failed TLS handshake), the
+ * client backs off: calls made during the backoff fail at once with
+ * UNAVAILABLE, and the delay grows exponentially up to a maximum. There is
+ * one connection per client.
+ */
+typedef struct ProtobufCGrpcClient ProtobufCGrpcClient;
+
+/**
+ * Options for protobuf_c_grpc_client_new(); `struct_size`, `host`, `port`
+ * and `io` are required.
+ *
+ *   ProtobufCGrpcClientOptions o = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+ *   o.host = "example.com";
+ *   o.port = 50051;
+ *   o.io = protobuf_c_grpc_io_system_new_uv(&uv_options);
+ *   o.secure_transport = protobuf_c_grpc_secure_transport_system_new_openssl(&ssl_options);
+ *   ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&o);
+ *   ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &desc);
+ */
+typedef struct ProtobufCGrpcClientOptions {
+	/** sizeof(ProtobufCGrpcClientOptions). */
+	size_t struct_size;
+	/** The server to talk to; `host` may be a name (copied). */
+	const char *host;
+	unsigned port;
+	/** The name used for TLS (SNI and certificate verification); default:
+	 *  `host`. */
+	const char *server_name;
+	/** Value of the `:authority` header; default "host:port". */
+	const char *authority;
+	/** The event loop; ownership passes to the client on success. */
+	ProtobufCGrpcIoSystem *io;
+	/** Optional TLS (the server must negotiate ALPN "h2"); ownership as
+	 *  for `io`. Configure trust roots and verification on the TLS
+	 *  library's context. */
+	ProtobufCGrpcSecureTransportSystem *secure_transport;
+	/** Largest accepted message in bytes; 0 means 4 MiB. */
+	size_t max_message_size;
+	/** Timeout (ms, 0 = none) that service handles start with; see
+	 *  protobuf_c_grpc_client_service_set_timeout_ms(). */
+	uint64_t default_timeout_ms;
+	/** Reconnection backoff: first delay and maximum, in ms (0 = 1000 and
+	 *  120000), growing by x1.6. */
+	uint64_t initial_backoff_ms;
+	uint64_t max_backoff_ms;
+	/** How long a connection attempt may take, in ms (0 = 20000). */
+	uint64_t connect_timeout_ms;
+	/** Optional; see ProtobufCGrpcCallDoneFn. */
+	ProtobufCGrpcCallDoneFn on_call_done;
+	void *user_data;
+	/**
+	 * Nonzero: service handles of this client may be invoked from any
+	 * thread (and their input streams used from any thread). The thread
+	 * that creates the client is taken to be the one that runs the event
+	 * loop. A call made from another thread is packed, queued with the
+	 * I/O system's `post` function (so `io` must have one) and started by
+	 * the loop; the message is copied, so the caller keeps ownership of
+	 * it. Everything the client reports, namely `closure`s, `on_call_done`
+	 * and the messages of streaming calls, is delivered on the loop thread.
+	 * Calls made from the loop thread are not queued.
+	 *
+	 * Calls from other threads cannot report a failure to start through
+	 * the return value (an input stream is returned at once, and what
+	 * is sent on it is queued): failures arrive as for any call, through
+	 * the closure. Not thread safe, and to be done on the loop thread:
+	 * protobuf_c_grpc_client_new(), _get_service(), _free() and
+	 * protobuf_c_grpc_client_service_set_timeout_ms(). Stop all other
+	 * threads before freeing the client.
+	 */
+	bool thread_safe;
+	/**
+	 * Optional call credentials (see protobuf-c-grpc-auth.h): asked for
+	 * the headers of every call, which waits for the answer before it is
+	 * sent. Ownership as for `io`. Credentials are only attached to
+	 * connections that use TLS: protobuf_c_grpc_client_new() fails if
+	 * they are given without `secure_transport`, unless
+	 * `allow_insecure_credentials` is set (for a TLS-terminating proxy on
+	 * localhost, say).
+	 */
+	ProtobufCGrpcCallCredentials *credentials;
+	bool allow_insecure_credentials;
+	/** As for the server's: NULL means the default factory. */
+	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
+	/**
+	 * Keepalive: after `keepalive_time_ms` with nothing received (0: no
+	 * keepalive, the default), send an HTTP/2 PING; if it is not
+	 * answered within `keepalive_timeout_ms` (0: 20000), and nothing else
+	 * arrives either, the connection is dead and is closed. Pings are sent
+	 * only while calls are in progress, unless `keepalive_without_calls`.
+	 * Note that gRPC servers by default close a connection that pings more
+	 * often than every 5 minutes without sending data, so ask before using
+	 * a short time.
+	 * It starts once the connection is made (see `connect_timeout_ms` for
+	 * before that).
+	 */
+	uint64_t keepalive_time_ms;
+	uint64_t keepalive_timeout_ms;
+	bool keepalive_without_calls;
+	/**
+	 * Who the client says it is, in the `user-agent` header (copied). As gRPC
+	 * does, it is put in front of the library's own name: "myapp/1.2" is sent
+	 * as "myapp/1.2 protobuf-c-grpc"; NULL sends just "protobuf-c-grpc".
+	 */
+	const char *user_agent;
+	/**
+	 * Message compression (see protobuf-c-grpc-compress.h; protobuf-c-grpc-zlib.h
+	 * has "gzip" and "deflate"). `compressors` are the algorithms understood
+	 * for what is received: they are announced in `grpc-accept-encoding`, and
+	 * a message in another one is refused (UNIMPLEMENTED). The array is copied;
+	 * the compressors themselves must outlive the client. `send_compression`,
+	 * one of them or NULL (the default: send nothing compressed), is the
+	 * algorithm of what is sent: requests. A server that does not know
+	 * it answers UNIMPLEMENTED (and says what it does know in
+	 * `grpc-accept-encoding`); the call is not retried. Messages shorter than
+	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are
+	 * those that compression would not make smaller.
+	 */
+	const ProtobufCGrpcCompressor *const *compressors;
+	size_t n_compressors;
+	const ProtobufCGrpcCompressor *send_compression;
+	size_t compression_min_size;
+} ProtobufCGrpcClientOptions;
+
+#define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcClientOptions) }
+
+/**
+ * Create a client; no connection is made until the first call. Returns NULL
+ * on failure, and then nothing has been taken. On success the client takes
+ * its own references to `io` and `secure_transport`.
+ */
+ProtobufCGrpcClient *protobuf_c_grpc_client_new(
+	const ProtobufCGrpcClientOptions *options);
+
+/**
+ * A ProtobufCAsyncSvc for `descriptor` that talks to the server through this
+ * client. The handle stays valid across reconnects and is owned by the
+ * client (do not free it). Use protobuf_c_grpc_client_service_set_timeout_ms()
+ * on it for deadlines.
+ *
+ * A stream of responses also gets a pause(), which makes the server wait
+ * once what the HTTP/2 window allows has arrived.
+ *
+ * Every call has exactly one outcome. For a method with one response, the
+ * closure gets the response, once the server has reported OK, or else an
+ * error. A stream of responses is finished with end() after OK, or else with
+ * error(). Its cancel() (set by this library) cancels the call.
+ *
+ * For a stream of requests: writing to it queues the message; end()
+ * half-closes the call; error() cancels it, and the call ends with that
+ * error's code and message (the server is only told that it was cancelled).
+ * The stream must be finished even if the outcome has arrived. If the call
+ * finishes first, the stream's cancel(), if the caller set one before the call,
+ * is called to say that no more is wanted; what is written after that is
+ * dropped.
+ *
+ * Set pause() on a stream of requests, before the call, to be told when to
+ * stop writing: see protobuf_c_grpc_server_add_service(), whose rules for a
+ * stream of responses apply to it too.
+ */
+ProtobufCAsyncSvc *protobuf_c_grpc_client_get_service(
+	ProtobufCGrpcClient *client,
+	const ProtobufCSvcDescriptor *descriptor);
+
+/**
+ * Set the timeout for calls made through this client service handle from now
+ * on (0 = no deadline). The deadline runs from the moment the call is
+ * started and covers the whole call, streaming included; it is also sent to
+ * the server as `grpc-timeout`. Handles are cheap and independent, so for
+ * different timeouts, get one handle per timeout from
+ * protobuf_c_grpc_client_get_service(). Returns -1 if `service` is not a
+ * client service of this library.
+ */
+int protobuf_c_grpc_client_service_set_timeout_ms(ProtobufCAsyncSvc *service,
+						   uint64_t timeout_ms);
+
+/**
+ * Close the connection and free the client. Calls in flight complete with
+ * UNAVAILABLE, which may be reported after this returns, while the event
+ * loop finishes closing the connection; the service handles become invalid
+ * immediately.
+ */
+void protobuf_c_grpc_client_free(ProtobufCGrpcClient *client);
+
+/* ------------------------------------------------------------------ */
+/* Per-call settings and status */
+
+/** The final status of one call; `status` is only valid during it. */
+typedef void (*ProtobufCGrpcStatusFn)(const ProtobufCGrpcCallStatus *status,
+				       void *data);
+
+/**
+ * What a program is told of a call it is making. The library fills it in, and
+ * may add members at the end: `struct_size` says how many it knows of.
+ */
+typedef struct ProtobufCGrpcBeginCallInfo {
+	size_t struct_size;
+	/** Positive, and not used again by the same client (0: no call). */
+	int64_t call_id;
+	/** The call as its call credentials will be told of it (never NULL):
+	 *  its service and method. (`peer` is only filled in on servers.) */
+	const ProtobufCGrpcAuthCallInfo *auth;
+} ProtobufCGrpcBeginCallInfo;
+
+/** See ProtobufCGrpcClientCaller; `info` is only valid during the call. */
+typedef void (*ProtobufCGrpcBeginCallFn)(
+	const ProtobufCGrpcBeginCallInfo *info, void *data);
+
+/**
+ * The ID that the next call made through the client will have, so that a
+ * program with one thread need not set `begin_call` to learn it:
+ *
+ *   int64_t id = protobuf_c_grpc_client_next_call_id(client);
+ *   example__greeter__async_svc__say_hello(svc, &req, on_reply, data);
+ *   ... protobuf_c_grpc_client_cancel(client, id);
+ *
+ * Every call takes an ID, those that fail at once included. Not for a
+ * `thread_safe` client, where another thread could take it first: this
+ * returns 0 (which cancels nothing), as it does for NULL.
+ */
+int64_t protobuf_c_grpc_client_next_call_id(
+	const ProtobufCGrpcClient *client);
+
+/**
+ * Cancel a call of a client: it ends with CANCELLED. No further responses are
+ * delivered; the last closure call (if one is due) and the caller's `status`
+ * come from the event loop, never from inside this function. Does nothing if
+ * the call is already over or cancelled, so an ID may be kept, and used, for
+ * as long as the client lasts.
+ *
+ * On the loop thread, or, for a `thread_safe` client, on any thread. From
+ * another thread the cancellation is passed to the loop: unless the call had
+ * not been taken up yet, it may finish normally first. (If there is no memory
+ * to pass it on, it is lost.)
+ */
+void protobuf_c_grpc_client_cancel(ProtobufCGrpcClient *client,
+				    int64_t call_id);
+
+/**
+ * A service handle with settings of its own, which the program allocates
+ * (on the stack, say) and need not clear. Initialise it from a handle of
+ * protobuf_c_grpc_client_get_service(), set the
+ * fields, and call through `service` with the generated callers:
+ *
+ *   ProtobufCGrpcClientCaller caller;
+ *   protobuf_c_grpc_client_caller_init(&caller, handle);
+ *   caller.status = on_status;
+ *   caller.data = state;
+ *   example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, state);
+ *
+ * A call takes what it needs from the caller as it is made, so the caller may
+ * go away (or be changed) while the call is in flight. Several threads may use
+ * one caller (of a `thread_safe` client) as long as none changes it.
+ */
+typedef struct ProtobufCGrpcClientCaller {
+	ProtobufCAsyncSvc service;	/* call through this */
+	size_t struct_size;
+	/** Timeout (ms, 0 = none); starts as that of the handle. */
+	uint64_t timeout_ms;
+	/**
+	 * Optional. Called once for every call made through this caller,
+	 * before any other callback of that call (calls that fail at once
+	 * included), with its ID (in `info`), for
+	 * protobuf_c_grpc_client_cancel(). It
+	 * runs on the thread making the call, before the function that makes
+	 * it returns, and may itself cancel the call.
+	 */
+	ProtobufCGrpcBeginCallFn begin_call;
+	/**
+	 * Optional. Called exactly once for every call made through this
+	 * caller, after the last invocation of its response closure, calls
+	 * that could not be started included. It runs where the closure does.
+	 */
+	ProtobufCGrpcStatusFn status;
+	void *data;			/* passed to the callbacks */
+	ProtobufCAsyncSvc *handle;	/* private */
+} ProtobufCGrpcClientCaller;
+
+/**
+ * Returns -1, leaving `caller` unusable, if `handle` is not a client's service
+ * handle. The handle must outlive the caller's use.
+ */
+#define protobuf_c_grpc_client_caller_init(caller, handle) \
+	protobuf_c_grpc_client_caller_init_sized((caller), sizeof *(caller), \
+						  (handle))
+int protobuf_c_grpc_client_caller_init_sized(
+	ProtobufCGrpcClientCaller *caller, size_t struct_size,
+	ProtobufCAsyncSvc *handle);
+
+/* ------------------------------------------------------------------ */
+/* Statistics (see protobuf-c-grpc-stats.h) */
+
+/**
+ * A snapshot of what the server has counted: calls and messages in total and
+ * (with the default factory) for every method of its services that has had a
+ * call, and its connections. A server counts a call from the moment it knows the method, so
+ * calls an authenticator turns down count as failed; requests for services or
+ * methods it does not have are not counted. Give the snapshot back with
+ * protobuf_c_grpc_server_free_stats() (it is the server's updater that frees
+ * it, so do that before the server is freed).
+ *
+ * Like everything else about a server, to be called on the loop thread. NULL
+ * if out of memory.
+ */
+ProtobufCGrpcStats *protobuf_c_grpc_server_get_stats(
+	ProtobufCGrpcServer *server);
+void protobuf_c_grpc_server_free_stats(ProtobufCGrpcServer *server,
+					ProtobufCGrpcStats *stats);
+
+/**
+ * The same for a client. Its per-method counters cover the services it has
+ * handed out handles for with protobuf_c_grpc_client_get_service(), adding
+ * up all the handles of a service and all its connections. A call counts from
+ * the moment it is invoked, including one that fails at once, as when the
+ * client is backing off after a failed connection attempt (with a
+ * `thread_safe` client, calls made on other threads count when the loop
+ * thread takes them up).
+ */
+ProtobufCGrpcStats *protobuf_c_grpc_client_get_stats(
+	ProtobufCGrpcClient *client);
+void protobuf_c_grpc_client_free_stats(ProtobufCGrpcClient *client,
+					ProtobufCGrpcStats *stats);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PROTOBUF_C_GRPC_H */

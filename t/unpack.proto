@@ -1,0 +1,15 @@
+syntax = "proto2";
+
+package unpacktest;
+
+// what the tests of protobuf_c_message_unpack_with_options() unpack
+message Recursive {
+  optional Recursive child = 1;
+  repeated Recursive kids = 2;
+  optional int32 n = 3;
+  repeated fixed32 f = 4;
+}
+
+message RequiredInt32 {
+  required int32 field = 42;
+}
