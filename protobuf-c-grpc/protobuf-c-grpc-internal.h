@@ -212,7 +212,21 @@ void protobuf_c_grpc__server_respond(struct Call *call,
 				      const ProtobufCMessage *msg,
 				      const ProtobufCError *error);
 void protobuf_c_grpc__server_stream_message(struct Call *call,
-					     const ProtobufCMessage *msg);
+					     const ProtobufCMessage *msg,
+					     unsigned write_flags);
+/* The flags that protobuf_c_grpc_stream_write() has for the message that it is
+ * delivering to the stream's consumer, which calls this first thing (it clears
+ * them): ProtobufCGrpcWriteFlags. 0 for a message written otherwise. */
+unsigned protobuf_c_grpc__take_write_flags(void);
+
+/* What a client has learned of the compression its server accepts: kept by the
+ * client, so that a new connection starts with it. */
+typedef struct ProtobufCGrpc__AcceptState {
+	bool known;
+	uint64_t mask;		/* bit i: the options' compressors[i] is accepted */
+} ProtobufCGrpc__AcceptState;
+void protobuf_c_grpc__conn_set_accept_state(ProtobufCGrpcConn *conn,
+					     ProtobufCGrpc__AcceptState *state);
 void protobuf_c_grpc__server_stream_done(struct Call *call,
 					  const ProtobufCError *error);
 void protobuf_c_grpc__server_io_free(ProtobufCGrpcServer *server);

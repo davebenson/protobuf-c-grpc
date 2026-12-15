@@ -181,6 +181,18 @@ the core does not depend on zlib; `protobuf-c-grpc-zlib` has `gzip` and
   handler's responses, once, before they begin. Messages under
   `compression_min_size` (64 bytes), and those that do not get smaller, go as
   they are.
+* **One message of a stream:** write it with
+  `protobuf_c_grpc_stream_write(stream, msg, flags)` instead of
+  `protobuf_c_push_stream_message()`: `PROTOBUF_C_GRPC_WRITE_NO_COMPRESS` sends
+  it as it is though the call compresses the rest (gRPC's per-message flag),
+  `PROTOBUF_C_GRPC_WRITE_COMPRESS` compresses it though it is short or would not
+  get smaller. It works on the stream of requests of a client call and on a
+  handler's stream of responses, also from another thread of a thread-safe
+  client or server; on any other stream the flags are ignored, and the call's
+  algorithm is the one it began with.
+* **Across connections:** a client keeps what it learned of its server (the
+  `grpc-accept-encoding` list) when the connection is remade, so the first
+  request on the new one is compressed (`AUTO`) without waiting for a response.
 * **Safety:** the decompressed size is limited by `max_message_size`, while it
   is being decompressed, so a small message cannot expand without bound.
 * gzip is checked against grpc-go, both directions; zstd and snappy only against

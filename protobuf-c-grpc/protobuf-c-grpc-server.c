@@ -89,6 +89,7 @@ typedef struct {
 /* A message and an error, copied so as to cross to the loop thread. */
 typedef struct {
 	uint8_t *data;			/* the packed message, if any */
+	unsigned write_flags;		/* ProtobufCGrpcWriteFlags of the message */
 	size_t len;
 	bool has_message;
 	bool has_error;
@@ -248,7 +249,8 @@ stream_op_run(void *arg)
 		m = protobuf_c_message_unpack(rs->output, NULL, op->parcel.len,
 					      op->parcel.data);
 		if (m != NULL) {
-			protobuf_c_grpc__server_stream_message(rs->call, m);
+			protobuf_c_grpc__server_stream_message(rs->call, m,
+							       op->parcel.write_flags);
 			protobuf_c_message_free_unpacked(m, NULL);
 		} else {
 			abort();	/* as below */
@@ -267,7 +269,7 @@ responses_foreign(const ResponseStream *rs)
 
 static void
 stream_op_post(ResponseStream *rs, bool last, const ProtobufCMessage *msg,
-	       const ProtobufCError *error)
+	       const ProtobufCError *error, unsigned write_flags)
 {
 	StreamOp *op = calloc(1, sizeof(*op));
 
@@ -276,6 +278,7 @@ stream_op_post(ResponseStream *rs, bool last, const ProtobufCMessage *msg,
 		abort();
 	op->rs = rs;
 	op->last = last;
+	op->parcel.write_flags = write_flags;
 	if (rs->shared->io->post(rs->shared->io, stream_op_run, op) != 0)
 		abort();
 }
@@ -284,11 +287,12 @@ static void
 responses_message(ProtobufCPushStream *stream, const ProtobufCMessage *msg)
 {
 	ResponseStream *rs = stream->consumer_data;
+	unsigned write_flags = protobuf_c_grpc__take_write_flags();
 
 	if (responses_foreign(rs))
-		stream_op_post(rs, false, msg, NULL);
+		stream_op_post(rs, false, msg, NULL, write_flags);
 	else
-		protobuf_c_grpc__server_stream_message(rs->call, msg);
+		protobuf_c_grpc__server_stream_message(rs->call, msg, write_flags);
 }
 
 static void
@@ -304,7 +308,7 @@ responses_finish(ProtobufCPushStream *stream, const ProtobufCError *error)
 		rs->stream = NULL;
 	}
 	if (responses_foreign(rs)) {
-		stream_op_post(rs, true, NULL, error);
+		stream_op_post(rs, true, NULL, error, 0);
 		return;
 	}
 	protobuf_c_grpc__server_stream_done(rs->call, error);

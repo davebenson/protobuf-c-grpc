@@ -829,6 +829,34 @@ int protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call
 bool protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call);
 
 /**
+ * What can be said of one message of a stream that is written with
+ * protobuf_c_grpc_stream_write(). The call's compression (mode and algorithm) is
+ * set once, for all its messages, in its headers: these only change what is
+ * done with a message of a call that has an algorithm; in a call that has none
+ * they do nothing.
+ */
+typedef enum {
+	PROTOBUF_C_GRPC_WRITE_DEFAULT = 0,
+	/** Send this message as it is, though the call compresses the others
+	 *  (gRPC requires that a message can be sent so). */
+	PROTOBUF_C_GRPC_WRITE_NO_COMPRESS = 1,
+	/** Compress this message, though it is shorter than
+	 *  `compression_min_size`, or would not get smaller. */
+	PROTOBUF_C_GRPC_WRITE_COMPRESS = 2
+} ProtobufCGrpcWriteFlags;
+
+/**
+ * As protobuf_c_push_stream_message(), with `flags` (ProtobufCGrpcWriteFlags) for
+ * the message: for the stream of requests of a client call, and the stream of
+ * responses of a handler's call (also from another thread of a thread_safe client
+ * or server). On any other stream the flags are ignored. Returns what
+ * protobuf_c_push_stream_message() does. (A sync client's stream of requests is
+ * read by the library, from a pull stream: no flags for its messages yet.)
+ */
+int protobuf_c_grpc_stream_write(ProtobufCPushStream *stream,
+				  const ProtobufCMessage *msg, unsigned flags);
+
+/**
  * Compress the responses of this call, or not, as asked, instead of what the
  * server's options say (ProtobufCGrpcServerOptions::compression): NONE for
  * a response that is compressed already, or must not be (see

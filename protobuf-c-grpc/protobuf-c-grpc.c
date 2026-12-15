@@ -36,9 +36,10 @@ struct ProtobufCGrpcConn {
 	char *peer;			/* TLS peer identity, or NULL */
 	char *accept_enc;		/* `grpc-accept-encoding` to send, or NULL */
 	/* client: which of options.compressors the server accepts, by index, from
-	 * its last response (known: it has had one) */
-	uint64_t peer_accept_mask;
-	bool peer_accept_known;
+	 * its last response that listed any (known: it has had one); a client
+	 * shares it among its connections, a lone connection has its own */
+	ProtobufCGrpc__AcceptState own_accept;
+	ProtobufCGrpc__AcceptState *accept;
 	ProtobufCGrpc__Failure failure;	/* why the connection failed */
 	Call *calls;			/* all live calls, doubly linked */
 	ClientService *client_services;
@@ -938,9 +939,35 @@ build_accept_encoding(const ProtobufCGrpcConnOptions *o)
 	return s;
 }
 
-/* Frame `msg` (gRPC length-prefixed) and queue it. */
+/* The flags of the message that protobuf_c_grpc_stream_write() is delivering
+ * (per thread: the consumer of the stream runs inside that call). */
+static _Thread_local unsigned pending_write_flags;
+
+unsigned
+protobuf_c_grpc__take_write_flags(void)
+{
+	unsigned f = pending_write_flags;
+
+	pending_write_flags = 0;
+	return f;
+}
+
+int
+protobuf_c_grpc_stream_write(ProtobufCPushStream *stream, const ProtobufCMessage *msg,
+			      unsigned flags)
+{
+	int rv;
+
+	pending_write_flags = flags;
+	rv = protobuf_c_push_stream_message(stream, msg);
+	pending_write_flags = 0;	/* a stream that is not one of ours did not take them */
+	return rv;
+}
+
+/* Frame `msg` (gRPC length-prefixed) and queue it; `write_flags` are those of
+ * ProtobufCGrpcWriteFlags. */
 static int
-call_queue_message(Call *c, const ProtobufCMessage *msg)
+call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_flags)
 {
 	size_t size = protobuf_c_message_get_packed_size(msg);
 	uint8_t *p;
@@ -954,16 +981,20 @@ call_queue_message(Call *c, const ProtobufCMessage *msg)
 		return -1;
 	if (c->is_server)
 		server_decide_compression(c);
-	if (c->out_comp != NULL &&
-	    size >= (c->conn->options.compression_min_size
-		     ? c->conn->options.compression_min_size
-		     : DEFAULT_COMPRESSION_MIN_SIZE)) {
+	/* a message is compressed if the call has an algorithm, and it is not
+	 * short (or is asked for), and not asked to go as it is */
+	if (c->out_comp != NULL && !(write_flags & PROTOBUF_C_GRPC_WRITE_NO_COMPRESS) &&
+	    ((write_flags & PROTOBUF_C_GRPC_WRITE_COMPRESS) ||
+	     size >= (c->conn->options.compression_min_size
+		      ? c->conn->options.compression_min_size
+		      : DEFAULT_COMPRESSION_MIN_SIZE))) {
 		packed = malloc(size ? size : 1);
 		if (packed != NULL) {
 			protobuf_c_message_pack(msg, packed);
 			if (c->out_comp->compress(c->out_comp->data, packed, size,
 						  &zipped, &zsize) != 0 ||
-			    zsize >= size || zsize > 0xffffffffu) {
+			    ((zsize >= size && !(write_flags & PROTOBUF_C_GRPC_WRITE_COMPRESS))) ||
+			    zsize > 0xffffffffu) {
 				/* sent as it is: no smaller, or no compressing */
 				if (zipped != NULL)
 					free(zipped);
@@ -1006,6 +1037,12 @@ call_queue_message(Call *c, const ProtobufCMessage *msg)
 	if (c->stream_id >= 0)		/* else not submitted yet: it is sent then */
 		nghttp2_conn_resume_stream(ng_out(c->conn), c->stream_id);
 	return 0;
+}
+
+static int
+call_queue_message(Call *c, const ProtobufCMessage *msg)
+{
+	return call_queue_message_flags(c, msg, 0);
 }
 
 static void
@@ -1489,11 +1526,12 @@ server_closure(const ProtobufCMessage *msg, const ProtobufCError *error,
 }
 
 void
-protobuf_c_grpc__server_stream_message(Call *c, const ProtobufCMessage *msg)
+protobuf_c_grpc__server_stream_message(Call *c, const ProtobufCMessage *msg,
+					unsigned write_flags)
 {
 	if (c->done || c->stream_gone || c->conn == NULL)
 		return;			/* nobody is listening */
-	if (call_queue_message(c, msg) != 0) {
+	if (call_queue_message_flags(c, msg, write_flags) != 0) {
 		c->refs++;
 		server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
 			      "cannot send response");
@@ -2451,12 +2489,13 @@ static void
 client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 {
 	Call *c = s->consumer_data;
+	unsigned write_flags = protobuf_c_grpc__take_write_flags();
 
 	if (c->conn == NULL || c->stream_gone || c->out_finished || c->done ||
 	    c->cancelled)
 		return;			/* no longer wanted */
 	/* a message left out in silence would look like a complete upload */
-	if (call_queue_message(c, msg) != 0)
+	if (call_queue_message_flags(c, msg, write_flags) != 0)
 		call_cancel_with(c, PROTOBUF_C_ERROR_INTERNAL,
 				 "cannot send request");
 	else
@@ -2797,6 +2836,13 @@ protobuf_c_grpc__call_cancel(Call *c)
 }
 
 void
+protobuf_c_grpc__conn_set_accept_state(ProtobufCGrpcConn *conn,
+					ProtobufCGrpc__AcceptState *state)
+{
+	conn->accept = state;
+}
+
+void
 protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 			       ProtobufCGrpc__IdMap *ids)
 {
@@ -2900,8 +2946,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
 	c->status_fn = t->status_fn;
 	c->status_data = t->status_data;
-	c->out_comp = choose_compressor(conn, t->compression, conn->peer_accept_known,
-					conn->peer_accept_mask);
+	c->out_comp = choose_compressor(conn, t->compression, conn->accept->known,
+					conn->accept->mask);
 	c->headers_fn = t->headers_fn;
 	c->headers_data = t->headers_data;
 	if (t->n_request_headers > 0) {
@@ -3298,8 +3344,8 @@ client_learn_accept(Call *c)
 	    !c->accept_seen)
 		return;
 	c->accept_applied = true;
-	c->conn->peer_accept_known = true;
-	c->conn->peer_accept_mask = c->accept_mask;
+	c->conn->accept->known = true;
+	c->conn->accept->mask = c->accept_mask;
 }
 
 /* A part of the response is complete: tell the caller (if it has headers),
@@ -3868,6 +3914,7 @@ conn_new(ProtobufCGrpcServer *server, const ProtobufCGrpcConnOptions *options, b
 	}
 	conn->is_server = is_server;
 	conn->server = server;
+	conn->accept = &conn->own_accept;
 	conn->ids = &conn->own_ids;
 	conn->max_message_size = conn->options.max_message_size
 		? conn->options.max_message_size : DEFAULT_MAX_MESSAGE_SIZE;

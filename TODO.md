@@ -15,16 +15,19 @@ Done: the algorithms are ranked (the order of `compressors`); each end sends in
 the best the other has listed; a client learns the server's list from a response
 that has one; `FORCE_FIRST` for a first request, `FORCE` for always the first
 compressor; `NONE` for a client, a server, one call and one handler's responses
-(`ProtobufCGrpcCompressionMode`).
+(`ProtobufCGrpcCompressionMode`); `protobuf_c_grpc_stream_write()` with
+`PROTOBUF_C_GRPC_WRITE_NO_COMPRESS` / `_COMPRESS` for one message of a stream
+(requests of a client, responses of a handler); what a client has learned of its
+server is kept across reconnections.
 
-- [ ] **Retry after UNIMPLEMENTED**: a forced call refused for its
-  `grpc-encoding` is sent again, once, in an algorithm from the server's list (or
-  as it is), if nothing of it has been delivered (a unary call, or a stream
-  before its first message).
-- [ ] **Turn it off for one message** of a stream (a write flag on the message,
-  one on the closure's response), not only for a call.
-- [ ] **Keep what was learned** across a reconnection (and a client's
-  connections), not for the connection only.
+Not wanted: retrying a call that was refused for its `grpc-encoding` (it would
+mean keeping a copy of the request): the modes negotiate instead.
+
+- [ ] Write flags for the requests of a *sync* client's call (its stream of
+  requests is a pull stream that the library reads).
+- [ ] The learned list is kept for the life of the client; forget it if the
+  server's list changes (it changes only when a response lists others, which is
+  done), or after a time, if servers behind one address differ.
 - [ ] **Levels and limits**: a level for each plugin (zlib, zstd), a minimum
   size per algorithm.
 - [ ] Check zstd and snappy (and gzip, again) against implementations that read

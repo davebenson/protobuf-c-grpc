@@ -54,6 +54,7 @@ struct ProtobufCGrpcClient {
 	char *scheme;
 	char *user_agent;			/* as sent */
 	const ProtobufCGrpcCompressor **compressors;	/* a copy */
+	ProtobufCGrpc__AcceptState accept;	/* what the server accepts, learned */
 	ProtobufCGrpcConnOptions options;	/* authority/scheme filled in */
 	uint64_t backoff_initial_ms, backoff_max_ms, connect_timeout_ms;
 	uint64_t backoff_ms;			/* the current backoff delay */
@@ -552,6 +553,7 @@ client_start_connect(ProtobufCGrpcClient *c)
 	if (conn == NULL)
 		return -1;
 	protobuf_c_grpc__conn_set_ids(conn, &c->calls);
+	protobuf_c_grpc__conn_set_accept_state(conn, &c->accept);	/* kept from one to the next */
 	if (c->io->connect(c->io, c->host, c->port, client_connected, c,
 			   &c->connect_handle) != 0) {
 		protobuf_c_grpc_conn_free(conn);
@@ -720,6 +722,7 @@ typedef struct Op {
 	uint8_t *data_packed;
 	size_t len;
 	bool has_message;
+	unsigned write_flags;		/* OP_SEND: ProtobufCGrpcWriteFlags */
 } Op;
 
 static void
@@ -855,7 +858,7 @@ op_run(void *arg)
 		break;
 	case OP_SEND:
 		if (m != NULL)
-			protobuf_c_push_stream_message(fs->real, m);
+			protobuf_c_grpc_stream_write(fs->real, m, op->write_flags);
 		else {			/* out of memory: not a whole upload */
 			ProtobufCError error =
 				PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
@@ -965,6 +968,7 @@ static void
 foreign_sink_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 {
 	ForeignSink *fs = s->consumer_data;
+	unsigned write_flags = protobuf_c_grpc__take_write_flags();
 	Op *op;
 
 	if (fs->lost)
@@ -972,6 +976,7 @@ foreign_sink_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 	op = op_new(fs->client, OP_SEND, s->descriptor, msg);
 	if (op != NULL) {
 		op->sink = fs;
+		op->write_flags = write_flags;
 		if (op_post(fs->client, op) == 0)
 			return;
 		free(op->data_packed);

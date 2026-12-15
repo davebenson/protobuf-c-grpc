@@ -21,6 +21,7 @@
 #endif
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
+#include "stream-helpers.h"
 #include "loop-backend.h"
 
 #define M_DEF PROTOBUF_C_GRPC_COMPRESSION_DEFAULT
@@ -95,17 +96,75 @@ static void
 greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
-	(void) s; (void) req;
+	(void) s;
+	if (req->count == 4) {
+		/* the flags of messages: big, big sent as it is, tiny compressed, tiny */
+		Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+		char big[10001];
+		static const unsigned fl[4] = {
+			PROTOBUF_C_GRPC_WRITE_DEFAULT, PROTOBUF_C_GRPC_WRITE_NO_COMPRESS,
+			PROTOBUF_C_GRPC_WRITE_COMPRESS, PROTOBUF_C_GRPC_WRITE_DEFAULT };
+		int i;
+
+		memset(big, 'a', 10000);
+		for (i = 0; i < 4; i++) {
+			big[i < 2 ? 10000 : 1] = 0;
+			reply.message = big;
+			test_assert(protobuf_c_grpc_stream_write(responses, &reply.base, fl[i]));
+		}
+	}
 	protobuf_c_push_stream_end(responses);
+}
+
+typedef struct {
+	Example__HelloReply_AsyncSvcClosure cl;
+	void *d;
+} Collecting;
+
+static void
+collecting_message(ProtobufCPushStream *s, const ProtobufCMessage *m)
+{
+	(void) s; (void) m;
+}
+
+static void
+collecting_end(ProtobufCPushStream *s)
+{
+	Collecting *c = s->consumer_data;
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+
+	reply.message = "collected";
+	c->cl(&reply, NULL, c->d);
+}
+
+static void
+collecting_error(ProtobufCPushStream *s, const ProtobufCError *error)
+{
+	Collecting *c = s->consumer_data;
+
+	c->cl(NULL, error, c->d);
+}
+
+static void
+collecting_destroy(ProtobufCPushStream *s)
+{
+	free(s->consumer_data);
 }
 
 static void
 greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 		Example__HelloReply_AsyncSvcClosure cl, void *d)
 {
+	Collecting *c = malloc(sizeof *c);
+
 	(void) s;
-	protobuf_c_push_stream_discard(requests);
-	cl(NULL, NULL, d);
+	c->cl = cl;
+	c->d = d;
+	requests->message = collecting_message;
+	requests->end = collecting_end;
+	requests->error = collecting_error;
+	requests->consumer_data = c;
+	requests->consumer_destroy = collecting_destroy;
 }
 
 static Example__Greeter_AsyncSvc greeter;
@@ -126,6 +185,8 @@ typedef struct Side {
 typedef struct Spec {
 	size_t name_len;			/* 'a's: compresses very well */
 	ProtobufCGrpcCompressionMode mode;	/* of the caller */
+	int method;				/* 0 SayHello, 1 SayHelloMany of the flags, 2 Collect of the flags */
+	bool restart;				/* a new server (and so a new connection) first */
 } Spec;
 
 /* the counters after a call: c is the client's, s the server's, by place in
@@ -140,6 +201,7 @@ typedef struct Snap {
 typedef struct Run {
 	TestLoop *loop;
 	ProtobufCGrpcServer *server;
+	unsigned port;
 	ProtobufCGrpcClient *client;
 	ProtobufCAsyncSvc *svc;
 	ProtobufCGrpcIoSystem *tio;
@@ -179,6 +241,14 @@ on_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *d)
 	}
 }
 
+static void start_server(Run *r);
+
+static void
+on_stream_reply(const ProtobufCMessage *m, const ProtobufCError *error, void *d)
+{
+	(void) m; (void) error; (void) d;
+}
+
 /* the last thing of a call: what the counters say, and then the next call */
 static void
 on_status(const ProtobufCGrpcCallStatus *st, void *d)
@@ -197,13 +267,39 @@ on_status(const ProtobufCGrpcCallStatus *st, void *d)
 	sn->replied = r->replied;
 	sn->reply_len = r->reply_len;
 	r->next++;
+	if (r->next < r->n_specs && r->specs[r->next].restart) {
+		/* the connection goes, and the client makes another: give it time */
+		protobuf_c_grpc_server_free(r->server);
+		start_server(r);
+		r->tio->timer_start(r->tio, r->timer, 1500);
+		return;
+	}
 	r->tio->timer_start(r->tio, r->timer, 0);
+}
+
+static void
+start_server(Run *r)
+{
+	ProtobufCAsyncSvc *services[] = { &greeter.base };
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+
+	so.services = services;
+	so.n_services = 1;
+	so.io = test_loop_new_io(r->loop);
+	so.compressors = r->ss->list;
+	so.n_compressors = r->ss->n;
+	so.compression = r->ss->mode;
+	so.max_message_size = r->ss->max_message_size;
+	r->server = protobuf_c_grpc_server_new(&so);
+	test_assert(r->server != NULL);
+	test_assert(protobuf_c_grpc_server_listen(r->server, "127.0.0.1", r->port) == 0);
 }
 
 static void
 issue(Run *r)
 {
 	const Spec *sp = &r->specs[r->next];
+
 	ProtobufCGrpcClientCaller caller;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	char *name = malloc(sp->name_len + 1);
@@ -217,7 +313,31 @@ issue(Run *r)
 	caller.compression = sp->mode;
 	caller.status = on_status;
 	caller.data = r;
-	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, r);
+	if (sp->method == 1) {
+		req.count = 4;
+		example__greeter__async_svc__say_hello_many(&caller.service, &req,
+			test_responses(&example__hello_reply__descriptor, on_stream_reply, r));
+	} else if (sp->method == 2) {
+		TestUp *up = test_up(&example__hello_request__descriptor);
+		Example__HelloRequest m = EXAMPLE__HELLO_REQUEST__INIT;
+		char *big = malloc(10001);
+		static const unsigned fl[4] = {
+			PROTOBUF_C_GRPC_WRITE_DEFAULT, PROTOBUF_C_GRPC_WRITE_NO_COMPRESS,
+			PROTOBUF_C_GRPC_WRITE_COMPRESS, PROTOBUF_C_GRPC_WRITE_DEFAULT };
+		int i;
+
+		example__greeter__async_svc__collect(&caller.service, up->stream, on_reply, r);
+		memset(big, 'a', 10000);
+		for (i = 0; i < 4; i++) {
+			big[i < 2 ? 10000 : 1] = 0;
+			m.name = big;
+			test_assert(protobuf_c_grpc_stream_write(up->stream, &m.base, fl[i]));
+		}
+		free(big);
+		test_end(up);
+	} else {
+		example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, r);
+	}
 	free(name);
 }
 
@@ -239,8 +359,6 @@ step_cb(void *d)
 static void
 run_calls(Run *r, Side *cs, Side *ss, const Spec *specs, size_t n)
 {
-	ProtobufCAsyncSvc *services[] = { &greeter.base };
-	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	unsigned port = test_free_port();
 
@@ -250,16 +368,8 @@ run_calls(Run *r, Side *cs, Side *ss, const Spec *specs, size_t n)
 	r->specs = specs;
 	r->n_specs = n;
 	r->loop = test_loop_new();
-	so.services = services;
-	so.n_services = 1;
-	so.io = test_loop_new_io(r->loop);
-	so.compressors = ss->list;
-	so.n_compressors = ss->n;
-	so.compression = ss->mode;
-	so.max_message_size = ss->max_message_size;
-	r->server = protobuf_c_grpc_server_new(&so);
-	test_assert(r->server != NULL);
-	test_assert(protobuf_c_grpc_server_listen(r->server, "127.0.0.1", port) == 0);
+	r->port = port;
+	start_server(r);
 
 	co.host = "127.0.0.1";
 	co.port = port;
@@ -472,6 +582,38 @@ main(void)
 		side_init(&ss, 2, gd, M_FORCE);
 		run_calls(&r, &cs, &ss, specs, 1);
 		test_assert(r.snap[0].status == OK && DELTA(&r, 0, sc, 0) == 1);
+	}
+
+	/* The flags of one message of a stream, both ways: with a compressing call, a
+	 * message is compressed if it is long, or is asked to be, and not if it is
+	 * asked not to be. */
+	{
+		static const Spec specs[] = { { 10, M_DEF, 1 }, { 10, M_FORCE, 2 }, { 10, M_DEF, 0 } };
+
+		side_init(&cs, 1, only_g, M_DEF);
+		side_init(&ss, 1, only_g, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 3);
+		test_assert(r.snap[0].status == OK && r.snap[1].status == OK);
+		/* server stream: long, long as it is, short asked for, short: two compressed */
+		test_assert(DELTA(&r, 0, sc, 0) == 2 && DELTA(&r, 0, cd, 0) == 2);
+		/* client stream, forced: the same, the other way */
+		test_assert(DELTA(&r, 1, cc, 0) == 2 && DELTA(&r, 1, sd, 0) == 2);
+		puts("compress: flags of messages of streams ok");
+	}
+
+	/* What a client learned of the server stays when its connection is remade:
+	 * the call after the restart is compressed, though no response on the new
+	 * connection has said that the server reads it. */
+	{
+		static const Spec specs[] = { { 10000, M_AUTO }, { 10000, M_AUTO, 0, true } };
+
+		side_init(&cs, 1, only_g, M_DEF);
+		side_init(&ss, 1, only_g, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(r.snap[0].status == OK && r.snap[1].status == OK);
+		test_assert(DELTA(&r, 0, cc, 0) == 0);		/* nothing known yet */
+		test_assert(DELTA(&r, 1, cc, 0) == 1);
+		puts("compress: what was learned stays across connections ok");
 	}
 
 	/* A client that sends as it is, by default, and a call that does not. */
