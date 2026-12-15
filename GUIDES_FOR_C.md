@@ -14,7 +14,7 @@ was found by reading it and has not been tested.
 |---|---|
 | [Authentication](#authentication) | Supported |
 | [Benchmarking](#benchmarking) | Own stress test; not gRPC's benchmark harness |
-| [Cancellation](#cancellation) | Clients and streaming handlers |
+| [Cancellation](#cancellation) | Clients and handlers |
 | [Compression](#compression) | Supported (zlib plugin); not per call |
 | [Custom Backend Metrics](#custom-backend-metrics) | Missing |
 | [Custom Load Balancing Policies](#custom-load-balancing-policies) | Missing |
@@ -99,7 +99,7 @@ and [COMPARISONS.md](COMPARISONS.md) (size, memory, CPU time).
 
 [Guide](https://grpc.io/docs/guides/cancellation/)
 
-Clients can cancel a call, and most handlers are told.
+Clients can cancel a call, and handlers are told.
 
 * **Clients:** a `ProtobufCGrpcClientCaller`'s `begin_call` tells you the
   call's ID (a single-threaded program can ask first, with
@@ -113,14 +113,32 @@ Clients can cancel a call, and most handlers are told.
   connection.
 * **Streams of responses:** the handler's `cancel` is called when the call is
   over before it has finished the stream, so a "watch" can be stopped.
-* **Unary and client-streaming methods:** a handler that has not answered is
-  not told that the call is gone (a client-streaming one is, while requests are
-  still coming). Its answer is dropped. It must still call its closure.
+* **Any handler**, through its call (`protobuf_c_grpc_current_call(request)`):
+  `protobuf_c_grpc_server_call_is_cancelled(call)` is true, from any thread, once
+  the client has cancelled the call, its deadline has passed or the connection
+  has gone; and `protobuf_c_grpc_server_call_on_end(call, fn, data)` calls
+  `fn(status, data)` once, on the loop thread, when the call is over however it
+  ends. A unary handler that works after it has returned (it holds a reference
+  to the call, see [Metadata](#metadata)) stops when `status->code` is
+  `CANCELLED` or `DEADLINE_EXCEEDED`, and frees `data` there. A handler's answer
+  to a call that is over is dropped; it must still call its closure.
+* **Passing it on:** a handler that makes a call of its own, with a client, tells
+  that call to stop from `fn`:
+
+        static void
+        on_end(const ProtobufCGrpcCallStatus *status, void *data)
+        {
+                Work *w = data;
+
+                if (status->code != PROTOBUF_C_ERROR_OK)
+                        protobuf_c_grpc_client_cancel(w->client, w->call_id);
+                free(w);
+        }
 
 **To improve**
 
-* Tell unary handlers, and client-streaming ones after the last request.
-* Pass a server's cancellations on to the calls its handlers make.
+* A way to link an outgoing call to the incoming one, so that it is cancelled
+  without the handler's `on_end`.
 
 ## Compression
 
@@ -225,18 +243,34 @@ time remaining is sent as `grpc-timeout`. Servers enforce it, and have
 
 **Limits**
 
-* A handler cannot read its deadline, and so cannot pass it on to calls it
-  makes. Whether it is told when the deadline passes depends on the kind of
-  method ([Cancellation](#cancellation)).
+* A handler may read what is left of its deadline, but a call it makes does not
+  inherit it (below): it is passed on by hand.
 * A call without credentials is queued as soon as it is made. If the loop is
   held up past the deadline before writing it, the server can still receive it,
   with the full timeout *(from the code)*.
 * The loop enforces timeouts: a loop that is not running enforces nothing.
 
+**In a handler:** `protobuf_c_grpc_server_call_remaining_ms(call, &ms)`, with the
+call from `protobuf_c_grpc_current_call(request)`, returns 1 and the time left in
+milliseconds if the call has a deadline (the client's `grpc-timeout`, cut to
+`max_timeout_ms`, or `default_timeout_ms`), else 0. Give a call the handler
+makes what is left:
+
+    uint64_t left;
+    ProtobufCGrpcClientCaller caller;
+
+    protobuf_c_grpc_client_caller_init(&caller, svc);
+    if (protobuf_c_grpc_server_call_remaining_ms(call, &left))
+            caller.timeout_ms = left > 0 ? left : 1;
+    example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
+
+When the deadline passes the library ends the call with `DEADLINE_EXCEEDED` and
+tells the handler as for a cancellation ([Cancellation](#cancellation)).
+
 **To improve**
 
-* `protobuf_c_grpc_current_call_deadline()` for handlers, and a way to give an
-  outgoing call "what is left" of it.
+* Giving an outgoing call "what is left" of the incoming deadline without
+  the handler doing it.
 * Close the queued-call gap.
 
 ## Debugging
@@ -731,7 +765,7 @@ Ordered by risk to a user, then by what unblocks the most.
 
 | | Work | Unblocks |
 |--:|---|---|
-| 1 | A per-call context: deadline, metadata, cancellation for unary handlers | interceptors, tracing, deadline propagation |
+| 1 | A per-call context: done for metadata, deadline and cancellation; still to do: linking outgoing calls to it | interceptors, tracing, deadline propagation |
 | 2 | Backpressure on a server's requests, and a limit on queued data | long uploads |
 | 3 | Graceful shutdown | safe deployments |
 | 4 | A log hook | debugging all of the above |
@@ -745,6 +779,6 @@ Ordered by risk to a user, then by what unblocks the most.
 An earlier comparison with gRPC C++ listed gaps. Done since: server deadlines,
 protocol corrections, the client with reconnection and backoff, call
 credentials and authentication, TLS peer identity, reflection, statistics,
-per-call status and cancellation, handler-chosen status, keepalive, and telling
-streaming handlers of cancellation. Still open: metadata, backpressure, graceful shutdown,
+per-call status and cancellation, handler-chosen status, keepalive, telling
+handlers of cancellation and of their deadline, and metadata. Still open: backpressure, graceful shutdown,
 compression, error details, health checking and interceptors.

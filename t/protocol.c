@@ -121,6 +121,7 @@ typedef struct {
 	/* extra request headers to send */
 	const char *req_name[4], *req_value[4];
 	int n_req;
+	void (*after)(nghttp2_conn *raw);	/* once, after the first exchange */
 } Raw;
 
 static void
@@ -314,6 +315,10 @@ raw_request(ProtobufCGrpcServer *server, Raw *r)
 	test_assert(nghttp2_conn_submit_request(raw, nva, n,
 					   r->bodylen ? &dr : NULL, NULL) >= 0);
 	pump_raw(raw, ours);
+	if (r->after != NULL) {
+		r->after(raw);
+		pump_raw(raw, ours);
+	}
 	if (r->wait_ms > 0) {
 		test_assert(!r->closed);		/* nothing has expired yet */
 		r->timeout_seen = protobuf_c_grpc_conn_get_timeout_ns(ours);
@@ -771,7 +776,8 @@ test_client_mapping(void)
 
 /* ---- part 4: the headers of a call, as a handler sees and sets them ---- */
 
-enum { S_BASIC = 1, S_ERROR, S_FLUSH, S_GUARDS, S_ASYNC, S_STREAM, S_LATE_FLUSH };
+enum { S_BASIC = 1, S_ERROR, S_FLUSH, S_GUARDS, S_ASYNC, S_STREAM, S_LATE_FLUSH,
+       S_END_OK, S_HOLD, S_LATE_END };
 
 static int smode;
 /* what the handler saw and what its calls answered */
@@ -780,6 +786,19 @@ static int s_rv[16], s_n_rv;
 static ProtobufCGrpcServerCall *s_kept, *s_unreffed;
 static Loopback__Rsp_AsyncSvcClosure s_cl;
 static void *s_cl_data;
+
+/* what the handler was told about the end of the call */
+static int s_end_n, s_end_status = -1;
+static int s_has_deadline;
+static uint64_t s_remaining;
+
+static void
+s_on_end(const ProtobufCGrpcCallStatus *st, void *d)
+{
+	(void) d;
+	s_end_n++;
+	s_end_status = st->code;
+}
 
 static void
 s_note(int rv)
@@ -855,6 +874,29 @@ s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
 		break;
 	}
+	case S_END_OK:
+		s_has_deadline = protobuf_c_grpc_server_call_remaining_ms(call, &s_remaining);
+		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));
+		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));	/* once */
+		s_note(protobuf_c_grpc_server_call_is_cancelled(call));
+		cl(&rsp, NULL, d);
+		break;
+	case S_LATE_END:
+		/* answered first: told at once, before the call returns */
+		cl(&rsp, NULL, d);
+		s_note(s_end_n);
+		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));
+		s_note(s_end_n);
+		break;
+	case S_HOLD:
+		/* waits for the end: with a deadline, a reset, the connection going */
+		s_has_deadline = protobuf_c_grpc_server_call_remaining_ms(call, &s_remaining);
+		s_kept = protobuf_c_grpc_server_call_ref(call);
+		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));
+		s_note(protobuf_c_grpc_server_call_is_cancelled(call));
+		s_cl = cl;
+		s_cl_data = d;
+		break;
 	case S_ASYNC:
 		/* answered later: one reference kept, one handle not */
 		s_kept = protobuf_c_grpc_server_call_ref(call);
@@ -886,6 +928,12 @@ s_impl_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 	rsp.n = 2;
 	protobuf_c_push_stream_message(responses, &rsp.base);
 	protobuf_c_push_stream_end(responses);
+}
+
+static void
+reset_stream(nghttp2_conn *raw)
+{
+	nghttp2_conn_shutdown_stream(raw, 0, 1, 8);	/* CANCEL */
 }
 
 static int
@@ -1010,6 +1058,60 @@ test_server_headers(void)
 		s_cl(&rsp, NULL, s_cl_data);	/* releases the call */
 	}
 	puts("protocol: server call references ok");
+
+	/* told of the end of the call: when the handler answers, ... */
+	smode = S_END_OK;
+	s_end_n = 0; s_end_status = -1;
+	raw_request(server, &r);
+	test_assert(s_end_n == 1 && s_end_status == 0 && !s_has_deadline);
+	test_assert(s_rv[0] == 0 && s_rv[1] == PROTOBUF_C_ERROR_FAILED_PRECONDITION && s_rv[2] == 0);
+	/* ...at once if it is over already */
+	smode = S_LATE_END;
+	s_end_n = 0;
+	raw_request(server, &r);
+	test_assert(s_rv[0] == 0 && s_rv[1] == 0 && s_rv[2] == 1 && s_end_n == 1 && s_end_status == 0);
+
+	/* ...when the deadline passes: the time left was told, and the call was
+	 * ended from outside */
+	smode = S_HOLD;
+	s_end_n = 0; s_end_status = -1; s_kept = NULL;
+	r.timeout = "200m";
+	r.wait_ms = 250;
+	raw_request(server, &r);
+	r.timeout = NULL;
+	r.wait_ms = 0;
+	test_assert(s_has_deadline && s_remaining > 0 && s_remaining <= 200);
+	test_assert(s_rv[0] == 0 && s_rv[1] == 0);			/* not cancelled yet */
+	test_assert(s_end_n == 1 && s_end_status == PROTOBUF_C_ERROR_DEADLINE_EXCEEDED);
+	test_assert(protobuf_c_grpc_server_call_is_cancelled(s_kept));
+	{
+		uint64_t ms;
+
+		test_assert(protobuf_c_grpc_server_call_remaining_ms(s_kept, &ms) == 1 && ms == 0);
+	}
+	protobuf_c_grpc_server_call_unref(s_kept);
+	s_cl(&rsp, NULL, s_cl_data);			/* ignored: and releases the call */
+
+	/* ...when the client cancels it */
+	s_end_n = 0; s_end_status = -1; s_kept = NULL;
+	r.after = reset_stream;
+	raw_request(server, &r);
+	r.after = NULL;
+	test_assert(s_end_n == 1 && s_end_status == PROTOBUF_C_ERROR_CANCELLED);
+	test_assert(protobuf_c_grpc_server_call_is_cancelled(s_kept) && !s_has_deadline);
+	protobuf_c_grpc_server_call_unref(s_kept);
+	s_cl(&rsp, NULL, s_cl_data);
+
+	/* ...when the connection goes */
+	s_end_n = 0; s_end_status = -1; s_kept = NULL;
+	r.expect_open = 1;
+	raw_request(server, &r);
+	r.expect_open = 0;
+	test_assert(s_end_n == 1 && s_end_status == PROTOBUF_C_ERROR_CANCELLED);
+	test_assert(protobuf_c_grpc_server_call_is_cancelled(s_kept));
+	protobuf_c_grpc_server_call_unref(s_kept);
+	s_cl(&rsp, NULL, s_cl_data);
+	puts("protocol: server deadline and cancellation ok");
 
 	/* a stream of responses: the headers go with the first message */
 	smode = S_STREAM;

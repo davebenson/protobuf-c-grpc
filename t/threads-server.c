@@ -21,6 +21,8 @@
 
 /* trailers set from a worker thread, through a reference the handler took */
 static atomic_int n_trailers_ok, n_trailers_bad;
+/* the deadline and cancellation, read from the workers; the end, told on the loop */
+static atomic_int n_deadline_ok, n_deadline_bad, n_cancel_bad, n_end_ok, n_end_bad;
 
 /* ---- the worker pool ---- */
 
@@ -86,6 +88,16 @@ worker(void *arg)
 			if (j->call != NULL && j->who[0] != 0) {
 				char echo[64];
 				ProtobufCGrpcHeader t[1];
+				uint64_t left;
+
+				/* the deadline the client gave, and the call not cancelled */
+				if (protobuf_c_grpc_server_call_remaining_ms(j->call, &left) == 1 &&
+				    left > 0 && left <= 30000)
+					atomic_fetch_add(&n_deadline_ok, 1);
+				else
+					atomic_fetch_add(&n_deadline_bad, 1);
+				if (protobuf_c_grpc_server_call_is_cancelled(j->call))
+					atomic_fetch_add(&n_cancel_bad, 1);
 
 				snprintf(echo, sizeof echo, "%s!", j->who);
 				t[0].name = "x-echo";
@@ -142,6 +154,15 @@ check_loop_thread(void)
 		n_handler_wrong_thread++;
 }
 
+/* told, on the loop thread, when the call is over: the worker's answer ended it */
+static void
+on_server_end(const ProtobufCGrpcCallStatus *status, void *data)
+{
+	(void) data;
+	check_loop_thread();
+	atomic_fetch_add(status->code == PROTOBUF_C_ERROR_OK ? &n_end_ok : &n_end_bad, 1);
+}
+
 static Job *
 new_job(int kind, const char *name, int count, Example__HelloReply_AsyncSvcClosure cl,
 	void *d)
@@ -182,6 +203,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 				snprintf(j->who, sizeof j->who, "%s", h[i].value);
 		j->call = protobuf_c_grpc_server_call_ref(call);
 		test_assert(j->call == call);
+		test_assert(protobuf_c_grpc_server_call_on_end(call, on_server_end, NULL) == 0);
 		enqueue(j);
 	}
 }
@@ -338,6 +360,7 @@ pump_cb(void *unused)
 			test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
 			caller.request_headers = h;
 			caller.n_request_headers = 1;
+			caller.timeout_ms = 30000;
 			caller.headers = on_headers;
 			caller.status = on_call_status;
 			caller.data = strdup(name);	/* this call's, freed by `status` */
@@ -537,6 +560,9 @@ main(void)
 	 * the client's callback heard them, and its `status` freed the call's data */
 	test_assert(atomic_load(&n_trailers_ok) == N_ROUNDS && atomic_load(&n_trailers_bad) == 0);
 	test_assert(atomic_load(&n_echo_ok) == N_ROUNDS && atomic_load(&n_echo_bad) == 0);
+	test_assert(atomic_load(&n_deadline_ok) == N_ROUNDS && atomic_load(&n_deadline_bad) == 0 &&
+		    atomic_load(&n_cancel_bad) == 0);
+	test_assert(atomic_load(&n_end_ok) == N_ROUNDS && atomic_load(&n_end_bad) == 0);
 	test_assert(atomic_load(&n_status_freed) >= N_ROUNDS);
 	test_assert(test_loop_close(loop) == 0);
 	printf("threads-server (%s): ok\n", test_backend_name());

@@ -248,9 +248,17 @@ struct ProtobufCGrpcServerCall {
 	bool set_headers_called, send_headers_called, set_trailers_called;
 	bool headers_sent;		/* the HEADERS frame has gone out */
 	bool finished;			/* the status is decided */
+	uint64_t deadline_ns;		/* absolute (now_ns()); 0: none */
+	bool cancelled;			/* ended from outside, not by the handler */
+	bool ended;			/* the call is over */
+	int end_status;			/* with this */
+	bool on_end_called;		/* the once-only call has been made */
+	ProtobufCGrpcStatusFn end_fn;	/* told when it ends; then NULL */
+	void *end_data;
 };
 
 static int credential_header_ok(const ProtobufCGrpcHeader *h);
+static void call_unref(Call *c);
 static void server_send_initial(Call *c);
 
 static void
@@ -270,6 +278,48 @@ server_call_unref(ProtobufCGrpcServerCall *m)
 	free(m->init);
 	free(m->trailers);
 	free(m);
+}
+
+/* The call is over, with `status`: tell whoever the handler asked to be told
+ * (once). */
+static void
+server_call_ended(Call *c, int status)
+{
+	ProtobufCGrpcServerCall *m = c->meta;
+	ProtobufCGrpcStatusFn fn;
+	void *data;
+
+	if (m == NULL)
+		return;
+	pthread_mutex_lock(&m->mu);
+	m->ended = true;
+	m->end_status = status;
+	fn = m->end_fn;
+	data = m->end_data;
+	m->end_fn = NULL;
+	pthread_mutex_unlock(&m->mu);
+	if (fn != NULL) {
+		ProtobufCGrpcCallStatus st;
+
+		memset(&st, 0, sizeof st);
+		st.struct_size = sizeof st;
+		st.code = (ProtobufCErrorCode) status;
+		c->refs++;		/* it may do anything */
+		fn(&st, data);
+		call_unref(c);
+	}
+}
+
+/* The library ends the call, not the handler: the client cancelled it, the
+ * deadline passed, the connection went. */
+static void
+server_note_cancelled(Call *c)
+{
+	if (c->meta != NULL) {
+		pthread_mutex_lock(&c->meta->mu);
+		c->meta->cancelled = true;
+		pthread_mutex_unlock(&c->meta->mu);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -530,6 +580,8 @@ static void
 call_mark_done(Call *c, int status)
 {
 	c->done = 1;
+	if (c->is_server)
+		server_call_ended(c, status);
 	if (c->su != NULL) {
 		c->su->method_end(c->su, c->su_cookie, status);
 		if (c->su->method_finished_duration != NULL)
@@ -1592,6 +1644,83 @@ protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *m,
 	return rv;
 }
 
+int
+protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
+					  uint64_t *ms)
+{
+	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	uint64_t deadline = 0;
+
+	*ms = 0;
+	if (m == NULL)
+		return 0;
+	pthread_mutex_lock(&m->mu);
+	if (server_call_usable(m))
+		deadline = m->deadline_ns;
+	pthread_mutex_unlock(&m->mu);
+	if (deadline == 0)
+		return 0;
+	{
+		uint64_t now = now_ns();
+
+		if (deadline > now) {
+			uint64_t left = deadline - now;
+
+			*ms = left / 1000000u + (left % 1000000u != 0);
+		}
+	}
+	return 1;
+}
+
+bool
+protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call)
+{
+	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	bool rv = false;
+
+	if (m == NULL)
+		return false;
+	pthread_mutex_lock(&m->mu);
+	if (server_call_usable(m))
+		rv = m->cancelled;
+	pthread_mutex_unlock(&m->mu);
+	return rv;
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
+				    ProtobufCGrpcStatusFn fn, void *data)
+{
+	bool ended;
+	int status;
+
+	if (m == NULL || fn == NULL)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	pthread_mutex_lock(&m->mu);
+	if (!server_call_usable(m) || m->on_end_called ||
+	    (m->thread_safe && !pthread_equal(pthread_self(), m->home))) {
+		pthread_mutex_unlock(&m->mu);
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	}
+	m->on_end_called = true;
+	ended = m->ended;
+	status = m->end_status;
+	if (!ended) {
+		m->end_fn = fn;
+		m->end_data = data;
+	}
+	pthread_mutex_unlock(&m->mu);
+	if (ended) {			/* too late to wait for it: now */
+		ProtobufCGrpcCallStatus st;
+
+		memset(&st, 0, sizeof st);
+		st.struct_size = sizeof st;
+		st.code = (ProtobufCErrorCode) status;
+		fn(&st, data);
+	}
+	return PROTOBUF_C_ERROR_OK;
+}
+
 ProtobufCErrorCode
 protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *m)
 {
@@ -1625,6 +1754,7 @@ server_call_new(Call *c, ServerShared *shared)
 	pthread_mutex_init(&m->mu, NULL);
 	m->refs = 1;			/* the call's */
 	m->call = c;
+	m->deadline_ns = c->deadline_ns;
 	m->thread_safe = shared != NULL;
 	if (shared != NULL)
 		m->home = shared->home;
@@ -3369,6 +3499,7 @@ stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 	c->stream_gone = true;
 	if (c->is_server) {
 		if (!c->done) {
+			server_note_cancelled(c);
 			call_mark_done(c, PROTOBUF_C_ERROR_CANCELLED);
 			call_report_done(c, PROTOBUF_C_ERROR_CANCELLED, "stream closed");
 		}
@@ -3707,6 +3838,7 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 		c->stream_gone = true;
 		if (c->is_server) {
 			if (!c->done) {
+				server_note_cancelled(c);
 				call_mark_done(c, PROTOBUF_C_ERROR_CANCELLED);
 				call_report_done(c, PROTOBUF_C_ERROR_CANCELLED,
 						 "connection closed");
@@ -3822,6 +3954,7 @@ expire_calls(ProtobufCGrpcConn *conn, uint64_t now)
 		c->deadline_ns = 0;
 		if (c->is_server) {
 			c->refs++;
+			server_note_cancelled(c);
 			server_finish(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
 				      "deadline exceeded");
 			server_abort(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,

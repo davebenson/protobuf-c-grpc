@@ -798,6 +798,52 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_set_trailers(
 	ProtobufCGrpcServerCall *call, const ProtobufCGrpcHeader *headers,
 	size_t n_headers);
 
+/**
+ * The time the call has left, in milliseconds (0 once it is up): the client's
+ * `grpc-timeout`, cut down to the server's `max_timeout_ms`, or the server's
+ * `default_timeout_ms` if the client sent none. Returns 1 and stores it in
+ * `*ms`, or returns 0, and stores 0, if the call has no deadline (or the caller
+ * may not use the call). Any thread. For work for the call that has a deadline
+ * of its own, a call to another service, say: give that the time that is left.
+ *
+ * When the deadline passes, the library ends the call with DEADLINE_EXCEEDED;
+ * the handler's answer after that is ignored (see protobuf_c_grpc_server_call_on_end()).
+ */
+int protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
+					      uint64_t *ms);
+
+/**
+ * Has the call been ended from outside: the client cancelled it (or went
+ * away), its deadline passed, or the connection or the server was closed? Then
+ * nobody is waiting for the answer, and work for it can stop. False while the
+ * call goes on, and once the handler has answered. Any thread; false too if the
+ * caller may not use the call.
+ */
+bool protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call);
+
+/**
+ * Be told when the call is over, however it ends: `fn(status, data)` is called
+ * once, with the status it ends with: OK or the handler's own error when the
+ * handler answered, CANCELLED when the client cancelled it or the connection was
+ * lost, DEADLINE_EXCEEDED when its deadline passed. The status is valid only
+ * during the call. So a handler that works for a call after it has returned stops
+ * on a cancellation, and `data` is freed here (it is called exactly once for
+ * every call that registered, also for a call that is over already: then at
+ * once, before this returns).
+ *
+ * It runs on the loop thread, and may run inside the handler's own call of its
+ * closure or the ending of its stream of responses; so it must not wait or take
+ * a lock that the handler holds. A handler with a stream of responses is told
+ * also through the stream (its cancel()), and one with a stream of requests
+ * through that (its error()).
+ *
+ * Once for a call; on the loop thread (a thread_safe server's other threads get
+ * FAILED_PRECONDITION, as for protobuf_c_grpc_server_call_send_headers()); and
+ * from inside the handler or with a reference. Returns OK, or FAILED_PRECONDITION.
+ */
+ProtobufCErrorCode protobuf_c_grpc_server_call_on_end(
+	ProtobufCGrpcServerCall *call, ProtobufCGrpcStatusFn fn, void *data);
+
 /* ------------------------------------------------------------------ */
 /* Statistics (see protobuf-c-grpc-stats.h) */
 
