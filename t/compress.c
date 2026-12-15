@@ -25,6 +25,7 @@
 
 #define M_DEF PROTOBUF_C_GRPC_COMPRESSION_DEFAULT
 #define M_AUTO PROTOBUF_C_GRPC_COMPRESSION_AUTO
+#define M_FORCE_FIRST PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST
 #define M_FORCE PROTOBUF_C_GRPC_COMPRESSION_FORCE
 #define M_NONE PROTOBUF_C_GRPC_COMPRESSION_NONE
 #define OK PROTOBUF_C_ERROR_OK
@@ -389,25 +390,25 @@ main(void)
 		puts("compress: common algorithms ok");
 	}
 
-	/* Forced: the first call is compressed, though the server is not known yet. */
+	/* Forced for the first call: it is compressed, though the server is not known yet. */
 	{
 		static const Spec specs[] = { { 10000, M_DEF } };
 
-		side_init(&cs, 2, gd, M_FORCE);
+		side_init(&cs, 2, gd, M_FORCE_FIRST);
 		side_init(&ss, 2, gd, M_DEF);
 		run_calls(&r, &cs, &ss, specs, 1);
 		test_assert(r.snap[0].status == OK && r.snap[0].replied);
 		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 0, sd, 0) == 1);
 		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 0) == 1);
-		puts("compress: force ok");
+		puts("compress: force first ok");
 	}
 
-	/* Forced, and the server does not read it: UNIMPLEMENTED, with what the
-	 * server does read, so the next call is sent as it is (nothing in common). */
+	/* Forced for the first, and the server does not read it: UNIMPLEMENTED, with
+	 * what the server does read, so the next call is sent as it is (nothing in common). */
 	{
 		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
 
-		side_init(&cs, 1, only_g, M_FORCE);
+		side_init(&cs, 1, only_g, M_FORCE_FIRST);
 		side_init(&ss, 1, only_d, M_DEF);
 		run_calls(&r, &cs, &ss, specs, 2);
 		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED && !r.snap[0].replied);
@@ -418,11 +419,11 @@ main(void)
 		puts("compress: unknown encoding, then what the server reads ok");
 	}
 
-	/* A server with no compressors says nothing, which says that it reads none. */
+	/* A server with no compressors refuses with "identity": it reads none. */
 	{
 		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
 
-		side_init(&cs, 1, only_g, M_FORCE);
+		side_init(&cs, 1, only_g, M_FORCE_FIRST);
 		side_init(&ss, 0, NULL, M_DEF);
 		run_calls(&r, &cs, &ss, specs, 2);
 		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
@@ -442,6 +443,35 @@ main(void)
 		test_assert(DELTA(&r, 1, sc, 0) == 1 && DELTA(&r, 1, cd, 0) == 1);	/* the answer is not */
 		test_assert(DELTA(&r, 2, cc, 0) == 1 && DELTA(&r, 2, sd, 0) == 1);
 		puts("compress: a call that sends as it is ok");
+	}
+
+	/* Forced for good: the first compressor on every call, though the server
+	 * says that it reads another (and each call is refused). */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 1, only_g, M_FORCE);
+		side_init(&ss, 1, only_d, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
+		test_assert(r.snap[1].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
+		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 1, cc, 0) == 1);
+		puts("compress: force ok");
+	}
+
+	/* A server that is forced: the first compressor, unless the client listed
+	 * what it accepts and left it out (then, as gRPC requires, as it is). */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 1, only_d, M_DEF);
+		side_init(&ss, 2, gd, M_FORCE);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(r.snap[0].status == OK && DELTA(&r, 0, sc, 0) + DELTA(&r, 0, sc, 1) == 0);
+		side_init(&cs, 2, gd, M_DEF);
+		side_init(&ss, 2, gd, M_FORCE);
+		run_calls(&r, &cs, &ss, specs, 1);
+		test_assert(r.snap[0].status == OK && DELTA(&r, 0, sc, 0) == 1);
 	}
 
 	/* A client that sends as it is, by default, and a call that does not. */

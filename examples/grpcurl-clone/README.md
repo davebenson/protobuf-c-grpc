@@ -56,8 +56,8 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 | `-unix` | yes (the address is a socket path) |
 | `-format json\|text` | yes |
 | `-user-agent` | yes (`ProtobufCGrpcClientOptions::user_agent`) |
-| `-use-compression` | yes: the request is sent in gzip, forced (the server is not known yet); needs a build with zlib. Every algorithm built in (gzip, deflate, zstd, snappy) is always read, and answered to |
-| `-compression NAME\|none` | (not in grpcurl) forced, in that algorithm, ranked first; `none` sends as it is |
+| `-use-compression` | yes: the request is sent in gzip, whatever the server lists (`FORCE`); needs a build with zlib. Every algorithm built in (gzip, deflate, zstd, snappy) is always read, and answered to |
+| `-compression NAME\|none` | (not in grpcurl) `FORCE`, in that algorithm, ranked first; `none` sends as it is |
 | `-expand-headers` | no (not done: it is no gap of the library) |
 
 `-proto` is read by the registry's own `.proto` parser

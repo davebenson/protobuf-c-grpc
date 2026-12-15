@@ -1131,6 +1131,8 @@ test_server_headers(void)
 enum { H_FULL = 1, H_TRAILERS_ONLY, H_BARE_TRAILERS_ONLY, H_INITIAL_THEN_HOLD, H_TWO_BLOCKS };
 
 static int hmode;
+static const char *h_accept[4];	/* the raw server's grpc-accept-encoding per call */
+static int h_call_n;
 static uint8_t hbody[64];		/* a framed Rsp, for H_FULL */
 
 static nghttp2_ssize
@@ -1181,7 +1183,15 @@ hdr_end_headers(nghttp2_conn *c, int64_t id, int fin, void *cud, void *sud)
 	set_nv(&nv[2], "x-initial", "a");
 	set_nv(&nv[3], "x-dup", "1");
 	set_nv(&nv[4], "x-dup", "2");
-	test_assert(nghttp2_conn_submit_response(c, id, nv, 5, &dr) == 0);
+	{
+		size_t n_nv = 5;
+
+		/* what the server says it accepts, call by call (NULL: nothing) */
+		if (h_accept[h_call_n < 4 ? h_call_n : 3] != NULL)
+			set_nv(&nv[n_nv++], "grpc-accept-encoding", h_accept[h_call_n < 4 ? h_call_n : 3]);
+		h_call_n++;
+		test_assert(nghttp2_conn_submit_response(c, id, nv, n_nv, &dr) == 0);
+	}
 	if (hmode == H_FULL) {
 		set_nv(&nv[0], "grpc-status", "0");
 		set_nv(&nv[1], "x-trailer", "t");
@@ -1283,6 +1293,126 @@ headers_case(int mode, const ProtobufCGrpcHeader *hdrs, size_t n_hdrs,
 	protobuf_c_grpc_conn_free(ours);
 }
 
+/* compressors that are only names: the calls here are too short to compress */
+static int
+fake_compress(void *d, const uint8_t *in, size_t n, uint8_t **out, size_t *len)
+{
+	(void) d; (void) in; (void) n; (void) out; (void) len;
+	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
+}
+
+static int
+fake_decompress(void *d, const uint8_t *in, size_t n, size_t max, uint8_t **out, size_t *len)
+{
+	(void) d; (void) in; (void) n; (void) max; (void) out; (void) len;
+	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
+}
+
+static const ProtobufCGrpcCompressor fake_gzip = { "gzip", NULL, fake_compress, fake_decompress };
+
+/* Make `n` calls, one after another, with the compression `mode` and the one
+ * compressor "gzip", to a raw server that says in `accept[i]` what it accepts in
+ * its response to call i (NULL: nothing). What the encoding of each request was
+ * is stored in `enc[i]` ("" for none). */
+static void
+learning_case(ProtobufCGrpcCompressionMode mode, const char *const *accept,
+	      int n, char enc[4][16])
+{
+	nghttp2_conn *raw;
+	nghttp2_callbacks cb;
+	nghttp2_settings st;
+	ProtobufCGrpcConn *ours;
+	ProtobufCGrpcConnOptions o;
+	ProtobufCAsyncSvc *svc;
+	const ProtobufCGrpcCompressor *list[1];
+	Loopback__Req req = LOOPBACK__REQ__INIT;
+	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
+	Raw r;
+	int i;
+
+	rsp.n = 2;
+	hbody[0] = hbody[1] = hbody[2] = hbody[3] = 0;
+	hbody[4] = 2;
+	test_assert(protobuf_c_message_pack(&rsp.base, hbody + 5) == 2);
+	memset(&r, 0, sizeof r);
+	raw_clear(&r);
+	hmode = H_FULL;
+	h_call_n = 0;
+	for (i = 0; i < 4; i++)
+		h_accept[i] = i < n ? accept[i] : NULL;
+	raw_callbacks(&cb);
+	cb.end_headers = hdr_end_headers;
+	nghttp2_settings_default(&st);
+	st.max_concurrent_streams_remote = 10;
+	test_assert(nghttp2_conn_server_new(&raw, &cb, &st, NULL, &r) == 0);
+	o = (ProtobufCGrpcConnOptions) PROTOBUF_C_GRPC_CONN_OPTIONS_INIT;
+	list[0] = &fake_gzip;
+	o.compressors = list;
+	o.n_compressors = 1;
+	o.compression = mode;
+	ours = protobuf_c_grpc_conn_client_new(&o);
+	svc = protobuf_c_grpc_conn_client_service(ours, &loopback__counter__svc_descriptor);
+	for (i = 0; i < n; i++) {
+		int before = r.n_seen, k;
+
+		req.n = 1;
+		loopback__counter__async_svc__unary(svc, &req, h_rsp, NULL);
+		pump_raw(raw, ours);
+		enc[i][0] = 0;
+		for (k = before; k < r.n_seen; k++)
+			if (strcmp(r.seen[k][0], "grpc-encoding") == 0)
+				snprintf(enc[i], 16, "%s", r.seen[k][1]);
+	}
+	nghttp2_conn_del(raw);
+	protobuf_c_grpc_conn_free(ours);
+	hlog[0] = 0;
+	for (i = 0; i < 4; i++)
+		h_accept[i] = NULL;
+}
+
+#define ENC(a, b, c) do { \
+		test_assert(strcmp(enc[0], (a)) == 0); \
+		test_assert(n < 2 || strcmp(enc[1], (b)) == 0); \
+		test_assert(n < 3 || strcmp(enc[2], (c)) == 0); \
+	} while (0)
+
+/* What a client makes of a server that says, or does not say, what it accepts. */
+static void
+test_compression_learning(void)
+{
+	char enc[4][16];
+	int n = 3;
+	const char *none[4] = { NULL, NULL, NULL, NULL };
+	const char *gzip_then_none[4] = { "gzip,deflate", NULL, NULL, NULL };
+	const char *deflate[4] = { "deflate", NULL, NULL, NULL };
+	const char *identity[4] = { "identity", NULL, NULL, NULL };
+
+	/* auto: only in what the server has listed, and a response that does not
+	 * list it does not undo what was learned */
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, none, n, enc);
+	ENC("", "", "");
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, gzip_then_none, n, enc);
+	ENC("", "gzip", "gzip");
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, identity, n, enc);
+	ENC("", "", "");
+	/* the first request in the first, then what the server lists; a silent
+	 * server never says, so it stays the first */
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, none, n, enc);
+	ENC("gzip", "gzip", "gzip");
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, gzip_then_none, n, enc);
+	ENC("gzip", "gzip", "gzip");
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, deflate, n, enc);
+	ENC("gzip", "", "");		/* it lists none that we have */
+	/* always the first, whatever the server lists */
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE, none, n, enc);
+	ENC("gzip", "gzip", "gzip");
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE, deflate, n, enc);
+	ENC("gzip", "gzip", "gzip");
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_NONE, gzip_then_none, n, enc);
+	ENC("", "", "");
+	puts("protocol: what a client learns of a server's compression ok");
+}
+
 static void
 hold_then_reset(nghttp2_conn *raw)
 {
@@ -1379,6 +1509,7 @@ main(void)
 {
 	test_server_headers();
 	test_headers();
+	test_compression_learning();
 	test_server_responses();
 	test_client_mapping();
 	test_client_deadlines();

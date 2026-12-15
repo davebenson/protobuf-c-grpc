@@ -155,19 +155,25 @@ the core does not depend on zlib; `protobuf-c-grpc-zlib` has `gzip` and
   flagged compressed without any `grpc-encoding` (that is `INTERNAL`, as in
   gRPC).
 * **Priority and negotiation:** `compressors` is in order of preference, best
-  first. Each end tells the other what it reads (`grpc-accept-encoding`), and
-  sends compressed only in what the other has said it reads: the first of its
-  own `compressors` that the other accepts. A server knows from the request. A
-  client learns from the first response on its connection, so until then (and
-  with nothing in common) its requests go as they are.
+  first. Each end tells the other what it reads (`grpc-accept-encoding`; it is
+  optional, and a peer may name only some of what it reads), and the default
+  is to send compressed only in what the other has listed: the first of one's
+  own `compressors` that it lists. A server knows from the request. A client
+  learns from a response that lists some (the latest list counts; a response
+  without the header changes nothing), so until then, and with a peer that never
+  says, its requests go as they are.
 * **Modes** (`ProtobufCGrpcCompressionMode`, the `compression` of the client,
   sync client and server options, of a caller, and of a handler's call):
-  `AUTO` is the above, and the default; `FORCE` makes a client that does not
-  know yet use its first compressor anyway (a server that does not read it
-  answers `UNIMPLEMENTED` with what it does read, which the later calls use; the
-  call is not retried); `NONE` sends as it is while still reading compressed
-  messages, as a default or for one call; `DEFAULT` in a caller or handler
-  means what the options say.
+  `AUTO` is the above, and the default. `FORCE_FIRST`: a client that does not
+  know yet what the server reads sends in its first compressor anyway; a server
+  that does not read it answers `UNIMPLEMENTED` with what it does read (as
+  gRPC requires; `identity` from one that reads none), which the later calls
+  use. The call is not retried. `FORCE`: always the first compressor, whatever
+  the other end has listed, for peers that agree on an algorithm and do not
+  list it (a server still sends as it is to a client that listed what it reads
+  without it, as gRPC requires). `NONE`: send as it is, still reading
+  compressed messages, as a default or for one call. `DEFAULT` in a caller or
+  handler means what the options say.
 * **One call:** `caller.compression = PROTOBUF_C_GRPC_COMPRESSION_NONE` for
   data that is compressed already, or that must not be (compression leaks a
   secret that sits next to data that someone else chooses);

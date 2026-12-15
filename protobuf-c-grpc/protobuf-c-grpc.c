@@ -883,8 +883,15 @@ choose_compressor(const ProtobufCGrpcConn *conn, ProtobufCGrpcCompressionMode mo
 		mode = PROTOBUF_C_GRPC_COMPRESSION_AUTO;
 	if (mode == PROTOBUF_C_GRPC_COMPRESSION_NONE || conn->options.n_compressors == 0)
 		return NULL;
+	if (mode == PROTOBUF_C_GRPC_COMPRESSION_FORCE) {
+		/* whatever the other end has said, but a server does not send what a
+		 * client that listed its encodings has left out (the spec says so) */
+		if (conn->is_server && known && !(mask & 1))
+			return NULL;
+		return conn->options.compressors[0];
+	}
 	if (!known)		/* a client's first request, or a server that was not told */
-		return mode == PROTOBUF_C_GRPC_COMPRESSION_FORCE && !conn->is_server
+		return mode == PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST && !conn->is_server
 			? conn->options.compressors[0] : NULL;
 	for (i = 0; i < conn->options.n_compressors && i < 64; i++)
 		if ((mask >> i) & 1)
@@ -1410,6 +1417,8 @@ server_finish(Call *c, int status, const char *message)
 			nva[n++] = nv_lit("server", c->conn->options.server_header);
 		if (c->conn->accept_enc != NULL)
 			nva[n++] = nv_lit("grpc-accept-encoding", c->conn->accept_enc);
+		else if (c->bad_encoding)	/* the spec has a refusal say what is read */
+			nva[n++] = nv_lit("grpc-accept-encoding", "identity");
 		if (message != NULL && message[0] != 0 &&
 		    (enc = pct_encode(message)) != NULL)
 			nva[n++] = nv_lit("grpc-message", enc);
@@ -3278,12 +3287,15 @@ client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
 }
 
 /* The server has answered: what it accepts is known (to the connection's later
- * calls) from the first part of a response that tells it, or from its silence,
- * but only if it answered as a gRPC server does. */
+ * calls) from a response that lists it, and the latest list is the one that
+ * counts. A response without the header says nothing: servers may leave it out
+ * (an error from a proxy, a server that does not say), and that must not undo
+ * what was learned. Only a response of a gRPC server (HTTP 200) is believed. */
 static void
 client_learn_accept(Call *c)
 {
-	if (c->accept_applied || c->conn == NULL || c->http_status != 200)
+	if (c->accept_applied || c->conn == NULL || c->http_status != 200 ||
+	    !c->accept_seen)
 		return;
 	c->accept_applied = true;
 	c->conn->peer_accept_known = true;

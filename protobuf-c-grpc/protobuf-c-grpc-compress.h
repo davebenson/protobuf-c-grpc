@@ -76,32 +76,45 @@ typedef struct ProtobufCGrpcCompressor {
  * (protobuf_c_grpc_server_call_set_compression()), it is for that call alone.
  * Messages shorter than `compression_min_size`, and those that compression
  * would not make smaller, are sent as they are in every mode but NONE (which
- * sends all as they are).
+ * sends all as they are). Every mode reads any encoding it has a compressor for.
+ *
+ * A peer need not say what it accepts (`grpc-accept-encoding` is optional, and
+ * a peer may name only some of what it reads), so the modes differ in what they
+ * make of it:
  */
 typedef enum {
 	/** In a caller or for a call: what the options of its client or server
 	 *  say. In options: AUTO. (Zero, so the default of every struct.) */
 	PROTOBUF_C_GRPC_COMPRESSION_DEFAULT = 0,
 	/**
-	 * Compress in the algorithm of highest priority (the first of
-	 * `compressors`) that the other end has said it accepts. A server knows from
-	 * the request. A client knows once it has had a response on its connection:
-	 * until then, its requests go as they are.
+	 * Compress only in what the other end has said it accepts: the first of
+	 * `compressors` (best first) that it lists. A server knows from the
+	 * request. A client knows once it has had a response on its connection
+	 * that lists some: until then, and with a peer that never says, its
+	 * requests go as they are.
 	 */
 	PROTOBUF_C_GRPC_COMPRESSION_AUTO,
 	/**
-	 * As AUTO, but a client that does not yet know what the server accepts sends
-	 * in the first of `compressors` anyway. A server that does not know it
-	 * answers UNIMPLEMENTED and says what it does know, which later calls then
-	 * use (the call itself is not retried). For a server: as AUTO.
+	 * As AUTO, but a client that does not know what the server accepts yet
+	 * sends in the first of `compressors` anyway. A server that does not read
+	 * it answers UNIMPLEMENTED and lists what it does read, which the later
+	 * calls then use (the call itself is not retried). For a server: as AUTO.
+	 */
+	PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST,
+	/**
+	 * Always send in the first of `compressors`, whatever the other end has
+	 * said, for peers that agree to an algorithm and do not list it. A peer
+	 * that does not read it fails the call (UNIMPLEMENTED, for a server).
+	 * A server still sends as it is to a client that listed what it accepts
+	 * and left the first out, as gRPC requires.
 	 */
 	PROTOBUF_C_GRPC_COMPRESSION_FORCE,
 	/**
 	 * Send as they are, still accepting compressed messages: for what is
 	 * compressed already (images, archives), or what must not be (a secret
 	 * next to data that someone else chooses: compression leaks it). As an
-	 * option it is the default for every call, which a caller can override with
-	 * AUTO or FORCE.
+	 * option it is the default for every call, which a caller can override
+	 * with another mode.
 	 */
 	PROTOBUF_C_GRPC_COMPRESSION_NONE
 } ProtobufCGrpcCompressionMode;

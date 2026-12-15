@@ -12,9 +12,10 @@ when it is done.
 ## Compression
 
 Done: the algorithms are ranked (the order of `compressors`); each end sends in
-the best the other accepts; a client learns the server's list from a response;
-`FORCE` for a first request; `NONE` for a client, a server, one call and one
-handler's responses (`ProtobufCGrpcCompressionMode`).
+the best the other has listed; a client learns the server's list from a response
+that has one; `FORCE_FIRST` for a first request, `FORCE` for always the first
+compressor; `NONE` for a client, a server, one call and one handler's responses
+(`ProtobufCGrpcCompressionMode`).
 
 - [ ] **Retry after UNIMPLEMENTED**: a forced call refused for its
   `grpc-encoding` is sent again, once, in an algorithm from the server's list (or
