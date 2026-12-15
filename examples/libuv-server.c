@@ -40,10 +40,19 @@ greeter_say_hello(Example__Greeter_AsyncSvc *service, const Example__HelloReques
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	char text[256];
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+	static const ProtobufCGrpcHeader initial[] = { { "x-greeter", "libuv-server" } };
+	ProtobufCGrpcHeader trailer[1];
 	(void) service;
 
 	snprintf(text, sizeof text, "Hello, %s!", req->name);
 	reply.message = text;
+	/* headers go before the reply, trailers after it: metadata, as for any
+	 * gRPC server (grpcurl-clone -v shows them) */
+	protobuf_c_grpc_server_call_set_headers(call, initial, 1);
+	trailer[0].name = "x-greeted";
+	trailer[0].value = req->name;
+	protobuf_c_grpc_server_call_set_trailers(call, trailer, 1);
 	closure(&reply, NULL, closure_data);	/* a unary reply ends the call */
 }
 

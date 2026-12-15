@@ -128,6 +128,9 @@ for api in async sync; do
 	# request headers go with the call, and -v shows the response's
 	check "$api: -v shows the response headers" 0 "content-type: application/grpc" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
 	check "$api: -v names them" 0 "Response headers received:" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
+	# what the server set: a header before the reply, a trailer after it
+	check "$api: the server's header" 0 "x-greeter: libuv-server" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
+	check "$api: the server's trailer" 0 "x-greeted: hv" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
 	check "$api: -H is sent" 0 "Hello, hh!" $c -H 'X-Trace: abc' -rpc-header 'x-b: 1' -d '{"name":"hh"}' $p example.Greeter/SayHello
 	check "$api: a bad -H fails the call" 67 "INVALID_ARGUMENT" $c -H 'bad name: x' -d '{"name":"hh"}' $p example.Greeter/SayHello
 	check "$api: text format" 0 'message: "Hello, txt!"' $c -format text -d 'name: "txt"' $p example.Greeter/SayHello

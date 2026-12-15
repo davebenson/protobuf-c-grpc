@@ -27,7 +27,7 @@ was found by reading it and has not been tested.
 | [Health Checking](#health-checking) | By implementing the service yourself |
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
-| [Metadata](#metadata) | Clients only; servers not yet |
+| [Metadata](#metadata) | Supported (headers and trailers, both ends) |
 | [OpenTelemetry Metrics](#opentelemetry-metrics) | By writing a stats updater |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
@@ -63,7 +63,7 @@ credentials are supported; [AUTH.md](AUTH.md) and
 * **Servers** check them with an *authenticator*, which is told the service,
   method and TLS peer identity, may answer later, and chooses the status of a
   refusal. A handler reads the identity with
-  `protobuf_c_grpc_current_call_principal()`.
+  `protobuf_c_grpc_server_call_principal()`.
 
 Without `secure_transport`, connections are cleartext. A client refuses to send
 credentials over them unless `allow_insecure_credentials` is set.
@@ -428,13 +428,22 @@ the library reads itself (`grpc-status`, `grpc-message`,
 `grpc-status-details-bin`) are not passed on. Values of `-bin` headers are base64
 text; `protobuf_c_grpc_header_is_binary()` says which they are.
 
-**Servers** have none yet: handlers cannot read request headers (only an
-authenticator can, those it names in `header_names`) or send headers or trailers.
+**Servers** reach the same through the call that the handler asks for with the
+request it was given, `protobuf_c_grpc_current_call(request)` (for a method with a
+stream of requests, `..._for_requests(stream)`). Through it a handler reads all
+the request's headers and the caller's principal, and sets the response's initial
+headers and trailers, each once. Response headers are sent lazily, with the first
+message, so that the handler can set them (or at once with `send_headers()`); a
+call that ends with no message gets one Trailers-Only frame with the headers, the
+status and the trailers. The call is reference counted: a handler that answers
+later, from another thread, keeps it with `protobuf_c_grpc_server_call_ref()`,
+and every function checks that its caller is in the handler or holds a
+reference. Trailers can be set until the answer is given.
 
 **To improve**
 
-* The server's side: request metadata for handlers; initial and trailing metadata
-  from handlers.
+* `send_headers()` from another thread of a `thread_safe` server (the other
+  functions work from any thread).
 * `-bin` encoding and decoding helpers, and `grpc-status-details-bin` read into
   the status of a call.
 

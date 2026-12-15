@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 #include <time.h>
 
 #include <nghttp2v2/nghttp2.h>
@@ -202,6 +203,12 @@ struct Call {
 	int http_status;
 	int grpc_status;		/* -1 until seen */
 	char *grpc_message;
+	/* server: the request headers as they arrive (name NUL value NUL ...),
+	 * until the handler is invoked, and then the handler's view of the call */
+	char *rq_buf;
+	size_t rq_len, rq_cap, rq_n;
+	struct ProtobufCGrpcServerCall *meta;
+
 	/* client: the headers of the request, and of the response */
 	ProtobufCGrpcHeader *req_headers;	/* one allocation; NULL: none */
 	size_t n_req_headers;
@@ -212,6 +219,58 @@ struct Call {
 	bool rcv_trailers;		/* it is the trailers */
 	bool rcv_informational;		/* it is a 1xx: not told of */
 };
+
+/* ------------------------------------------------------------------ */
+/* the handler's view of a call (see ProtobufCGrpcServerCall) */
+
+/* Shared by the call (which holds one reference) and whoever the handler
+ * gave references to, so it may outlive the call. Its fields are guarded by
+ * `mu`; the call itself only changes on the loop thread. */
+struct ProtobufCGrpcServerCall {
+	pthread_mutex_t mu;
+	int refs;			/* the call's, and the users' */
+	int user_refs;			/* those that came from _ref() */
+	bool in_handler;		/* the handler's invoke() is running */
+	Call *call;			/* NULL once the call is gone */
+	bool thread_safe;		/* the server is: `home` is its loop thread */
+	pthread_t home;
+	const void *key;		/* what _current_call() finds it by */
+	struct ProtobufCGrpcServerCall *reg_next, *reg_prev;	/* while in_handler */
+	char *principal;
+	char *rq_buf;			/* the request headers point into this */
+	ProtobufCGrpcHeader *rq;
+	size_t n_rq;
+	/* the response's: pending until sent */
+	ProtobufCGrpcHeader *init;
+	size_t n_init;
+	ProtobufCGrpcHeader *trailers;
+	size_t n_trailers;
+	bool set_headers_called, send_headers_called, set_trailers_called;
+	bool headers_sent;		/* the HEADERS frame has gone out */
+	bool finished;			/* the status is decided */
+};
+
+static int credential_header_ok(const ProtobufCGrpcHeader *h);
+static void server_send_initial(Call *c);
+
+static void
+server_call_unref(ProtobufCGrpcServerCall *m)
+{
+	int refs;
+
+	pthread_mutex_lock(&m->mu);
+	refs = --m->refs;
+	pthread_mutex_unlock(&m->mu);
+	if (refs > 0)
+		return;
+	pthread_mutex_destroy(&m->mu);
+	free(m->principal);
+	free(m->rq_buf);
+	free(m->rq);
+	free(m->init);
+	free(m->trailers);
+	free(m);
+}
 
 /* ------------------------------------------------------------------ */
 /* utilities */
@@ -618,6 +677,13 @@ call_unref(Call *c)
 	free(c->held);
 	free(c->req_path);
 	free(c->req_headers);
+	free(c->rq_buf);
+	if (c->meta != NULL) {
+		pthread_mutex_lock(&c->meta->mu);
+		c->meta->call = NULL;
+		pthread_mutex_unlock(&c->meta->mu);
+		server_call_unref(c->meta);
+	}
 	rcv_clear(c);
 	free(c->rcv);
 	free(c->cancel_text);
@@ -779,6 +845,8 @@ call_queue_message(Call *c, const ProtobufCMessage *msg)
 		free(zipped);
 		return -1;
 	}
+	if (c->is_server && !c->replied)	/* the headers go before the data */
+		server_send_initial(c);
 	p = c->pend + c->pend_len;
 	if (zipped != NULL) {
 		p[0] = 1;
@@ -982,13 +1050,75 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 /* ------------------------------------------------------------------ */
 /* server side */
 
+/* nghttp2's view of headers that are the program's (copied by nghttp2) */
 static void
-server_reply_headers(Call *c)
+nv_from_headers(nghttp2_nv *out, const ProtobufCGrpcHeader *h, size_t n)
 {
-	nghttp2_nv nva[5];
-	size_t n = 2;
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		out[i].name = (const uint8_t *) h[i].name;
+		out[i].namelen = strlen(h[i].name);
+		out[i].value = (const uint8_t *) h[i].value;
+		out[i].valuelen = strlen(h[i].value);
+		out[i].flags = NGHTTP2_NV_FLAG_NEVER_INDEX;
+	}
+}
+
+/* What the handler gave to send with the headers, and with the trailers: taken
+ * (the call owns them from here, free() them), and the call is marked as
+ * having sent its headers (`want_init`) or being finished (`want_trailers`). */
+static void
+server_take_meta(Call *c, bool want_init, bool want_trailers,
+		 ProtobufCGrpcHeader **init, size_t *n_init,
+		 ProtobufCGrpcHeader **trailers, size_t *n_trailers)
+{
+	ProtobufCGrpcServerCall *m = c->meta;
+
+	*init = *trailers = NULL;
+	*n_init = *n_trailers = 0;
+	if (m == NULL)
+		return;
+	pthread_mutex_lock(&m->mu);
+	if (want_init) {
+		*init = m->init;
+		*n_init = m->n_init;
+		m->init = NULL;
+		m->n_init = 0;
+		m->headers_sent = true;
+	}
+	if (want_trailers) {
+		*trailers = m->trailers;
+		*n_trailers = m->n_trailers;
+		m->trailers = NULL;
+		m->n_trailers = 0;
+		m->finished = true;
+	}
+	pthread_mutex_unlock(&m->mu);
+}
+
+/* The response's HEADERS, with the headers the handler set. They are sent when
+ * the first message is (or when the handler asks, or with the trailers if it
+ * never answers): not when the call is accepted, as that is too early for the
+ * handler to have a say. */
+static void
+server_send_initial(Call *c)
+{
+	nghttp2_nv small[12], *nva = small;
+	size_t n = 2, n_init, n_trailers;
+	ProtobufCGrpcHeader *init, *trailers;
 	nghttp2_data_reader dr;
 
+	if (c->replied || c->conn == NULL)
+		return;
+	server_take_meta(c, true, false, &init, &n_init, &trailers, &n_trailers);
+	if (n_init + 5 > sizeof small / sizeof small[0]) {
+		nva = malloc((n_init + 5) * sizeof *nva);
+		if (nva == NULL) {	/* send what is ours */
+			nva = small;
+			n_init = 0;
+		}
+	}
 	nva[0] = nv_lit(":status", "200");
 	nva[1] = nv_lit("content-type", "application/grpc");
 	if (c->conn->options.server_header != NULL)
@@ -997,9 +1127,15 @@ server_reply_headers(Call *c)
 		nva[n++] = nv_lit("grpc-encoding", c->out_comp->name);
 	if (c->conn->accept_enc != NULL)
 		nva[n++] = nv_lit("grpc-accept-encoding", c->conn->accept_enc);
+	nv_from_headers(nva + n, init, n_init);
+	n += n_init;
 	dr.read_data = read_data_cb;
-	nghttp2_conn_submit_response(ng_out(c->conn), c->stream_id, nva, n, &dr);
+	if (!c->stream_gone)
+		nghttp2_conn_submit_response(ng_out(c->conn), c->stream_id, nva, n, &dr);
 	c->replied = true;
+	if (nva != small)
+		free(nva);
+	free(init);
 }
 
 static void
@@ -1111,22 +1247,36 @@ server_abort(Call *c, int code, const char *message)
 static void
 server_finish(Call *c, int status, const char *message)
 {
-	nghttp2_nv nva[6];
+	nghttp2_nv small[16], *nva = small;
 	char code[16];
 	char *enc = NULL;
-	size_t n = 1;
+	size_t n, n_init, n_trailers;
+	ProtobufCGrpcHeader *init, *trailers;
+	bool trailers_only;
 
 	if (c->done || c->conn == NULL)
 		return;
 	call_mark_done(c, status);
+	/* the headers the handler set go with this, if nothing has gone out yet
+	 * (then it is all one HEADERS frame, "Trailers-Only"), and its trailers */
+	trailers_only = !c->replied;
+	server_take_meta(c, trailers_only, true, &init, &n_init, &trailers,
+			 &n_trailers);
 	if (c->stream_gone)
-		return;
+		goto out;
+	if (n_init + n_trailers + 8 > sizeof small / sizeof small[0]) {
+		nva = malloc((n_init + n_trailers + 8) * sizeof *nva);
+		if (nva == NULL) {	/* send the status, and no more */
+			nva = small;
+			n_init = n_trailers = 0;
+		}
+	}
 
 	snprintf(code, sizeof code, "%d", status);
-	if (!c->replied) {
+	if (trailers_only) {
 		/* Trailers-Only: status and trailers in the one HEADERS frame
-		 * that also ends the stream (for errors found before any
-		 * response was started). */
+		 * that also ends the stream (for a call that has no message to
+		 * send, an error found before any response was started, say). */
 		nva[0] = nv_lit(":status", "200");
 		nva[1] = nv_lit("content-type", "application/grpc");
 		nva[2] = nv_lit("grpc-status", code);
@@ -1138,27 +1288,35 @@ server_finish(Call *c, int status, const char *message)
 		if (message != NULL && message[0] != 0 &&
 		    (enc = pct_encode(message)) != NULL)
 			nva[n++] = nv_lit("grpc-message", enc);
+		nv_from_headers(nva + n, init, n_init);
+		n += n_init;
+		nv_from_headers(nva + n, trailers, n_trailers);
+		n += n_trailers;
 		call_report_done(c, status, message);
 		c->replied = true;
 		nghttp2_conn_submit_response(ng_out(c->conn), c->stream_id, nva, n,
 					     NULL);
-		free(enc);
 		c->out_finished = true;
-		return;
+		goto out;
 	}
 	nva[0] = nv_lit("grpc-status", code);
 	n = 1;
 	if (message != NULL && message[0] != 0) {
 		enc = pct_encode(message);
-		if (enc != NULL) {
-			nva[1] = nv_lit("grpc-message", enc);
-			n = 2;
-		}
+		if (enc != NULL)
+			nva[n++] = nv_lit("grpc-message", enc);
 	}
+	nv_from_headers(nva + n, trailers, n_trailers);
+	n += n_trailers;
 	call_report_done(c, status, message);
 	nghttp2_conn_submit_trailers(ng_out(c->conn), c->stream_id, nva, n);
-	free(enc);
 	call_finish_output(c);
+out:
+	if (nva != small)
+		free(nva);
+	free(enc);
+	free(init);
+	free(trailers);
 }
 
 /* The outcome of a call with one response. Called, once, by what the handler
@@ -1228,23 +1386,290 @@ protobuf_c_grpc__server_stream_done(Call *c, const ProtobufCError *error)
 	server_release_closure(c);
 }
 
-static _Thread_local const char *current_principal;
+/* ---- the handler's view of the call ---- */
+
+/* the calls whose handlers are running (their `key`s are what the handlers
+ * were given), for protobuf_c_grpc_current_call() from any thread */
+static pthread_mutex_t registry_mu = PTHREAD_MUTEX_INITIALIZER;
+static ProtobufCGrpcServerCall *registry_head;
+
+static void
+registry_add(ProtobufCGrpcServerCall *m)
+{
+	pthread_mutex_lock(&registry_mu);
+	m->reg_prev = NULL;
+	m->reg_next = registry_head;
+	if (registry_head != NULL)
+		registry_head->reg_prev = m;
+	registry_head = m;
+	pthread_mutex_unlock(&registry_mu);
+}
+
+static void
+registry_remove(ProtobufCGrpcServerCall *m)
+{
+	pthread_mutex_lock(&registry_mu);
+	if (m->reg_prev != NULL)
+		m->reg_prev->reg_next = m->reg_next;
+	else if (registry_head == m)
+		registry_head = m->reg_next;
+	if (m->reg_next != NULL)
+		m->reg_next->reg_prev = m->reg_prev;
+	m->reg_next = m->reg_prev = NULL;
+	pthread_mutex_unlock(&registry_mu);
+}
+
+static ProtobufCGrpcServerCall *
+registry_find(const void *key)
+{
+	ProtobufCGrpcServerCall *m, *found = NULL;
+
+	if (key == NULL)
+		return NULL;
+	pthread_mutex_lock(&registry_mu);
+	for (m = registry_head; m != NULL; m = m->reg_next)
+		if (m->key == key) {
+			found = m;
+			break;
+		}
+	pthread_mutex_unlock(&registry_mu);
+	return found;
+}
+
+ProtobufCGrpcServerCall *
+protobuf_c_grpc_current_call(const ProtobufCMessage *request)
+{
+	return registry_find(request);
+}
+
+ProtobufCGrpcServerCall *
+protobuf_c_grpc_current_call_for_requests(const ProtobufCPushStream *requests)
+{
+	return registry_find(requests);
+}
+
+/* Is the caller entitled to use the call: is it in the handler, or does it hold
+ * a reference? (With the lock held.) */
+static bool
+server_call_usable(const ProtobufCGrpcServerCall *m)
+{
+	return m != NULL && (m->in_handler || m->user_refs > 0);
+}
+
+ProtobufCGrpcServerCall *
+protobuf_c_grpc_server_call_ref(ProtobufCGrpcServerCall *m)
+{
+	if (m == NULL)
+		return NULL;
+	pthread_mutex_lock(&m->mu);
+	if (!server_call_usable(m)) {
+		pthread_mutex_unlock(&m->mu);
+		return NULL;
+	}
+	m->user_refs++;
+	m->refs++;
+	pthread_mutex_unlock(&m->mu);
+	return m;
+}
+
+void
+protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *m)
+{
+	if (m == NULL)
+		return;
+	pthread_mutex_lock(&m->mu);
+	if (m->user_refs <= 0) {	/* not one of the caller's */
+		pthread_mutex_unlock(&m->mu);
+		return;
+	}
+	m->user_refs--;
+	pthread_mutex_unlock(&m->mu);
+	server_call_unref(m);
+}
 
 const char *
-protobuf_c_grpc_current_call_principal(void)
+protobuf_c_grpc_server_call_principal(const ProtobufCGrpcServerCall *call)
 {
-	return current_principal;
+	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	const char *p = NULL;
+
+	if (m == NULL)
+		return NULL;
+	pthread_mutex_lock(&m->mu);
+	if (server_call_usable(m))
+		p = m->principal;
+	pthread_mutex_unlock(&m->mu);
+	return p;
+}
+
+const ProtobufCGrpcHeader *
+protobuf_c_grpc_server_call_request_headers(const ProtobufCGrpcServerCall *call,
+					     size_t *n)
+{
+	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	const ProtobufCGrpcHeader *h = NULL;
+
+	*n = 0;
+	if (m == NULL)
+		return NULL;
+	pthread_mutex_lock(&m->mu);
+	if (server_call_usable(m)) {
+		h = m->rq;
+		*n = m->n_rq;
+	}
+	pthread_mutex_unlock(&m->mu);
+	return h;
+}
+
+/* Check and copy headers to send; with the lock held, as the caller decides
+ * what to do with them. */
+static ProtobufCErrorCode
+server_call_copy_headers(const ProtobufCGrpcHeader *h, size_t n,
+			 ProtobufCGrpcHeader **out)
+{
+	size_t i;
+	bool nomem;
+
+	*out = NULL;
+	if (n > 0 && h == NULL)
+		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	for (i = 0; i < n; i++)
+		if (!credential_header_ok(&h[i]))
+			return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	*out = protobuf_c_grpc__headers_copy(h, n, &nomem);
+	return nomem ? PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED : PROTOBUF_C_ERROR_OK;
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *m,
+					 const ProtobufCGrpcHeader *headers,
+					 size_t n_headers)
+{
+	ProtobufCGrpcHeader *copy;
+	ProtobufCErrorCode rv;
+
+	if (m == NULL)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	pthread_mutex_lock(&m->mu);
+	if (!server_call_usable(m) || m->set_headers_called || m->headers_sent ||
+	    m->finished || m->call == NULL) {
+		pthread_mutex_unlock(&m->mu);
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	}
+	rv = server_call_copy_headers(headers, n_headers, &copy);
+	if (rv == PROTOBUF_C_ERROR_OK) {
+		m->init = copy;
+		m->n_init = n_headers;
+		m->set_headers_called = true;
+	}
+	pthread_mutex_unlock(&m->mu);
+	return rv;
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *m,
+					  const ProtobufCGrpcHeader *headers,
+					  size_t n_headers)
+{
+	ProtobufCGrpcHeader *copy;
+	ProtobufCErrorCode rv;
+
+	if (m == NULL)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	pthread_mutex_lock(&m->mu);
+	if (!server_call_usable(m) || m->set_trailers_called || m->finished ||
+	    m->call == NULL) {
+		pthread_mutex_unlock(&m->mu);
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	}
+	rv = server_call_copy_headers(headers, n_headers, &copy);
+	if (rv == PROTOBUF_C_ERROR_OK) {
+		m->trailers = copy;
+		m->n_trailers = n_headers;
+		m->set_trailers_called = true;
+	}
+	pthread_mutex_unlock(&m->mu);
+	return rv;
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *m)
+{
+	Call *c;
+
+	if (m == NULL)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	pthread_mutex_lock(&m->mu);
+	if (!server_call_usable(m) || m->send_headers_called || m->headers_sent ||
+	    m->finished || m->call == NULL ||
+	    (m->thread_safe && !pthread_equal(pthread_self(), m->home))) {
+		pthread_mutex_unlock(&m->mu);
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	}
+	m->send_headers_called = true;
+	c = m->call;		/* only the loop thread, this one, frees it */
+	pthread_mutex_unlock(&m->mu);
+	server_send_initial(c);
+	return PROTOBUF_C_ERROR_OK;
+}
+
+/* The handler's view of the call: made when the handler is invoked, from what
+ * the call has by then. NULL if there is no memory. */
+static ProtobufCGrpcServerCall *
+server_call_new(Call *c, ServerShared *shared)
+{
+	ProtobufCGrpcServerCall *m = calloc(1, sizeof *m);
+
+	if (m == NULL)
+		return NULL;
+	pthread_mutex_init(&m->mu, NULL);
+	m->refs = 1;			/* the call's */
+	m->call = c;
+	m->thread_safe = shared != NULL;
+	if (shared != NULL)
+		m->home = shared->home;
+	if (c->principal != NULL && (m->principal = xstrdup(c->principal)) == NULL)
+		goto fail;
+	if (c->rq_n > 0) {
+		const char *p = c->rq_buf;
+		size_t i;
+
+		m->rq = malloc(c->rq_n * sizeof *m->rq);
+		if (m->rq == NULL)
+			goto fail;
+		for (i = 0; i < c->rq_n; i++) {
+			m->rq[i].name = p;
+			p += strlen(p) + 1;
+			m->rq[i].value = p;
+			p += strlen(p) + 1;
+		}
+		m->n_rq = c->rq_n;
+		m->rq_buf = c->rq_buf;	/* the headers point into it */
+		c->rq_buf = NULL;
+		c->rq_len = c->rq_cap = c->rq_n = 0;
+	}
+	return m;
+fail:
+	free(m->principal);
+	free(m->rq);
+	pthread_mutex_destroy(&m->mu);
+	free(m);
+	return NULL;
 }
 
 static void
 server_invoke(Call *c, const ProtobufCMessage *input)
 {
-	const char *saved_principal = current_principal;
 	ServerShared *shared = c->conn != NULL && c->conn->server != NULL
 		? c->conn->server->shared : NULL;
 	ProtobufCAsyncInvokeData data;
 	ProtobufCPushStream *requests = NULL;
 
+	c->meta = server_call_new(c, shared);
+	if (c->meta == NULL) {
+		server_finish(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+		return;
+	}
 	memset(&data, 0, sizeof data);
 	data.struct_size = sizeof data;
 	data.method_index = c->method_index;
@@ -1279,9 +1704,17 @@ server_invoke(Call *c, const ProtobufCMessage *input)
 	c->refs++;
 	c->refs++;			/* until this function is done */
 	c->in_invoke = true;
-	current_principal = c->principal;
+	/* the handler finds the call by what it was given */
+	c->meta->key = requests != NULL ? (const void *) requests : (const void *) input;
+	pthread_mutex_lock(&c->meta->mu);
+	c->meta->in_handler = true;
+	pthread_mutex_unlock(&c->meta->mu);
+	registry_add(c->meta);
 	c->service->invoke(c->service, &data);
-	current_principal = saved_principal;
+	registry_remove(c->meta);
+	pthread_mutex_lock(&c->meta->mu);
+	c->meta->in_handler = false;
+	pthread_mutex_unlock(&c->meta->mu);
 	c->in_invoke = false;
 	if (requests != NULL) {
 		if (requests->message == NULL || requests->end == NULL ||
@@ -1444,7 +1877,6 @@ static void
 server_start_dispatch(Call *c, bool fin)
 {
 	c->dispatched = true;
-	server_reply_headers(c);
 	if (c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING)
 		server_invoke(c, NULL);
 	if (c->held_len > 0) {
@@ -2639,6 +3071,39 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 	rcv_clear(c);
 }
 
+/* A request header arrived: keep it for the handler (see
+ * ProtobufCGrpcServerOptions::max_request_header_bytes). */
+static void
+server_collect_request_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
+{
+	size_t limit = c->conn != NULL && c->conn->options.max_request_header_bytes
+		? c->conn->options.max_request_header_bytes
+		: MAX_COLLECTED_HEADER_BYTES;
+	size_t need = n->len + v->len + 2;
+
+	if ((n->len > 0 && n->base[0] == ':') || c->dispatched ||
+	    c->rq_len - 2 * c->rq_n + n->len + v->len > limit)
+		return;
+	if (c->rq_len + need > c->rq_cap) {
+		size_t cap = c->rq_cap ? c->rq_cap * 2 : 256;
+		char *p;
+
+		while (cap < c->rq_len + need)
+			cap *= 2;
+		p = realloc(c->rq_buf, cap);
+		if (p == NULL)
+			return;
+		c->rq_buf = p;
+		c->rq_cap = cap;
+	}
+	memcpy(c->rq_buf + c->rq_len, n->base, n->len);
+	c->rq_buf[c->rq_len + n->len] = 0;
+	memcpy(c->rq_buf + c->rq_len + n->len + 1, v->base, v->len);
+	c->rq_buf[c->rq_len + need - 1] = 0;
+	c->rq_len += need;
+	c->rq_n++;
+}
+
 static int
 begin_trailers_cb(nghttp2_conn *ng, int64_t stream_id, void *conn_ud,
 		  void *stream_ud)
@@ -2667,6 +3132,7 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 	if (c == NULL)
 		return 0;
 	if (c->is_server) {
+		server_collect_request_header(c, &n, &v);
 		if (token == NGHTTP2_HPACK_TOKEN__PATH) {
 			free(c->path);
 			c->path = xstrndup(v.base, v.len);

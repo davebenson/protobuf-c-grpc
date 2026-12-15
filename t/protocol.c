@@ -117,6 +117,10 @@ typedef struct {
 	/* the fields received that are no pseudo-headers, in order */
 	char seen[24][2][80];
 	int n_seen;
+	int trailer_start;			/* index in seen of the trailers' fields; -1 if none */
+	/* extra request headers to send */
+	const char *req_name[4], *req_value[4];
+	int n_req;
 } Raw;
 
 static void
@@ -138,6 +142,7 @@ raw_clear(Raw *r)
 	r->timeout_hdr[0] = 0;
 	r->timeout_seen = -2;
 	r->n_seen = 0;
+	r->trailer_start = -1;
 }
 
 static int
@@ -193,6 +198,7 @@ raw_begin_trailers(nghttp2_conn *c, int64_t id, void *cud, void *sud)
 	Raw *r = cud;
 	(void) c; (void) id; (void) sud;
 	r->got_trailers = 1;
+	r->trailer_start = r->n_seen;
 	return 0;
 }
 
@@ -274,7 +280,7 @@ raw_request(ProtobufCGrpcServer *server, Raw *r)
 	nghttp2_callbacks cb;
 	nghttp2_settings st;
 	ProtobufCGrpcConn *ours;
-	nghttp2_nv nva[8];
+	nghttp2_nv nva[16];
 	size_t n = 0;
 	nghttp2_data_reader dr;
 
@@ -297,6 +303,12 @@ raw_request(ProtobufCGrpcServer *server, Raw *r)
 	if (r->ctype != NULL)
 		NV("content-type", r->ctype);
 	NV("te", "trailers");
+	{
+		int k;
+
+		for (k = 0; k < r->n_req; k++)
+			NV(r->req_name[k], r->req_value[k]);
+	}
 #undef NV
 	dr.read_data = body_reader;
 	test_assert(nghttp2_conn_submit_request(raw, nva, n,
@@ -757,6 +769,261 @@ test_client_mapping(void)
 	puts("protocol: RST_STREAM mapping ok");
 }
 
+/* ---- part 4: the headers of a call, as a handler sees and sets them ---- */
+
+enum { S_BASIC = 1, S_ERROR, S_FLUSH, S_GUARDS, S_ASYNC, S_STREAM, S_LATE_FLUSH };
+
+static int smode;
+/* what the handler saw and what its calls answered */
+static char s_req_headers[400];
+static int s_rv[16], s_n_rv;
+static ProtobufCGrpcServerCall *s_kept, *s_unreffed;
+static Loopback__Rsp_AsyncSvcClosure s_cl;
+static void *s_cl_data;
+
+static void
+s_note(int rv)
+{
+	if (s_n_rv < 16)
+		s_rv[s_n_rv++] = rv;
+}
+
+static void
+s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+	     Loopback__Rsp_AsyncSvcClosure cl, void *d)
+{
+	static const ProtobufCGrpcHeader init[] = { { "x-init", "i1" }, { "x-init", "i2" } };
+	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t1" } };
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&in->base);
+	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
+	const ProtobufCGrpcHeader *h;
+	size_t n, i;
+	(void) s;
+
+	test_assert(call != NULL);
+	h = protobuf_c_grpc_server_call_request_headers(call, &n);
+	s_req_headers[0] = 0;
+	for (i = 0; i < n; i++)
+		snprintf(s_req_headers + strlen(s_req_headers),
+			 sizeof s_req_headers - strlen(s_req_headers), "%s=%s;",
+			 h[i].name, h[i].value);
+	s_n_rv = 0;
+	rsp.n = 7;
+	switch (smode) {
+	case S_BASIC:
+		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		cl(&rsp, NULL, d);
+		break;
+	case S_ERROR: {
+		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "nope");
+
+		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		cl(NULL, &e, d);
+		break;
+	}
+	case S_FLUSH: {
+		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "nope");
+
+		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_send_headers(call));
+		/* gone: too late to set them, and once is all */
+		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_send_headers(call));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		cl(NULL, &e, d);
+		break;
+	}
+	case S_GUARDS: {
+		static const ProtobufCGrpcHeader bad[] = { { "Bad", "x" } };
+		static const ProtobufCGrpcHeader bad2[] = { { "grpc-x", "x" } };
+
+		/* a request that is not the handler's finds nothing */
+		s_note(protobuf_c_grpc_current_call(NULL) == NULL);
+		s_note(protobuf_c_grpc_current_call(&rsp.base) == NULL);
+		/* invalid headers change nothing, and do not use up the one call */
+		s_note(protobuf_c_grpc_server_call_set_headers(call, bad, 1));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, bad2, 1));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));	/* twice */
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));	/* twice */
+		s_note(protobuf_c_grpc_server_call_principal(call) == NULL);
+		cl(&rsp, NULL, d);
+		/* answered: the status is decided */
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		break;
+	}
+	case S_ASYNC:
+		/* answered later: one reference kept, one handle not */
+		s_kept = protobuf_c_grpc_server_call_ref(call);
+		s_unreffed = call;
+		s_cl = cl;
+		s_cl_data = d;
+		break;
+	}
+}
+
+static void
+s_impl_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+	    ProtobufCPushStream *responses)
+{
+	static const ProtobufCGrpcHeader init[] = { { "x-init", "i" } };
+	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t" } };
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&in->base);
+	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
+	(void) s;
+
+	test_assert(call != NULL);
+	s_n_rv = 0;
+	s_note(protobuf_c_grpc_server_call_set_headers(call, init, 1));
+	s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+	rsp.n = 1;
+	protobuf_c_push_stream_message(responses, &rsp.base);
+	/* the headers went with the first message */
+	s_note(protobuf_c_grpc_server_call_set_headers(call, init, 1));
+	rsp.n = 2;
+	protobuf_c_push_stream_message(responses, &rsp.base);
+	protobuf_c_push_stream_end(responses);
+}
+
+static int
+raw_has(const Raw *r, int from, int to, const char *name, const char *value)
+{
+	int i;
+
+	for (i = from; i < to; i++)
+		if (strcmp(r->seen[i][0], name) == 0 && strcmp(r->seen[i][1], value) == 0)
+			return 1;
+	return 0;
+}
+
+static void
+test_server_headers(void)
+{
+	Loopback__Counter_AsyncSvc impl;
+	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
+	Raw r;
+	uint8_t body[64], payload[16];
+	size_t n, pn;
+	Loopback__Req req = LOOPBACK__REQ__INIT;
+	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
+	int end;
+
+	loopback__counter__async_svc_init(&impl, NULL);
+	impl.unary = s_impl_unary;
+	impl.down = s_impl_down;
+	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base) == 0);
+	memset(&r, 0, sizeof r);
+	req.n = 1;
+	pn = protobuf_c_message_pack(&req.base, payload);
+	n = frame(body, 0, payload, pn);
+	r.method = "POST"; r.path = "/loopback.Counter/Unary";
+	r.ctype = "application/grpc";
+	r.body = body; r.bodylen = n;
+	r.req_name[0] = "x-req"; r.req_value[0] = "one";
+	r.req_name[1] = "x-req"; r.req_value[1] = "two";
+	r.req_name[2] = "x-other"; r.req_value[2] = "o";
+	r.n_req = 3;
+	(void) rsp;
+
+	/* the handler sees the request's headers (all, in order, no pseudo ones),
+	 * and sets headers and trailers: both arrive, the headers first, with
+	 * the message */
+	smode = S_BASIC;
+	raw_request(server, &r);
+	test_assert(strstr(s_req_headers, "content-type=application/grpc;te=trailers;x-req=one;x-req=two;x-other=o;") != NULL);
+	test_assert(strstr(s_req_headers, ":") == NULL);
+	test_assert(s_rv[0] == 0 && s_rv[1] == 0);
+	test_assert(r.status == 200 && r.grpc_status == 0 && r.got_trailers && !r.headers_fin);
+	test_assert(r.headers_blocks == 1 && r.trailer_start >= 0);
+	test_assert(raw_has(&r, 0, r.trailer_start, "x-init", "i1") &&
+		    raw_has(&r, 0, r.trailer_start, "x-init", "i2"));
+	test_assert(raw_has(&r, r.trailer_start, r.n_seen, "x-trail", "t1"));
+	test_assert(!raw_has(&r, 0, r.trailer_start, "x-trail", "t1"));
+	puts("protocol: server headers and trailers ok");
+
+	/* a call that ends with no message: one HEADERS frame holds all of it */
+	smode = S_ERROR;
+	raw_request(server, &r);
+	test_assert(r.status == 200 && r.grpc_status == PROTOBUF_C_ERROR_NOT_FOUND);
+	test_assert(r.headers_fin && !r.got_trailers && r.headers_blocks == 1);
+	test_assert(raw_has(&r, 0, r.n_seen, "x-init", "i1") && raw_has(&r, 0, r.n_seen, "x-init", "i2") &&
+		    raw_has(&r, 0, r.n_seen, "x-trail", "t1"));
+	puts("protocol: server Trailers-Only with the handler's headers ok");
+
+	/* send_headers() puts the headers out first, so the failure comes in trailers;
+	 * and every one of the calls is once only, and too late after it */
+	smode = S_FLUSH;
+	raw_request(server, &r);
+	test_assert(r.grpc_status == PROTOBUF_C_ERROR_NOT_FOUND && r.got_trailers && !r.headers_fin);
+	test_assert(raw_has(&r, 0, r.trailer_start, "x-init", "i1") &&
+		    raw_has(&r, r.trailer_start, r.n_seen, "x-trail", "t1"));
+	test_assert(s_rv[0] == 0 && s_rv[1] == 0);
+	test_assert(s_rv[2] == PROTOBUF_C_ERROR_FAILED_PRECONDITION);	/* set_headers again */
+	test_assert(s_rv[3] == PROTOBUF_C_ERROR_FAILED_PRECONDITION);	/* send_headers again */
+	test_assert(s_rv[4] == 0);					/* trailers: not yet used */
+	puts("protocol: server send_headers ok");
+
+	/* the guards */
+	smode = S_GUARDS;
+	raw_request(server, &r);
+	test_assert(s_rv[0] == 1 && s_rv[1] == 1);			/* no such call */
+	test_assert(s_rv[2] == PROTOBUF_C_ERROR_INVALID_ARGUMENT &&
+		    s_rv[3] == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	test_assert(s_rv[4] == 0);					/* still allowed once */
+	test_assert(s_rv[5] == PROTOBUF_C_ERROR_FAILED_PRECONDITION);	/* twice */
+	test_assert(s_rv[6] == 0 && s_rv[7] == PROTOBUF_C_ERROR_FAILED_PRECONDITION);
+	test_assert(s_rv[8] == 1);					/* no principal */
+	test_assert(s_rv[9] == PROTOBUF_C_ERROR_FAILED_PRECONDITION);	/* after the answer */
+	test_assert(r.grpc_status == 0 && raw_has(&r, 0, r.trailer_start, "x-init", "i2"));
+	puts("protocol: server call guards ok");
+
+	/* a handler that answers later holds a reference; the handle of one that
+	 * does not is of no use once the handler has returned */
+	smode = S_ASYNC;
+	s_kept = s_unreffed = NULL;
+	s_cl = NULL;
+	{
+		ProtobufCGrpcHeader trl[1] = { { "x-late", "l" } };
+
+		r.expect_open = 1;		/* the handler has not answered */
+		raw_request(server, &r);
+		r.expect_open = 0;
+		test_assert(s_kept != NULL && s_cl != NULL);
+		/* the reference keeps the call, and its request headers, usable
+		 * though the handler has returned and the connection is gone */
+		test_assert(protobuf_c_grpc_server_call_request_headers(s_kept, &pn) != NULL && pn >= 3);
+		test_assert(protobuf_c_grpc_server_call_principal(s_kept) == NULL);
+		protobuf_c_grpc_server_call_unref(s_kept);
+		/* nothing is held now: it is no one's to use (the pointer is only kept
+		 * to see that it says so, as the answer has not been given, so the
+		 * call is still there) */
+		test_assert(protobuf_c_grpc_server_call_set_headers(s_unreffed, trl, 1) ==
+			    PROTOBUF_C_ERROR_FAILED_PRECONDITION);
+		test_assert(protobuf_c_grpc_server_call_set_trailers(s_unreffed, trl, 1) ==
+			    PROTOBUF_C_ERROR_FAILED_PRECONDITION);
+		test_assert(protobuf_c_grpc_server_call_request_headers(s_unreffed, &pn) == NULL && pn == 0);
+		test_assert(protobuf_c_grpc_server_call_ref(s_unreffed) == NULL);
+		rsp.n = 1;
+		s_cl(&rsp, NULL, s_cl_data);	/* releases the call */
+	}
+	puts("protocol: server call references ok");
+
+	/* a stream of responses: the headers go with the first message */
+	smode = S_STREAM;
+	r.path = "/loopback.Counter/Down";
+	raw_request(server, &r);
+	test_assert(s_rv[0] == 0 && s_rv[1] == 0 && s_rv[2] == PROTOBUF_C_ERROR_FAILED_PRECONDITION);
+	test_assert(r.grpc_status == 0 && r.got_trailers && r.headers_blocks == 1);
+	test_assert(raw_has(&r, 0, r.trailer_start, "x-init", "i") &&
+		    raw_has(&r, r.trailer_start, r.n_seen, "x-trail", "t"));
+	puts("protocol: server stream headers ok");
+	(void) end;
+	protobuf_c_grpc_server_free(server);
+}
+
 /* ---- part 3: the headers of a call, a raw server and our client ---- */
 
 enum { H_FULL = 1, H_TRAILERS_ONLY, H_BARE_TRAILERS_ONLY, H_INITIAL_THEN_HOLD, H_TWO_BLOCKS };
@@ -1008,6 +1275,7 @@ test_headers(void)
 int
 main(void)
 {
+	test_server_headers();
 	test_headers();
 	test_server_responses();
 	test_client_mapping();

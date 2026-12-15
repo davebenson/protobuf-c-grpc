@@ -110,7 +110,8 @@ struct ProtobufCGrpcCallCredentials {
 /**
  * The verdict of ProtobufCGrpcServerAuth::check. PROTOBUF_C_ERROR_OK lets
  * the call proceed; `principal` is then an optional identity (a user name, say)
- * that the handler can read with protobuf_c_grpc_current_call_principal().
+ * that the handler can read with protobuf_c_grpc_server_call_principal() (see
+ * protobuf_c_grpc_current_call()).
  * Any other status (UNAUTHENTICATED, PERMISSION_DENIED...) ends the call with
  * that status and `message`; the handler is never invoked.
  */
@@ -150,13 +151,6 @@ struct ProtobufCGrpcServerAuth {
 	/** Optional; see ProtobufCGrpcCallCredentials::ref. */
 	void (*ref)(ProtobufCGrpcServerAuth *self);
 };
-
-/**
- * The principal that the authenticator gave the call whose handler is being
- * invoked, or NULL (no authenticator, or it gave none). Valid only during the
- * handler's `invoke` call, on the loop thread: copy it to keep it.
- */
-const char *protobuf_c_grpc_current_call_principal(void);
 
 /* ------------------------------------------------------------------ */
 /* Ready-made implementations (no dependencies) */

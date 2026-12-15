@@ -285,6 +285,13 @@ struct ProtobufCGrpcServerOptions {
 	size_t n_compressors;
 	const ProtobufCGrpcCompressor *send_compression;
 	size_t compression_min_size;
+
+	/**
+	 * Server: the most that is kept of the request headers of a call, for
+	 * protobuf_c_grpc_server_call_request_headers(), in bytes of names and
+	 * values; the rest are dropped. 0: 64 KiB.
+	 */
+	size_t max_request_header_bytes;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
@@ -686,6 +693,110 @@ typedef struct ProtobufCGrpcClientCaller {
 int protobuf_c_grpc_client_caller_init_sized(
 	ProtobufCGrpcClientCaller *caller, size_t struct_size,
 	ProtobufCAsyncSvc *handle);
+
+/* ------------------------------------------------------------------ */
+/* The call, as its handler sees it */
+
+/**
+ * A call that a server is handling, as the handler sees it: the request's
+ * headers, who the authenticator said the caller is, and the headers and
+ * trailers of the response. Handlers get no such argument (their signatures
+ * are the generated ones), so they ask for it, with the request they were
+ * given, in protobuf_c_grpc_current_call().
+ *
+ * The call is reference counted. A handler that is done before the call is
+ * (it answers later, from another thread, say) takes a reference with
+ * protobuf_c_grpc_server_call_ref() while it is still inside the handler, and
+ * drops it with protobuf_c_grpc_server_call_unref(). Every function here
+ * checks that its caller is inside the handler or holds a reference, and does
+ * nothing, and says so, if not.
+ *
+ * Servers send the response's headers lazily: with the first response message,
+ * or at once with protobuf_c_grpc_server_call_send_headers(), or, for a call
+ * that ends with no message, together with the trailers, in one HEADERS frame
+ * (gRPC's "Trailers-Only"). The trailers are sent with the status that ends the
+ * call, whether it is OK or an error. So initial headers can only be given
+ * before the first response message goes out (or send_headers() is called), and
+ * trailers before the closure is called or the stream of responses is ended.
+ */
+typedef struct ProtobufCGrpcServerCall ProtobufCGrpcServerCall;
+
+/**
+ * The call whose handler is running, found by the request that the handler was
+ * given (the `input` of a unary or server streaming method), from any thread,
+ * as long as the handler has not returned. NULL if there is none: the request
+ * is not that of a handler that is running. No reference is taken.
+ */
+ProtobufCGrpcServerCall *protobuf_c_grpc_current_call(
+	const ProtobufCMessage *request);
+
+/**
+ * The same for a method with a stream of requests, found by that stream (the
+ * `requests` the handler was given).
+ */
+ProtobufCGrpcServerCall *protobuf_c_grpc_current_call_for_requests(
+	const ProtobufCPushStream *requests);
+
+/** Take a reference to the call: to be used after the handler has returned.
+ *  Any thread. Returns `call`. */
+ProtobufCGrpcServerCall *protobuf_c_grpc_server_call_ref(
+	ProtobufCGrpcServerCall *call);
+/** Drop a reference taken with protobuf_c_grpc_server_call_ref(). Any thread. */
+void protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *call);
+
+/**
+ * The identity that the authenticator gave the call, or NULL (there is no
+ * authenticator, or it gave none, or the caller is neither in the handler nor
+ * holds a reference). Valid as long as the call is.
+ */
+const char *protobuf_c_grpc_server_call_principal(
+	const ProtobufCGrpcServerCall *call);
+
+/**
+ * The headers of the request, in the order they came, duplicates and all, with
+ * their names in lower case: all of them but the pseudo-headers (`:path` and
+ * the like). Their number is stored in `*n` (not NULL). NULL (and 0) if there is
+ * none, or the caller is neither in the handler nor holds a reference. Names
+ * ending in "-bin" hold base64 (see protobuf_c_grpc_header_is_binary()). The
+ * array is valid as long as the call is. At most
+ * ProtobufCGrpcServerOptions::max_request_header_bytes of them are kept.
+ */
+const ProtobufCGrpcHeader *protobuf_c_grpc_server_call_request_headers(
+	const ProtobufCGrpcServerCall *call, size_t *n);
+
+/**
+ * Set the initial headers of the response (copied). It may be called once for
+ * a call, with all of them, before they are sent (see above). The names follow
+ * the rules of ProtobufCGrpcClientCaller::request_headers. Returns
+ * PROTOBUF_C_ERROR_OK, or an error and then nothing changed:
+ * FAILED_PRECONDITION (it was called before, the headers have been sent, the
+ * call is over, or the caller is neither in the handler nor holds a reference),
+ * INVALID_ARGUMENT (a header is not allowed), RESOURCE_EXHAUSTED.
+ */
+ProtobufCErrorCode protobuf_c_grpc_server_call_set_headers(
+	ProtobufCGrpcServerCall *call, const ProtobufCGrpcHeader *headers,
+	size_t n_headers);
+
+/**
+ * Send the initial headers of the response now (without a message), so that
+ * the client has them before the first response, or when there will be a long
+ * wait for it. Once for a call; on the loop thread (also for a thread_safe
+ * server: there is no way yet to do it from another thread, which gets
+ * FAILED_PRECONDITION); and before anything has been sent. Returns as
+ * protobuf_c_grpc_server_call_set_headers() does.
+ */
+ProtobufCErrorCode protobuf_c_grpc_server_call_send_headers(
+	ProtobufCGrpcServerCall *call);
+
+/**
+ * Set the trailers of the response (copied): sent after the last message, with
+ * the status of the call. Once for a call, until the status has been decided,
+ * that is, before the handler's closure is called, or its stream of responses
+ * ended. Any thread. Returns as protobuf_c_grpc_server_call_set_headers() does.
+ */
+ProtobufCErrorCode protobuf_c_grpc_server_call_set_trailers(
+	ProtobufCGrpcServerCall *call, const ProtobufCGrpcHeader *headers,
+	size_t n_headers);
 
 /* ------------------------------------------------------------------ */
 /* Statistics (see protobuf-c-grpc-stats.h) */

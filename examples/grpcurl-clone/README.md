@@ -49,7 +49,7 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 | `-emit-defaults`, `-allow-unknown-fields` | yes |
 | `-msg-template` | yes, for `describe` of a message of the program or of a `-proto` or `-protoset` file (the template has the defaults, not sample values); not for what reflection describes |
 | `-max-time`, `-connect-timeout`, `-keepalive-time`, `-max-msg-sz` | yes |
-| `-v` | says what it resolved, and shows the response headers and trailers as the library passes them on (not `grpc-status` and the like) |
+| `-v` | says what it resolved, and shows the response headers and trailers as the library passes them on (not `grpc-status` and the like); `libuv-server` sets `x-greeter` and `x-greeted` for it to show |
 | `-version`, `-help` | yes |
 | `-proto`, `-protoset`, `-import-path` | yes, imports followed; with the registry's limits (see below) |
 | `-use-reflection` | yes: the descriptors of a call come from the server's reflection, compiled in or not |

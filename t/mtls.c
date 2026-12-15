@@ -23,7 +23,8 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 		  Example__HelloReply_AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
-	const char *p = protobuf_c_grpc_current_call_principal();
+	const char *p = protobuf_c_grpc_server_call_principal(
+		protobuf_c_grpc_current_call(&req->base));
 	char text[160];
 	(void) s;
 

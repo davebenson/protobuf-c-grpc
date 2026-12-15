@@ -56,9 +56,9 @@ later(unsigned ms, void (*fn)(void *), void *arg)
 static int handler_calls;
 
 static const char *
-principal_or_dash(void)
+principal_or_dash(ProtobufCGrpcServerCall *call)
 {
-	const char *p = protobuf_c_grpc_current_call_principal();
+	const char *p = protobuf_c_grpc_server_call_principal(call);
 
 	return p != NULL ? p : "-";
 }
@@ -71,7 +71,8 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	char text[128];
 	(void) s;
 	handler_calls++;
-	snprintf(text, sizeof text, "Hello, %s as %s", req->name, principal_or_dash());
+	snprintf(text, sizeof text, "Hello, %s as %s", req->name,
+		 principal_or_dash(protobuf_c_grpc_current_call(&req->base)));
 	reply.message = text;
 	cl(&reply, NULL, d);
 }
@@ -134,7 +135,8 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 	(void) s;
 	test_assert(ss != NULL);
 	handler_calls++;
-	snprintf(ss->who, sizeof ss->who, "%s", principal_or_dash());
+	snprintf(ss->who, sizeof ss->who, "%s",
+		 principal_or_dash(protobuf_c_grpc_current_call_for_requests(requests)));
 	ss->cl = cl;
 	ss->d = d;
 	requests->message = sum_message;

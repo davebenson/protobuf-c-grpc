@@ -6,6 +6,7 @@
 #include "t/test-assert.h"
 #include <pthread.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,6 +19,9 @@
 #define N_WORKERS 4
 #define N_ROUNDS 40
 
+/* trailers set from a worker thread, through a reference the handler took */
+static atomic_int n_trailers_ok, n_trailers_bad;
+
 /* ---- the worker pool ---- */
 
 typedef struct Job Job;
@@ -29,6 +33,8 @@ struct Job {
 	Example__HelloReply_AsyncSvcClosure cl;
 	void *d;
 	ProtobufCPushStream *responses;	/* of kind 1 */
+	ProtobufCGrpcServerCall *call;	/* of kind 0: referenced by the handler */
+	char who[48];			/* the request's `x-who` header */
 };
 
 static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER;
@@ -77,7 +83,28 @@ worker(void *arg)
 
 			snprintf(text, sizeof text, "Hello, %s!", j->name);
 			reply.message = text;
+			if (j->call != NULL && j->who[0] != 0) {
+				char echo[64];
+				ProtobufCGrpcHeader t[1];
+
+				snprintf(echo, sizeof echo, "%s!", j->who);
+				t[0].name = "x-echo";
+				t[0].value = echo;
+				if (protobuf_c_grpc_server_call_set_trailers(j->call, t, 1) == 0)
+					atomic_fetch_add(&n_trailers_ok, 1);
+				else
+					atomic_fetch_add(&n_trailers_bad, 1);
+				/* once for a call */
+				if (protobuf_c_grpc_server_call_set_trailers(j->call, t, 1) == 0)
+					atomic_fetch_add(&n_trailers_bad, 1);
+			}
 			j->cl(&reply, NULL, j->d);
+			if (j->call != NULL) {
+				/* answered: the status is decided, no more trailers */
+				if (protobuf_c_grpc_server_call_set_trailers(j->call, NULL, 0) == 0)
+					atomic_fetch_add(&n_trailers_bad, 1);
+				protobuf_c_grpc_server_call_unref(j->call);
+			}
 		} else if (j->kind == 1) {
 			for (i = 1; i <= j->count; i++) {
 				Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
@@ -141,7 +168,22 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 		late_job = new_job(0, req->name, 0, cl, d);
 		return;
 	}
-	enqueue(new_job(0, req->name, 0, cl, d));
+	{
+		Job *j = new_job(0, req->name, 0, cl, d);
+		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+		const ProtobufCGrpcHeader *h;
+		size_t n, i;
+
+		test_assert(call != NULL);
+		/* the headers of the request, read here; the call kept for the worker */
+		h = protobuf_c_grpc_server_call_request_headers(call, &n);
+		for (i = 0; i < n; i++)
+			if (strcmp(h[i].name, "x-who") == 0)
+				snprintf(j->who, sizeof j->who, "%s", h[i].value);
+		j->call = protobuf_c_grpc_server_call_ref(call);
+		test_assert(j->call == call);
+		enqueue(j);
+	}
 }
 
 static void
@@ -239,6 +281,35 @@ finish_cb(void *unused)
 	timer_io->destroy(timer_io);
 }
 
+static atomic_int n_echo_ok, n_echo_bad, n_status_freed;
+
+/* the trailers of a hello: x-echo is the name of the call, and `data` is it */
+static void
+on_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
+{
+	size_t i;
+	char want[64];
+
+	if (info->kind == PROTOBUF_C_GRPC_HEADERS_INITIAL)
+		return;
+	snprintf(want, sizeof want, "%s!", (const char *) data);
+	for (i = 0; i < info->n_headers; i++)
+		if (strcmp(info->headers[i].name, "x-echo") == 0) {
+			if (strcmp(info->headers[i].value, want) == 0)
+				atomic_fetch_add(&n_echo_ok, 1);
+			else
+				atomic_fetch_add(&n_echo_bad, 1);
+		}
+}
+
+static void
+on_call_status(const ProtobufCGrpcCallStatus *status, void *data)
+{
+	(void) status;
+	free(data);		/* the per-call state: freed when the call is over */
+	atomic_fetch_add(&n_status_freed, 1);
+}
+
 static void on_hello(const Example__HelloReply *r, const ProtobufCError *error,
 		     void *d);
 static void on_many(const Example__HelloReply *r, const ProtobufCError *error,
@@ -258,7 +329,21 @@ pump_cb(void *unused)
 
 		snprintf(name, sizeof name, "c%d", issued++);
 		req.name = name;
-		example__greeter__async_svc__say_hello(svc, &req, on_hello, NULL);
+		{
+			ProtobufCGrpcClientCaller caller;
+			ProtobufCGrpcHeader h[1];
+
+			h[0].name = "x-who";
+			h[0].value = name;
+			test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+			caller.request_headers = h;
+			caller.n_request_headers = 1;
+			caller.headers = on_headers;
+			caller.status = on_call_status;
+			caller.data = strdup(name);	/* this call's, freed by `status` */
+			example__greeter__async_svc__say_hello(&caller.service, &req,
+							       on_hello, NULL);
+		}
 		req.count = 3;
 		example__greeter__async_svc__say_hello_many(svc, &req,
 			test_responses(&example__hello_reply__descriptor,
@@ -447,6 +532,12 @@ main(void)
 	test_assert(n_failed == 0 && n_bad == 0 && n_handler_wrong_thread == 0);
 	test_assert(n_hello == N_ROUNDS && n_many_end == N_ROUNDS &&
 	       n_many_msgs == 3 * N_ROUNDS && n_sum == N_ROUNDS);
+	/* each hello: its request's header reached the handler, a worker set its
+	 * trailers once (and could not set them again, or after the answer), and
+	 * the client's callback heard them, and its `status` freed the call's data */
+	test_assert(atomic_load(&n_trailers_ok) == N_ROUNDS && atomic_load(&n_trailers_bad) == 0);
+	test_assert(atomic_load(&n_echo_ok) == N_ROUNDS && atomic_load(&n_echo_bad) == 0);
+	test_assert(atomic_load(&n_status_freed) >= N_ROUNDS);
 	test_assert(test_loop_close(loop) == 0);
 	printf("threads-server (%s): ok\n", test_backend_name());
 	return 0;
