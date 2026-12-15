@@ -415,30 +415,164 @@ move new calls to a new connection.
 
 [Guide](https://grpc.io/docs/guides/metadata/)
 
-**Clients** can send headers with a call and read those of the response, through
-the caller (`ProtobufCGrpcClientCaller`, and the sync one): `request_headers`
-(copied as the call is made; sent with the request, after those of the client's
-call credentials), and `headers`, a callback told of each part of the response's
-headers: the initial headers, before the first message, and the trailers, before
-the call ends (or both at once when the server sent only trailers). They never
-come after the call is over, and a call that ends without a response (reset,
-deadline, cancel, lost connection) has only the parts that arrived. gRPC has no
-request trailers, so nothing is sent after the request begins. The status headers
-the library reads itself (`grpc-status`, `grpc-message`,
-`grpc-status-details-bin`) are not passed on. Values of `-bin` headers are base64
-text; `protobuf_c_grpc_header_is_binary()` says which they are.
+gRPC metadata is HTTP/2 headers. A call has three sets of them: the request's
+headers (sent with the request, in the HEADERS frame that starts the call), and
+the response's *initial* headers (before its first message) and *trailers* (the
+last thing the server sends: they carry the status and end the call). The
+protocol has no request trailers, and nothing can follow the response's
+trailers, so there is exactly one moment to send each set and no later one. A
+server that has nothing to send before the status (it failed the call at once)
+sends the initial headers and the trailers in one frame, "Trailers-Only". Below,
+the server's and the client's side of the request headers and of the response's.
 
-**Servers** reach the same through the call that the handler asks for with the
-request it was given, `protobuf_c_grpc_current_call(request)` (for a method with a
-stream of requests, `..._for_requests(stream)`). Through it a handler reads all
-the request's headers and the caller's principal, and sets the response's initial
-headers and trailers, each once. Response headers are sent lazily, with the first
-message, so that the handler can set them (or at once with `send_headers()`); a
-call that ends with no message gets one Trailers-Only frame with the headers, the
-status and the trailers. The call is reference counted: a handler that answers
-later, from another thread, keeps it with `protobuf_c_grpc_server_call_ref()`,
-and every function checks that its caller is in the handler or holds a
-reference. Trailers can be set until the answer is given.
+Names are lower case, without spaces or `:`, and those starting `grpc-`,
+`content-type`, `te` and `user-agent` belong to the library; values have no
+control characters. A name that ends in `-bin` holds binary data as base64 text
+(`protobuf_c_grpc_header_is_binary()`): the library passes it as it is. Both
+ends use `ProtobufCGrpcHeader`, a name and a value, both strings.
+
+### Server-Side Request Headers
+
+A handler finds its call with the request it was given, and reads the headers
+from it:
+
+    static void
+    say_hello(Greeter_AsyncSvc *s, const HelloRequest *req,
+              HelloReply_AsyncSvcClosure closure, void *data)
+    {
+            ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+            size_t n;
+            const ProtobufCGrpcHeader *h =
+                    protobuf_c_grpc_server_call_request_headers(call, &n);
+
+            for (size_t i = 0; i < n; i++)
+                    printf("%s: %s\n", h[i].name, h[i].value);
+            ...
+    }
+
+* **What you get:** every header of the request but the pseudo-headers (`:path`
+  and the like), in the order they came, duplicates included, names in lower
+  case. That includes `content-type`, `te`, `user-agent`, `grpc-timeout` and what
+  the client added. The array lasts as long as the call does.
+* **How much:** the most that is kept is `max_request_header_bytes` of
+  `ProtobufCGrpcServerOptions` (0: 64 KiB) of names and values; later ones are
+  dropped.
+* **Methods with a stream of requests** have no request message: the call is
+  found with `protobuf_c_grpc_current_call_for_requests(requests)`, with the
+  stream the handler was given.
+* **Not the same as the authenticator's headers.** A `ProtobufCGrpcServerAuth`
+  names the few headers it wants (`header_names`, `authorization` by default),
+  and gets them before the handler is invoked; it can turn the call away. The
+  handler sees all of them, and the identity the authenticator gave the call with
+  `protobuf_c_grpc_server_call_principal(call)`.
+* **When you may ask:** inside the handler, or at any time after taking a
+  reference (below). Elsewhere the functions return NULL, and nothing happens.
+  Any thread, while the handler runs: the call is found by the request's
+  address, not by the thread.
+
+### Server-Side Response Headers
+
+The same call sets what the response carries:
+
+    static const ProtobufCGrpcHeader initial[] = { { "x-server", "greeter-3" } };
+    ProtobufCGrpcHeader trailer[1] = { { "x-served-for", req->name } };
+
+    protobuf_c_grpc_server_call_set_headers(call, initial, 1);
+    protobuf_c_grpc_server_call_set_trailers(call, trailer, 1);
+    closure(&reply, NULL, data);        /* ends the call: the trailers go with it */
+
+* **`set_headers(call, headers, n)`** sets the initial headers, all at once.
+  They are sent with the first message (the library sends the response's HEADERS
+  frame late, not when it accepts the call, so there is time to set them), or when
+  you call **`send_headers(call)`**, for a client that should have them before
+  there is a first message (a long wait, or a stream that talks back
+  only after the client has). With no message at all, they go with the trailers.
+* **`set_trailers(call, headers, n)`** sets the trailers, sent after the last
+  message with the status, whatever it is, so a failing call can carry them too.
+  Set them before the closure is called (a method with one response), or before
+  the stream of responses is ended.
+* **Once each, and in time.** Every one of the three may be called once for a
+  call. A second call, one after the headers have gone out, or one after the status
+  is decided, returns `PROTOBUF_C_ERROR_FAILED_PRECONDITION`; a header that is not
+  allowed, `INVALID_ARGUMENT` (and then nothing has changed, and the one call is
+  still yours); no memory, `RESOURCE_EXHAUSTED`. All return `OK` (0) otherwise.
+* **Answering later.** A handler that answers after it has returned (from a
+  worker thread, say) takes a reference first, and drops it when done:
+
+        ProtobufCGrpcServerCall *call = protobuf_c_grpc_server_call_ref(
+                protobuf_c_grpc_current_call(&req->base));
+        ... hand `call` and the closure to the worker ...
+        /* on the worker: */
+        protobuf_c_grpc_server_call_set_trailers(call, trailers, 1);
+        closure(&reply, NULL, data);
+        protobuf_c_grpc_server_call_unref(call);
+
+  Every function checks that its caller is in the handler or holds a reference,
+  and refuses if not. `ref`, `unref`, `set_headers`, `set_trailers` and the readers
+  work from any thread, also for a `thread_safe` server; `send_headers` only on
+  the loop thread (it returns `FAILED_PRECONDITION` elsewhere), as it sends
+  the frame there and then.
+
+### Client-Side Request Headers
+
+Headers for a call go in the caller, a small settings struct made for the
+service handle (the sync client has `ProtobufCGrpcSyncCaller`, the same):
+
+    ProtobufCGrpcClientCaller caller;
+    ProtobufCGrpcHeader h[] = { { "x-request-id", "7f3a" }, { "x-tenant", "acme" } };
+
+    protobuf_c_grpc_client_caller_init(&caller, handle);
+    caller.request_headers = h;
+    caller.n_request_headers = 2;
+    example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
+
+* **Copied as the call is made,** so the array may be on the stack and go away
+  at once; the caller may be reused or changed for the next call.
+* **After the library's own headers and those of the client's call credentials**
+  (see Authentication), in the order given, duplicates included. They are not
+  call credentials, so they work over cleartext without
+  `allow_insecure_credentials`, but nothing makes them private.
+* **A header that is not allowed fails the call at once** with `INVALID_ARGUMENT`,
+  naming it, and nothing is sent. The caller's callbacks are told as for any
+  call.
+* **Only here.** The request cannot be given headers later: gRPC has no request
+  trailers. Anything that has to follow goes in a message.
+* **`caller.data` is per call:** it is read as the call is made, so it can hold
+  that call's state, and `status` (called once for every call, last) is the place
+  to free it.
+
+### Client-Side Response Headers
+
+`headers` of the same caller is told of the headers and trailers that arrive:
+
+    static void
+    on_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
+    {
+            for (size_t i = 0; i < info->n_headers; i++)
+                    printf("%s: %s\n", info->headers[i].name, info->headers[i].value);
+    }
+    ...
+    caller.headers = on_headers;
+
+* **Each part once, as a batch.** `info->kind` says which: `INITIAL` (before the
+  first message), `TRAILING` (after the last), or `TRAILERS_ONLY` (the only one,
+  the headers and the trailers in one). `info->call_id` says which call, as a caller
+  serves many. A part with nothing in it to tell of does not call you.
+* **Always before the end.** Initial headers come before the first response
+  message, and trailers before the closure (a method with one response) or the end
+  of the stream of responses, and before `status`. Never after the call is over or
+  cancelled. A call that ends with no response (reset, deadline, cancel, a lost
+  connection) has only the parts that arrived, and none if none did.
+* **Not passed on:** `:status` and the other pseudo-headers, and what the library
+  reads for the status: `grpc-status`, `grpc-message` and `grpc-status-details-bin`.
+  Everything else is, as it came: `content-type`, `server`, `grpc-accept-encoding`,
+  `-bin` headers as base64 text. At most 64 KiB of names and values are kept for
+  a part; `1xx` responses are ignored.
+* **Where it runs:** on the loop thread, where the response closure does. For a
+  sync client, on the thread that is running the shared loop, and it must neither
+  make calls that wait nor wait (as for `status`). It may cancel the call
+  (`protobuf_c_grpc_client_cancel()`).
+* **The data is valid only during the callback.** Copy what you keep.
 
 **To improve**
 
