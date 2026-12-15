@@ -56,8 +56,8 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 | `-unix` | yes (the address is a socket path) |
 | `-format json\|text` | yes |
 | `-user-agent` | yes (`ProtobufCGrpcClientOptions::user_agent`) |
-| `-use-compression` | yes: requests are sent in gzip; needs a build with zlib. Every algorithm built in (gzip, deflate, zstd, snappy) is always read |
-| `-compression NAME` | (not in grpcurl) the algorithm for requests, instead of gzip |
+| `-use-compression` | yes: the request is sent in gzip, forced (the server is not known yet); needs a build with zlib. Every algorithm built in (gzip, deflate, zstd, snappy) is always read, and answered to |
+| `-compression NAME\|none` | (not in grpcurl) forced, in that algorithm, ranked first; `none` sends as it is |
 | `-expand-headers` | no (not done: it is no gap of the library) |
 
 `-proto` is read by the registry's own `.proto` parser
@@ -82,7 +82,7 @@ important first:
    `Any` details), which grpcurl prints.
 2. **Not gaps of the library, but simplifications:**
    a server that refuses `-use-compression` (UNIMPLEMENTED) is not retried
-   without it; the requests are all read
+   without it (a client that goes on learns, but this makes one call); the requests are all read
    before the first is sent (a stream could be fed from standard input as it
    arrives, with either API); `list` and `describe` ask for `grpc.reflection.v1`
    only (the fetch for a call tries `v1alpha` too); a message template has

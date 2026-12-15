@@ -146,9 +146,12 @@ static const char *help_text =
 "  -emit-defaults           write fields that have their default value\n"
 "  -allow-unknown-fields    ignore JSON members that the message has no field for\n"
 "  -msg-template            describe a message: add a template of it, in JSON\n"
-"  -use-compression         send requests compressed (gzip); the algorithms built\n"
-"                           in (gzip, deflate, zstd, snappy) are always accepted\n"
-"  -compression NAME        send requests compressed with that algorithm\n"
+"  -use-compression         send the request compressed (gzip), without waiting to\n"
+"                           hear what the server reads; all the algorithms built in\n"
+"                           (gzip, deflate, zstd, snappy) are accepted, the one of\n"
+"                           -compression ranked first\n"
+"  -compression NAME|none   as -use-compression, with that algorithm; none: send as\n"
+"                           it is\n"
 "  -max-time SECONDS        the longest a call may take\n"
 "  -connect-timeout SECONDS the longest to wait for the connection\n"
 "  -keepalive-time SECONDS  send keepalive pings this often\n"
@@ -317,7 +320,9 @@ any_resolve(void *unused, const char *type_name)
 }
 
 #ifdef HAVE_ZLIB
-/* What any client here can read; -use-compression also sends gzip. */
+/* What any client here can read, best first; -use-compression sends gzip,
+ * -compression NAME that one (the first of the list), without waiting to
+ * hear what the server reads. */
 static const ProtobufCGrpcCompressor *const readable[] = {
 	&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate,
 #ifdef HAVE_ZSTD
@@ -340,10 +345,35 @@ find_compressor(const char *name)
 			return readable[i];
 	return NULL;
 }
+
+/* the list, with that of -compression first (ranked first, so what is sent) */
+static const ProtobufCGrpcCompressor *const *
+compression_order(const char *name)
+{
+	static const ProtobufCGrpcCompressor *order[N_READABLE];
+	const ProtobufCGrpcCompressor *first = find_compressor(name);
+	size_t i, n = 0;
+
+	if (first != NULL)
+		order[n++] = first;
+	for (i = 0; i < N_READABLE; i++)
+		if (readable[i] != first)
+			order[n++] = readable[i];
+	return order;
+}
+
+static ProtobufCGrpcCompressionMode
+compression_mode(const char *name)
+{
+	if (name == NULL)
+		return PROTOBUF_C_GRPC_COMPRESSION_AUTO;	/* the calls here are one each: as it is */
+	return strcmp(name, "none") == 0 ? PROTOBUF_C_GRPC_COMPRESSION_NONE
+					 : PROTOBUF_C_GRPC_COMPRESSION_FORCE;
+}
 #define SET_COMPRESSION(opts, o) do { \
-		(opts).compressors = readable; \
+		(opts).compressors = compression_order((o)->compression); \
 		(opts).n_compressors = N_READABLE; \
-		(opts).send_compression = find_compressor((o)->compression); \
+		(opts).compression = compression_mode((o)->compression); \
 	} while (0)
 #else
 #define SET_COMPRESSION(opts, o) ((void) 0)
@@ -1770,8 +1800,9 @@ main(int argc, char **argv)
 	first = parse_flags(argc, argv, &o);
 	text_output = o.text_format;
 #ifdef HAVE_ZLIB
-	if (o.compression != NULL && find_compressor(o.compression) == NULL)
-		die(2, "-compression: no such algorithm %s (this build has gzip, deflate"
+	if (o.compression != NULL && strcmp(o.compression, "none") != 0 &&
+	    find_compressor(o.compression) == NULL)
+		die(2, "-compression: no such algorithm %s (none, or in this build gzip, deflate"
 #ifdef HAVE_ZSTD
 		    ", zstd"
 #endif

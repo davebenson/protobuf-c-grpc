@@ -271,19 +271,19 @@ struct ProtobufCGrpcServerOptions {
 	const char *server_header;
 	/**
 	 * Message compression (see protobuf-c-grpc-compress.h; protobuf-c-grpc-zlib.h
-	 * has "gzip" and "deflate"). `compressors` are the algorithms understood
-	 * for what is received: they are announced in `grpc-accept-encoding`, and
-	 * a message in another one is refused (UNIMPLEMENTED). The array is copied;
-	 * the compressors themselves must outlive the server. `send_compression`,
-	 * one of them or NULL (the default: send nothing compressed), is the
-	 * algorithm of what is sent: responses, used for a call only if its client
-	 * lists it in `grpc-accept-encoding`. Messages shorter than
-	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are
-	 * those that compression would not make smaller.
+	 * has "gzip" and "deflate"). `compressors`, best first, are the algorithms
+	 * understood for what is received, announced in `grpc-accept-encoding` (a
+	 * message in another one is refused: UNIMPLEMENTED), and, of those the other
+	 * end accepts, the first is what is sent. The array is copied; the
+	 * compressors themselves must outlive the server. `compression` says
+	 * when to send compressed (AUTO if 0); for a server it is the responses, only to a client that has
+	 * listed one in `grpc-accept-encoding` (FORCE is AUTO). Messages shorter than
+	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
+	 * that compression would not make smaller.
 	 */
 	const ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
-	const ProtobufCGrpcCompressor *send_compression;
+	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 
 	/**
@@ -419,20 +419,19 @@ typedef struct ProtobufCGrpcClientOptions {
 	const char *user_agent;
 	/**
 	 * Message compression (see protobuf-c-grpc-compress.h; protobuf-c-grpc-zlib.h
-	 * has "gzip" and "deflate"). `compressors` are the algorithms understood
-	 * for what is received: they are announced in `grpc-accept-encoding`, and
-	 * a message in another one is refused (UNIMPLEMENTED). The array is copied;
-	 * the compressors themselves must outlive the client. `send_compression`,
-	 * one of them or NULL (the default: send nothing compressed), is the
-	 * algorithm of what is sent: requests. A server that does not know
-	 * it answers UNIMPLEMENTED (and says what it does know in
-	 * `grpc-accept-encoding`); the call is not retried. Messages shorter than
-	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are
-	 * those that compression would not make smaller.
+	 * has "gzip" and "deflate"). `compressors`, best first, are the algorithms
+	 * understood for what is received, announced in `grpc-accept-encoding` (a
+	 * message in another one is refused: UNIMPLEMENTED), and, of those the other
+	 * end accepts, the first is what is sent. The array is copied; the
+	 * compressors themselves must outlive the client. `compression` says
+	 * when to send compressed (AUTO if 0); for a client it is the requests, with a caller able to
+	 * say otherwise for a call (`compression`). Messages shorter than
+	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
+	 * that compression would not make smaller.
 	 */
 	const ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
-	const ProtobufCGrpcCompressor *send_compression;
+	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 } ProtobufCGrpcClientOptions;
 
@@ -681,6 +680,14 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * every call, last.
 	 */
 	ProtobufCGrpcHeadersFn headers;
+	/**
+	 * Compression of this call's requests, overriding the client's
+	 * (ProtobufCGrpcClientOptions::compression) if not DEFAULT: NONE to send
+	 * them as they are, say when they are compressed already, or FORCE to
+	 * compress them though the client does not know yet what the server
+	 * accepts. See ProtobufCGrpcCompressionMode.
+	 */
+	ProtobufCGrpcCompressionMode compression;
 } ProtobufCGrpcClientCaller;
 
 /**
@@ -820,6 +827,18 @@ int protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call
  * caller may not use the call.
  */
 bool protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call);
+
+/**
+ * Compress the responses of this call, or not, as asked, instead of what the
+ * server's options say (ProtobufCGrpcServerOptions::compression): NONE for
+ * a response that is compressed already, or must not be (see
+ * ProtobufCGrpcCompressionMode). The algorithm is the first, of the server's
+ * `compressors`, that the client accepts. Once for a call; before the response's
+ * headers have gone out (see protobuf_c_grpc_server_call_set_headers()); from
+ * inside the handler or with a reference. Returns OK or FAILED_PRECONDITION.
+ */
+ProtobufCErrorCode protobuf_c_grpc_server_call_set_compression(
+	ProtobufCGrpcServerCall *call, ProtobufCGrpcCompressionMode mode);
 
 /**
  * Be told when the call is over, however it ends: `fn(status, data)` is called

@@ -35,6 +35,10 @@ struct ProtobufCGrpcConn {
 	size_t max_message_size;
 	char *peer;			/* TLS peer identity, or NULL */
 	char *accept_enc;		/* `grpc-accept-encoding` to send, or NULL */
+	/* client: which of options.compressors the server accepts, by index, from
+	 * its last response (known: it has had one) */
+	uint64_t peer_accept_mask;
+	bool peer_accept_known;
 	ProtobufCGrpc__Failure failure;	/* why the connection failed */
 	Call *calls;			/* all live calls, doubly linked */
 	ClientService *client_services;
@@ -133,6 +137,11 @@ struct Call {
 	/* compression: what the peer's messages are in, what ours are in */
 	const ProtobufCGrpcCompressor *in_comp, *out_comp;
 	bool bad_encoding;		/* the peer's `grpc-encoding` is unknown to us */
+	uint64_t accept_mask;		/* of options.compressors, what the peer's
+					 * `grpc-accept-encoding` lists */
+	bool accept_seen;		/* it had one */
+	bool accept_applied;		/* client: the connection has been told */
+	bool comp_decided;		/* server: out_comp is final */
 
 	/* flags */
 	uint64_t deadline_ns;		/* absolute (now_ns() clock); 0 = none */
@@ -253,6 +262,9 @@ struct ProtobufCGrpcServerCall {
 	bool ended;			/* the call is over */
 	int end_status;			/* with this */
 	bool on_end_called;		/* the once-only call has been made */
+	ProtobufCGrpcCompressionMode compression;	/* set_compression() */
+	bool set_compression_called;
+	bool compression_decided;	/* too late for set_compression() */
 	ProtobufCGrpcStatusFn end_fn;	/* told when it ends; then NULL */
 	void *end_data;
 };
@@ -623,8 +635,6 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 	c->refs = 1;			/* the nghttp2 stream's reference */
 	c->grpc_status = -1;
 	c->stream_id = -1;
-	if (!is_server)
-		c->out_comp = conn->options.send_compression;
 	c->next = conn->calls;
 	if (conn->calls != NULL)
 		conn->calls->prev = c;
@@ -841,6 +851,66 @@ token_list_has(const uint8_t *v, size_t len, const char *name)
 	return false;
 }
 
+/* Which of the connection's compressors (the first 64: bit i is compressors[i],
+ * in priority order) does the list `v` of `grpc-accept-encoding` name? */
+static uint64_t
+accept_mask_of(const ProtobufCGrpcConn *conn, const uint8_t *v, size_t len)
+{
+	uint64_t mask = 0;
+	size_t i;
+
+	for (i = 0; i < conn->options.n_compressors && i < 64; i++)
+		if (token_list_has(v, len, conn->options.compressors[i]->name))
+			mask |= (uint64_t) 1 << i;
+	return mask;
+}
+
+/*
+ * What to send in: the compressor of highest priority (the first) that the
+ * other end accepts, if the mode allows any (see ProtobufCGrpcCompressionMode).
+ * `mode` is that of the call, DEFAULT for the connection's. `known` is whether
+ * the other end has told us what it accepts, `mask` what.
+ */
+static const ProtobufCGrpcCompressor *
+choose_compressor(const ProtobufCGrpcConn *conn, ProtobufCGrpcCompressionMode mode,
+		  bool known, uint64_t mask)
+{
+	size_t i;
+
+	if (mode == PROTOBUF_C_GRPC_COMPRESSION_DEFAULT)
+		mode = conn->options.compression;
+	if (mode == PROTOBUF_C_GRPC_COMPRESSION_DEFAULT)
+		mode = PROTOBUF_C_GRPC_COMPRESSION_AUTO;
+	if (mode == PROTOBUF_C_GRPC_COMPRESSION_NONE || conn->options.n_compressors == 0)
+		return NULL;
+	if (!known)		/* a client's first request, or a server that was not told */
+		return mode == PROTOBUF_C_GRPC_COMPRESSION_FORCE && !conn->is_server
+			? conn->options.compressors[0] : NULL;
+	for (i = 0; i < conn->options.n_compressors && i < 64; i++)
+		if ((mask >> i) & 1)
+			return conn->options.compressors[i];
+	return NULL;
+}
+
+/* A server call's response compression is settled when its HEADERS go out
+ * (they say what it is), not before: the handler may have a say. */
+static void
+server_decide_compression(Call *c)
+{
+	ProtobufCGrpcCompressionMode mode = PROTOBUF_C_GRPC_COMPRESSION_DEFAULT;
+
+	if (c->comp_decided || c->conn == NULL)
+		return;
+	c->comp_decided = true;
+	if (c->meta != NULL) {
+		pthread_mutex_lock(&c->meta->mu);
+		mode = c->meta->compression;
+		c->meta->compression_decided = true;
+		pthread_mutex_unlock(&c->meta->mu);
+	}
+	c->out_comp = choose_compressor(c->conn, mode, c->accept_seen, c->accept_mask);
+}
+
 /* "gzip,deflate,identity", or NULL if there are no compressors */
 static char *
 build_accept_encoding(const ProtobufCGrpcConnOptions *o)
@@ -875,6 +945,8 @@ call_queue_message(Call *c, const ProtobufCMessage *msg)
 		return -1;
 	if (size > c->conn->max_message_size || size > 0xffffffffu)
 		return -1;
+	if (c->is_server)
+		server_decide_compression(c);
 	if (c->out_comp != NULL &&
 	    size >= (c->conn->options.compression_min_size
 		     ? c->conn->options.compression_min_size
@@ -1163,6 +1235,7 @@ server_send_initial(Call *c)
 
 	if (c->replied || c->conn == NULL)
 		return;
+	server_decide_compression(c);
 	server_take_meta(c, true, false, &init, &n_init, &trailers, &n_trailers);
 	if (n_init + 5 > sizeof small / sizeof small[0]) {
 		nva = malloc((n_init + 5) * sizeof *nva);
@@ -1718,6 +1791,28 @@ protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
 		st.code = (ProtobufCErrorCode) status;
 		fn(&st, data);
 	}
+	return PROTOBUF_C_ERROR_OK;
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_server_call_set_compression(ProtobufCGrpcServerCall *m,
+					     ProtobufCGrpcCompressionMode mode)
+{
+	if (m == NULL)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	if (mode < PROTOBUF_C_GRPC_COMPRESSION_DEFAULT ||
+	    mode > PROTOBUF_C_GRPC_COMPRESSION_NONE)
+		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	pthread_mutex_lock(&m->mu);
+	if (!server_call_usable(m) || m->set_compression_called || m->headers_sent ||
+	    m->compression_decided ||
+	    m->finished || m->call == NULL) {
+		pthread_mutex_unlock(&m->mu);
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	}
+	m->compression = mode;
+	m->set_compression_called = true;
+	pthread_mutex_unlock(&m->mu);
 	return PROTOBUF_C_ERROR_OK;
 }
 
@@ -2796,6 +2891,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
 	c->status_fn = t->status_fn;
 	c->status_data = t->status_data;
+	c->out_comp = choose_compressor(conn, t->compression, conn->peer_accept_known,
+					conn->peer_accept_mask);
 	c->headers_fn = t->headers_fn;
 	c->headers_data = t->headers_data;
 	if (t->n_request_headers > 0) {
@@ -2959,6 +3056,7 @@ protobuf_c_grpc__resolve(ProtobufCAsyncSvc *service, ProtobufCGrpc__Target *t)
 		t->n_request_headers = caller.n_request_headers;
 		t->headers_fn = caller.headers;
 		t->headers_data = caller.data;
+		t->compression = caller.compression;
 	} else if (service->invoke == client_invoke) {
 		t->handle = service;
 		t->timeout_ms = ((ClientService *) service)->timeout_ms;
@@ -3179,6 +3277,19 @@ client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
 	c->rcv_bytes += n->len + v->len;
 }
 
+/* The server has answered: what it accepts is known (to the connection's later
+ * calls) from the first part of a response that tells it, or from its silence,
+ * but only if it answered as a gRPC server does. */
+static void
+client_learn_accept(Call *c)
+{
+	if (c->accept_applied || c->conn == NULL || c->http_status != 200)
+		return;
+	c->accept_applied = true;
+	c->conn->peer_accept_known = true;
+	c->conn->peer_accept_mask = c->accept_mask;
+}
+
 /* A part of the response is complete: tell the caller (if it has headers),
  * before anything that could end the call. */
 static void
@@ -3282,10 +3393,9 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 			}
 		} else if (n.len == 20 && memcmp(n.base, "grpc-accept-encoding", 20) == 0) {
 			/* the response is compressed only in what the client reads */
-			if (c->conn != NULL && c->conn->options.send_compression != NULL &&
-			    token_list_has(v.base, v.len,
-					   c->conn->options.send_compression->name))
-				c->out_comp = c->conn->options.send_compression;
+			c->accept_seen = true;
+			if (c->conn != NULL)
+				c->accept_mask |= accept_mask_of(c->conn, v.base, v.len);
 		} else if (n.len == 12 && memcmp(n.base, "content-type", 12) == 0) {
 			c->saw_content_type = true;
 			if (!(v.len >= 16 &&
@@ -3349,6 +3459,11 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 				? conn_find_compressor(c->conn, v.base, v.len) : NULL;
 			c->bad_encoding = c->in_comp == NULL;
 		}
+	} else if (n.len == 20 && memcmp(n.base, "grpc-accept-encoding", 20) == 0) {
+		/* what the server reads: the calls that follow send in that */
+		c->accept_seen = true;
+		if (c->conn != NULL)
+			c->accept_mask |= accept_mask_of(c->conn, v.base, v.len);
 	} else if (n.len == 12 && memcmp(n.base, "grpc-message", 12) == 0) {
 		free(c->grpc_message);
 		c->grpc_message = pct_decode(v.base, v.len);
@@ -3376,6 +3491,7 @@ end_headers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 		rcv_clear(c);
 		return 0;
 	}
+	client_learn_accept(c);
 	if (fin) {
 		/* the headers and the trailers in one */
 		client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILERS_ONLY);
@@ -3395,6 +3511,7 @@ end_trailers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 	(void) ng; (void) stream_id; (void) fin; (void) conn_ud;
 
 	if (c != NULL && !c->is_server) {
+		client_learn_accept(c);
 		client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILING);
 		client_finish_from_trailers(c);
 	}

@@ -249,6 +249,7 @@ typedef struct {
 	size_t n_request_headers;
 	ProtobufCGrpcHeadersFn headers_fn;
 	void *headers_data;
+	ProtobufCGrpcCompressionMode compression;
 	/* set for a call handed from another thread to the loop */
 	int64_t call_id;		/* nonzero: begin_call has run */
 	bool cancelled;			/* before the loop took it up */

@@ -1,6 +1,5 @@
 /*
- * The snappy compression plugin: "snappy" for the `compressors` and
- * `send_compression` options (see protobuf-c-grpc-compress.h). Link
+ * The snappy compression plugin: "snappy" for the `compressors` option (see protobuf-c-grpc-compress.h). Link
  * protobuf-c-grpc-snappy.
  *
  * Each message is one snappy block (the raw format, not the framing format

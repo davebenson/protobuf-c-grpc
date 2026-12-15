@@ -125,6 +125,7 @@ for api in async sync; do
 		check "$api: compressed with $algo" 0 "Hello, z" $c -compression $algo -d "{\"name\":\"$long\"}" $p example.Greeter/SayHello
 	done
 	check "$api: an unknown algorithm" 2 "no such algorithm" $c -compression nope -d '{}' $p example.Greeter/SayHello
+	check "$api: compression none" 0 "Hello, z" $c -compression none -d "{\"name\":\"$long\"}" $p example.Greeter/SayHello
 	# request headers go with the call, and -v shows the response's
 	check "$api: -v shows the response headers" 0 "content-type: application/grpc" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello
 	check "$api: -v names them" 0 "Response headers received:" $c -v -d '{"name":"hv"}' $p example.Greeter/SayHello

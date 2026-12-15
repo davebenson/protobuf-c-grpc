@@ -15,7 +15,7 @@ was found by reading it and has not been tested.
 | [Authentication](#authentication) | Supported |
 | [Benchmarking](#benchmarking) | Own stress test; not gRPC's benchmark harness |
 | [Cancellation](#cancellation) | Clients and handlers |
-| [Compression](#compression) | Supported (zlib plugin); not per call |
+| [Compression](#compression) | Supported: negotiated, ranked, per call |
 | [Custom Backend Metrics](#custom-backend-metrics) | Missing |
 | [Custom Load Balancing Policies](#custom-load-balancing-policies) | Missing |
 | [Custom Name Resolution](#custom-name-resolution) | By hand |
@@ -154,8 +154,25 @@ the core does not depend on zlib; `protobuf-c-grpc-zlib` has `gzip` and
   that is not among them is answered with `UNIMPLEMENTED`, as when a message is
   flagged compressed without any `grpc-encoding` (that is `INTERNAL`, as in
   gRPC).
-* **Sending:** `send_compression` names the algorithm for requests (client) or
-  responses (server, and then only to a client that lists it). Messages under
+* **Priority and negotiation:** `compressors` is in order of preference, best
+  first. Each end tells the other what it reads (`grpc-accept-encoding`), and
+  sends compressed only in what the other has said it reads: the first of its
+  own `compressors` that the other accepts. A server knows from the request. A
+  client learns from the first response on its connection, so until then (and
+  with nothing in common) its requests go as they are.
+* **Modes** (`ProtobufCGrpcCompressionMode`, the `compression` of the client,
+  sync client and server options, of a caller, and of a handler's call):
+  `AUTO` is the above, and the default; `FORCE` makes a client that does not
+  know yet use its first compressor anyway (a server that does not read it
+  answers `UNIMPLEMENTED` with what it does read, which the later calls use; the
+  call is not retried); `NONE` sends as it is while still reading compressed
+  messages, as a default or for one call; `DEFAULT` in a caller or handler
+  means what the options say.
+* **One call:** `caller.compression = PROTOBUF_C_GRPC_COMPRESSION_NONE` for
+  data that is compressed already, or that must not be (compression leaks a
+  secret that sits next to data that someone else chooses);
+  `protobuf_c_grpc_server_call_set_compression(call, NONE)` does it for a
+  handler's responses, once, before they begin. Messages under
   `compression_min_size` (64 bytes), and those that do not get smaller, go as
   they are.
 * **Safety:** the decompressed size is limited by `max_message_size`, while it
@@ -166,10 +183,12 @@ the core does not depend on zlib; `protobuf-c-grpc-zlib` has `gzip` and
 
 **To improve**
 
-* A per-call and per-message way to turn it off (compressing secrets beside
-  attacker-chosen data leaks them): now it is for a whole client or server.
-* A client does not retry with another algorithm when a server answers
-  `UNIMPLEMENTED` and lists what it reads in `grpc-accept-encoding`.
+* Turning it off for one message of a stream.
+* A forced call is not retried when the server answers `UNIMPLEMENTED` and
+  lists what it reads in `grpc-accept-encoding`.
+* What a client has learned is kept for the connection: not across a
+  reconnection.
+* Levels for the plugins.
 * More algorithms are only a plugin away.
 
 ## Custom Backend Metrics

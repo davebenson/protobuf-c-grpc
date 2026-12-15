@@ -9,28 +9,21 @@ Not repeated here: the other languages for the stress test are in
 under **To improve** in [GUIDES_FOR_C.md](GUIDES_FOR_C.md). A box is checked
 when it is done.
 
-## Compression: negotiation, and per call
+## Compression
 
-Today a client sends in one algorithm that the program picked, and a server
-answers in its one `send_compression` only if the client lists it. Plugins:
-gzip, deflate, zstd, snappy.
+Done: the algorithms are ranked (the order of `compressors`); each end sends in
+the best the other accepts; a client learns the server's list from a response;
+`FORCE` for a first request; `NONE` for a client, a server, one call and one
+handler's responses (`ProtobufCGrpcCompressionMode`).
 
-- [ ] **Learn what the server reads.** A client takes the server's
-  `grpc-accept-encoding` (from any response, or from the UNIMPLEMENTED that
-  refuses an encoding) and sends later calls in the best algorithm both have.
-  `send_compression` becomes a preference list.
-- [ ] **Retry after UNIMPLEMENTED**: a call refused for its `grpc-encoding`
-  is sent again, once, in an algorithm from the server's list (or identity), if
-  nothing of it has been delivered (a unary call, or a stream before its first
-  message).
-- [ ] **A server's preference list**, not one algorithm: it answers in the first
-  of its algorithms that the client accepts.
-- [ ] **Turn it off for one call** (`compression` of the caller: an algorithm,
-  or none), and **for one message** (a write flag on a stream's message, a flag
-  on the closure's response): compressing a secret next to data that an attacker
-  chooses leaks the secret (CRIME and BREACH). A handler can do the same for its
-  responses (`protobuf_c_grpc_server_call_set_compression()`, once, before the
-  first message).
+- [ ] **Retry after UNIMPLEMENTED**: a forced call refused for its
+  `grpc-encoding` is sent again, once, in an algorithm from the server's list (or
+  as it is), if nothing of it has been delivered (a unary call, or a stream
+  before its first message).
+- [ ] **Turn it off for one message** of a stream (a write flag on the message,
+  one on the closure's response), not only for a call.
+- [ ] **Keep what was learned** across a reconnection (and a client's
+  connections), not for the connection only.
 - [ ] **Levels and limits**: a level for each plugin (zlib, zstd), a minimum
   size per algorithm.
 - [ ] Check zstd and snappy (and gzip, again) against implementations that read

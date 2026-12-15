@@ -82,19 +82,19 @@ typedef struct ProtobufCGrpcConnOptions {
 	const char *server_header;
 	/**
 	 * Message compression (see protobuf-c-grpc-compress.h; protobuf-c-grpc-zlib.h
-	 * has "gzip" and "deflate"). `compressors` are the algorithms understood
-	 * for what is received: they are announced in `grpc-accept-encoding`, and
-	 * a message in another one is refused (UNIMPLEMENTED). The array and the compressors
-	 * both must outlive the connection. `send_compression`,
-	 * one of them or NULL (the default: send nothing compressed), is the
-	 * algorithm of what is sent: requests (client) or responses (server: only
-	 * to a client that lists it). Messages shorter than
-	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are
-	 * those that compression would not make smaller.
+	 * has "gzip" and "deflate"). `compressors`, best first, are the algorithms
+	 * understood for what is received, announced in `grpc-accept-encoding` (a
+	 * message in another one is refused: UNIMPLEMENTED), and, of those the other
+	 * end accepts, the first is what is sent. The array is copied; the
+	 * compressors themselves must outlive the connection. `compression` says
+	 * when to send compressed (AUTO if 0); a client's requests, or a server's responses (see
+	 * ProtobufCGrpcClientOptions and ProtobufCGrpcServerOptions). Messages shorter than
+	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
+	 * that compression would not make smaller.
 	 */
 	const ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
-	const ProtobufCGrpcCompressor *send_compression;
+	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 
 	/**

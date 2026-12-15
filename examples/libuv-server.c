@@ -229,7 +229,7 @@ main(int argc, char **argv)
 	opts.n_services = 1;
 	opts.server_header = "libuv-server";
 #ifdef HAVE_ZLIB
-	{	/* reads gzip and deflate; answers in gzip a client that reads it */
+	{	/* reads them all, best first; answers in the best that the client reads */
 		static const ProtobufCGrpcCompressor *const known[] = {
 			&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate,
 #ifdef HAVE_ZSTD
@@ -240,9 +240,8 @@ main(int argc, char **argv)
 #endif
 		};
 
-		opts.compressors = known;
+		opts.compressors = known;	/* best first */
 		opts.n_compressors = sizeof known / sizeof known[0];
-		opts.send_compression = &protobuf_c_grpc_zlib_gzip;
 	}
 #endif
 	opts.reflection = true;		/* so that grpcurl and examples/grpcurl-clone can ask */

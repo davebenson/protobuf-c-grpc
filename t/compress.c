@@ -1,7 +1,10 @@
 /*
- * Message compression: gzip and deflate (the zlib plugin) between a client and
- * a server, in both directions; what is negotiated, what is refused, and the
- * limit on the size of what a message expands to. Runs on every I/O backend.
+ * Message compression: gzip, deflate (the zlib plugin) and the others between a
+ * client and a server, in both directions: which algorithm is chosen (the best,
+ * as the sender ranks them, of those the other side accepts), when a client has
+ * learned what the server accepts, force and none (for a client, a caller, a
+ * server and a handler), and the limit on what a message expands to. Runs on
+ * every I/O backend.
  */
 #include "t/test-assert.h"
 #include <stdio.h>
@@ -20,45 +23,54 @@
 #include "free-port.h"
 #include "loop-backend.h"
 
-/* ---- compressors that count what they do (each side has its own) ---- */
+#define M_DEF PROTOBUF_C_GRPC_COMPRESSION_DEFAULT
+#define M_AUTO PROTOBUF_C_GRPC_COMPRESSION_AUTO
+#define M_FORCE PROTOBUF_C_GRPC_COMPRESSION_FORCE
+#define M_NONE PROTOBUF_C_GRPC_COMPRESSION_NONE
+#define OK PROTOBUF_C_ERROR_OK
 
-typedef struct Counting {
+/* ---- compressors that count what they do ---- */
+
+typedef struct Algo {
+	ProtobufCGrpcCompressor k;
 	const ProtobufCGrpcCompressor *real;
 	int compressed, decompressed;
-} Counting;
+} Algo;
 
 static int
 count_compress(void *data, const uint8_t *in, size_t n, uint8_t **out, size_t *out_len)
 {
-	Counting *c = data;
+	Algo *a = data;
 
-	c->compressed++;
-	return c->real->compress(c->real->data, in, n, out, out_len);
+	a->compressed++;
+	return a->real->compress(a->real->data, in, n, out, out_len);
 }
 
 static int
 count_decompress(void *data, const uint8_t *in, size_t n, size_t max,
 		 uint8_t **out, size_t *out_len)
 {
-	Counting *c = data;
+	Algo *a = data;
 
-	c->decompressed++;
-	return c->real->decompress(c->real->data, in, n, max, out, out_len);
+	a->decompressed++;
+	return a->real->decompress(a->real->data, in, n, max, out, out_len);
 }
 
 static void
-counting_init(ProtobufCGrpcCompressor *k, Counting *c,
-	      const ProtobufCGrpcCompressor *real)
+algo_init(Algo *a, const ProtobufCGrpcCompressor *real)
 {
-	memset(c, 0, sizeof *c);
-	c->real = real;
-	k->name = real->name;
-	k->data = c;
-	k->compress = count_compress;
-	k->decompress = count_decompress;
+	memset(a, 0, sizeof *a);
+	a->real = real;
+	a->k.name = real->name;
+	a->k.data = a;
+	a->k.compress = count_compress;
+	a->k.decompress = count_decompress;
 }
 
 /* ---- the Greeter: replies with the name, so a big request is a big reply ---- */
+
+static int handler_set_none;		/* the handler asks for no compression */
+static int handler_set_rv = -1;
 
 static void
 greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
@@ -68,6 +80,10 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	char *text = malloc(strlen(req->name) + 16);
 
 	(void) s;
+	if (handler_set_none)
+		handler_set_rv = protobuf_c_grpc_server_call_set_compression(
+			protobuf_c_grpc_current_call(&req->base),
+			PROTOBUF_C_GRPC_COMPRESSION_NONE);
 	sprintf(text, "Hello, %s!", req->name);
 	reply.message = text;
 	cl(&reply, NULL, d);
@@ -93,50 +109,65 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 
 static Example__Greeter_AsyncSvc greeter;
 
-/* ---- one call, by a client with these options, to a server with those ---- */
+/* ---- calls, one after another on one client ---- */
+
+#define MAX_ALGOS 4
+#define MAX_CALLS 6
 
 typedef struct Side {
-	const ProtobufCGrpcCompressor *const *list;
+	Algo algo[MAX_ALGOS];			/* in priority order: best first */
 	size_t n;
-	const ProtobufCGrpcCompressor *send;
-	size_t max_message_size;	/* server only */
+	const ProtobufCGrpcCompressor *list[MAX_ALGOS];
+	ProtobufCGrpcCompressionMode mode;	/* of the options */
+	size_t max_message_size;		/* of a server */
 } Side;
+
+typedef struct Spec {
+	size_t name_len;			/* 'a's: compresses very well */
+	ProtobufCGrpcCompressionMode mode;	/* of the caller */
+} Spec;
+
+/* the counters after a call: c is the client's, s the server's, by place in
+ * their lists */
+typedef struct Snap {
+	int cc[MAX_ALGOS], cd[MAX_ALGOS], sc[MAX_ALGOS], sd[MAX_ALGOS];
+	int status;
+	bool replied;
+	size_t reply_len;
+} Snap;
 
 typedef struct Run {
 	TestLoop *loop;
 	ProtobufCGrpcServer *server;
 	ProtobufCGrpcClient *client;
+	ProtobufCAsyncSvc *svc;
 	ProtobufCGrpcIoSystem *tio;
 	void *timer;
-	int status;
-	char *reply;
-	size_t reply_len;
+	Side *cs, *ss;
+	const Spec *specs;
+	size_t n_specs, next;
+	Snap snap[MAX_CALLS];
 	bool replied;
+	size_t reply_len;
 } Run;
 
 static void
-finish_cb(void *ud)
+side_init(Side *s, size_t n, const ProtobufCGrpcCompressor *const *real,
+	  ProtobufCGrpcCompressionMode mode)
 {
-	Run *r = ud;
+	size_t i;
 
-	protobuf_c_grpc_client_free(r->client);
-	protobuf_c_grpc_server_free(r->server);
-	r->tio->timer_free(r->tio, r->timer);
-	r->tio->destroy(r->tio);
+	memset(s, 0, sizeof *s);
+	s->n = n;
+	for (i = 0; i < n; i++) {
+		algo_init(&s->algo[i], real[i]);
+		s->list[i] = &s->algo[i].k;
+	}
+	s->mode = mode;
 }
 
 static void
-run_done(const ProtobufCSvcMethodDescriptor *m, const ProtobufCGrpcCallStatus *st, void *ud)
-{
-	Run *r = ud;
-
-	(void) m;
-	r->status = st->code;
-	r->tio->timer_start(r->tio, r->timer, 0);
-}
-
-static void
-run_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *d)
+on_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *d)
 {
 	Run *r = d;
 
@@ -144,31 +175,86 @@ run_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *d
 	if (reply != NULL) {
 		r->replied = true;
 		r->reply_len = strlen(reply->message);
-		r->reply = strdup(reply->message);
 	}
 }
 
-/* `name_len` bytes of 'a': compresses very well */
+/* the last thing of a call: what the counters say, and then the next call */
 static void
-call_once(Run *r, const Side *cs, const Side *ss, size_t name_len)
+on_status(const ProtobufCGrpcCallStatus *st, void *d)
+{
+	Run *r = d;
+	Snap *sn = &r->snap[r->next];
+	size_t i;
+
+	for (i = 0; i < MAX_ALGOS; i++) {
+		sn->cc[i] = r->cs->algo[i].compressed;
+		sn->cd[i] = r->cs->algo[i].decompressed;
+		sn->sc[i] = r->ss->algo[i].compressed;
+		sn->sd[i] = r->ss->algo[i].decompressed;
+	}
+	sn->status = st->code;
+	sn->replied = r->replied;
+	sn->reply_len = r->reply_len;
+	r->next++;
+	r->tio->timer_start(r->tio, r->timer, 0);
+}
+
+static void
+issue(Run *r)
+{
+	const Spec *sp = &r->specs[r->next];
+	ProtobufCGrpcClientCaller caller;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	char *name = malloc(sp->name_len + 1);
+
+	memset(name, 'a', sp->name_len);
+	name[sp->name_len] = 0;
+	req.name = name;
+	r->replied = false;
+	r->reply_len = 0;
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, r->svc) == 0);
+	caller.compression = sp->mode;
+	caller.status = on_status;
+	caller.data = r;
+	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, r);
+	free(name);
+}
+
+static void
+step_cb(void *d)
+{
+	Run *r = d;
+
+	if (r->next < r->n_specs) {
+		issue(r);
+		return;
+	}
+	protobuf_c_grpc_client_free(r->client);
+	protobuf_c_grpc_server_free(r->server);
+	r->tio->timer_free(r->tio, r->timer);
+	r->tio->destroy(r->tio);
+}
+
+static void
+run_calls(Run *r, Side *cs, Side *ss, const Spec *specs, size_t n)
 {
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	unsigned port = test_free_port();
-	char *name = malloc(name_len + 1);
 
 	memset(r, 0, sizeof *r);
-	memset(name, 'a', name_len);
-	name[name_len] = 0;
+	r->cs = cs;
+	r->ss = ss;
+	r->specs = specs;
+	r->n_specs = n;
 	r->loop = test_loop_new();
 	so.services = services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(r->loop);
 	so.compressors = ss->list;
 	so.n_compressors = ss->n;
-	so.send_compression = ss->send;
+	so.compression = ss->mode;
 	so.max_message_size = ss->max_message_size;
 	r->server = protobuf_c_grpc_server_new(&so);
 	test_assert(r->server != NULL);
@@ -177,45 +263,40 @@ call_once(Run *r, const Side *cs, const Side *ss, size_t name_len)
 	co.host = "127.0.0.1";
 	co.port = port;
 	co.io = test_loop_new_io(r->loop);
-	co.on_call_done = run_done;
-	co.user_data = r;
 	co.compressors = cs->list;
 	co.n_compressors = cs->n;
-	co.send_compression = cs->send;
+	co.compression = cs->mode;
 	r->client = protobuf_c_grpc_client_new(&co);
 	test_assert(r->client != NULL);
+	r->svc = protobuf_c_grpc_client_get_service(r->client,
+						     &example__greeter__svc_descriptor);
 
 	r->tio = test_loop_new_io(r->loop);
 	r->tio->ref(r->tio);
-	r->timer = r->tio->timer_new(r->tio, finish_cb, r);
-	req.name = name;
-	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service(r->client, &example__greeter__svc_descriptor),
-		&req, run_reply, r);
+	r->timer = r->tio->timer_new(r->tio, step_cb, r);
+	issue(r);
 	test_loop_run(r->loop);
 	test_assert(test_loop_close(r->loop) == 0);
-	free(name);
+	test_assert(r->next == n);
 }
 
-static void
-check_reply(const Run *r, size_t name_len)
-{
-	test_assert(r->status == PROTOBUF_C_ERROR_OK && r->replied);
-	test_assert(r->reply_len == name_len + 8);
-	test_assert(strncmp(r->reply, "Hello, ", 7) == 0 && r->reply[r->reply_len - 1] == '!');
-}
+/* what a call added to a counter */
+#define DELTA(r, call, field, alg) \
+	((r)->snap[call].field[alg] - ((call) > 0 ? (r)->snap[(call) - 1].field[alg] : 0))
 
 int
 main(void)
 {
-	ProtobufCGrpcCompressor cgz, sgz, cdf, sdf;
-	Counting ccgz, scgz, ccdf, scdf;
-	const ProtobufCGrpcCompressor *clist[2], *slist[2];
+	const ProtobufCGrpcCompressor *G = &protobuf_c_grpc_zlib_gzip;
+	const ProtobufCGrpcCompressor *D = &protobuf_c_grpc_zlib_deflate;
+	const ProtobufCGrpcCompressor *gd[2], *dg[2], *only_g[1], *only_d[1];
 	Side cs, ss;
 	Run r;
-	uint8_t *buf = NULL;
-	size_t len = 0;
 
+	gd[0] = G; gd[1] = D;
+	dg[0] = D; dg[1] = G;
+	only_g[0] = G;
+	only_d[0] = D;
 	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 
 	/* the plugin by itself: a round trip, the limit, and corrupt data */
@@ -258,109 +339,174 @@ main(void)
 			free(z);
 			free(back);
 		}
-		(void) buf; (void) len;
 	}
 
-	/* gzip both ways: both messages are compressed, and read back */
-	counting_init(&cgz, &ccgz, &protobuf_c_grpc_zlib_gzip);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	clist[0] = &cgz; slist[0] = &sgz;
-	memset(&cs, 0, sizeof cs); memset(&ss, 0, sizeof ss);
-	cs.list = clist; cs.n = 1; cs.send = &cgz;
-	ss.list = slist; ss.n = 1; ss.send = &sgz;
-	call_once(&r, &cs, &ss, 10000);
-	check_reply(&r, 10000);
-	free(r.reply);
-	test_assert(ccgz.compressed == 1 && scgz.decompressed == 1);	/* the request */
-	test_assert(scgz.compressed == 1 && ccgz.decompressed == 1);	/* the response */
-	puts("compress: gzip both ways ok");
-
-	/* a short message is not worth it: sent as it is, both ways */
-	counting_init(&cgz, &ccgz, &protobuf_c_grpc_zlib_gzip);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	call_once(&r, &cs, &ss, 10);
-	check_reply(&r, 10);
-	free(r.reply);
-	test_assert(ccgz.compressed == 0 && scgz.compressed == 0);
-	test_assert(ccgz.decompressed == 0 && scgz.decompressed == 0);
-	puts("compress: short messages are not compressed ok");
-
-	/* the client sends compressed, the server answers as it is (it has no
-	 * send_compression), and the client has none to read: both fine */
-	counting_init(&cgz, &ccgz, &protobuf_c_grpc_zlib_gzip);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	ss.send = NULL;
-	call_once(&r, &cs, &ss, 10000);
-	check_reply(&r, 10000);
-	free(r.reply);
-	test_assert(ccgz.compressed == 1 && scgz.decompressed == 1);
-	test_assert(scgz.compressed == 0 && ccgz.decompressed == 0);
-	/* a client that does not say it reads gzip is not answered in it, though it sends it */
-	counting_init(&cgz, &ccgz, &protobuf_c_grpc_zlib_gzip);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	ss.send = &sgz;
-	cs.n = 0;
-	call_once(&r, &cs, &ss, 10000);
-	check_reply(&r, 10000);
-	free(r.reply);
-	test_assert(ccgz.compressed == 1 && scgz.decompressed == 1 && scgz.compressed == 0);
-	cs.n = 1;
-	puts("compress: negotiation ok");
-
-	/* the server compresses its responses only: the client sends plain */
-	counting_init(&cgz, &ccgz, &protobuf_c_grpc_zlib_gzip);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	cs.send = NULL;
-	call_once(&r, &cs, &ss, 10000);
-	check_reply(&r, 10000);
-	free(r.reply);
-	test_assert(ccgz.compressed == 0 && scgz.decompressed == 0);
-	test_assert(scgz.compressed == 1 && ccgz.decompressed == 1);
-	cs.send = &cgz;
-	puts("compress: responses only ok");
-
-	/* the client uses "deflate", which the server does not know: UNIMPLEMENTED */
-	counting_init(&cdf, &ccdf, &protobuf_c_grpc_zlib_deflate);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	clist[0] = &cdf;
-	cs.send = &cdf;
-	call_once(&r, &cs, &ss, 10000);
-	test_assert(r.status == PROTOBUF_C_ERROR_UNIMPLEMENTED && !r.replied);
-	test_assert(scgz.decompressed == 0);
-	puts("compress: unknown encoding is UNIMPLEMENTED ok");
-
-	/* the server knows both, and answers in "deflate" to the client that asks for it */
-	counting_init(&cdf, &ccdf, &protobuf_c_grpc_zlib_deflate);
-	counting_init(&sdf, &scdf, &protobuf_c_grpc_zlib_deflate);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	slist[0] = &sgz; slist[1] = &sdf;
-	ss.n = 2;
-	ss.send = &sdf;
-	call_once(&r, &cs, &ss, 10000);
-	check_reply(&r, 10000);
-	free(r.reply);
-	test_assert(ccdf.compressed == 1 && scdf.decompressed == 1);
-	test_assert(scdf.compressed == 1 && ccdf.decompressed == 1);
-	puts("compress: deflate ok");
-
-	/* a small message that expands past the server's limit is refused when
-	 * it is decompressed, not before: 1 MiB of 'a' is about 1 KiB of gzip */
-	counting_init(&cgz, &ccgz, &protobuf_c_grpc_zlib_gzip);
-	counting_init(&sgz, &scgz, &protobuf_c_grpc_zlib_gzip);
-	clist[0] = &cgz; slist[0] = &sgz;
-	cs.send = &cgz;
-	ss.n = 1;
-	ss.send = &sgz;
-	ss.max_message_size = 64 * 1024;
-	call_once(&r, &cs, &ss, 1024 * 1024);
-	test_assert(r.status == PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED && !r.replied);
-	test_assert(scgz.decompressed == 1);
-	puts("compress: expansion past the limit is refused ok");
-
-	/* the other plugins, over a call both ways, and against a server that
-	 * knows only gzip */
+	/* The first call goes as it is (the server's list is not known); then both
+	 * ways are compressed, in the best that the other accepts: gzip, as both
+	 * rank it first. A short message is not compressed. */
 	{
-		const ProtobufCGrpcCompressor *const others[] = {
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF }, { 10, M_DEF } };
+
+		side_init(&cs, 2, gd, M_DEF);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 3);
+		test_assert(r.snap[0].status == OK && r.snap[0].replied && r.snap[0].reply_len == 10008);
+		test_assert(DELTA(&r, 0, cc, 0) == 0 && DELTA(&r, 0, sd, 0) == 0);	/* request: not yet */
+		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 0) == 1);	/* response: gzip */
+		test_assert(r.snap[1].status == OK && r.snap[1].reply_len == 10008);
+		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, sd, 0) == 1);	/* request: gzip */
+		test_assert(DELTA(&r, 1, sc, 0) == 1 && DELTA(&r, 1, cd, 0) == 1);
+		test_assert(r.snap[2].status == OK && r.snap[2].reply_len == 18);
+		test_assert(DELTA(&r, 2, cc, 0) + DELTA(&r, 2, sc, 0) == 0);	/* too short */
+		puts("compress: negotiation ok");
+	}
+
+	/* Each sender's own priority: the client ranks deflate first, the server
+	 * gzip: requests go in deflate, responses in gzip. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 2, dg, M_DEF);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, cc, 1) == 0);	/* deflate */
+		test_assert(DELTA(&r, 1, sd, 1) == 1 && DELTA(&r, 1, sd, 0) == 0);
+		test_assert(DELTA(&r, 1, sc, 0) == 1 && DELTA(&r, 1, sc, 1) == 0);	/* gzip */
+		test_assert(DELTA(&r, 1, cd, 1) == 1 && DELTA(&r, 1, cd, 0) == 0);
+		puts("compress: priority ok");
+	}
+
+	/* Only what both have: the server reads deflate alone. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 2, gd, M_DEF);
+		side_init(&ss, 1, only_d, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 1) == 1);	/* deflate back */
+		test_assert(DELTA(&r, 1, cc, 1) == 1 && DELTA(&r, 1, cc, 0) == 0);
+		test_assert(DELTA(&r, 1, sd, 0) == 1 && r.snap[1].status == OK);
+		puts("compress: common algorithms ok");
+	}
+
+	/* Forced: the first call is compressed, though the server is not known yet. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF } };
+
+		side_init(&cs, 2, gd, M_FORCE);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 1);
+		test_assert(r.snap[0].status == OK && r.snap[0].replied);
+		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 0, sd, 0) == 1);
+		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 0) == 1);
+		puts("compress: force ok");
+	}
+
+	/* Forced, and the server does not read it: UNIMPLEMENTED, with what the
+	 * server does read, so the next call is sent as it is (nothing in common). */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 1, only_g, M_FORCE);
+		side_init(&ss, 1, only_d, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED && !r.snap[0].replied);
+		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 0, sd, 0) == 0);
+		test_assert(r.snap[1].status == OK && r.snap[1].replied);
+		test_assert(DELTA(&r, 1, cc, 0) == 0);			/* learned: nothing in common */
+		test_assert(DELTA(&r, 1, sc, 0) == 0);			/* the client reads no deflate */
+		puts("compress: unknown encoding, then what the server reads ok");
+	}
+
+	/* A server with no compressors says nothing, which says that it reads none. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 1, only_g, M_FORCE);
+		side_init(&ss, 0, NULL, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
+		test_assert(r.snap[1].status == OK && DELTA(&r, 1, cc, 0) == 0);
+		puts("compress: a server without compressors ok");
+	}
+
+	/* A call can send as it is, and the next goes on as before. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_NONE }, { 10000, M_DEF } };
+
+		side_init(&cs, 2, gd, M_DEF);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 3);
+		test_assert(r.snap[1].status == OK && r.snap[1].reply_len == 10008);
+		test_assert(DELTA(&r, 1, cc, 0) == 0 && DELTA(&r, 1, sd, 0) == 0);	/* as it is */
+		test_assert(DELTA(&r, 1, sc, 0) == 1 && DELTA(&r, 1, cd, 0) == 1);	/* the answer is not */
+		test_assert(DELTA(&r, 2, cc, 0) == 1 && DELTA(&r, 2, sd, 0) == 1);
+		puts("compress: a call that sends as it is ok");
+	}
+
+	/* A client that sends as it is, by default, and a call that does not. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_AUTO }, { 10000, M_DEF } };
+
+		side_init(&cs, 2, gd, M_NONE);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 3);
+		test_assert(DELTA(&r, 0, cc, 0) == 0 && DELTA(&r, 0, cd, 0) == 1);	/* still reads them */
+		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, sd, 0) == 1);	/* this call does */
+		test_assert(DELTA(&r, 2, cc, 0) == 0);
+		puts("compress: a client that sends as it is ok");
+	}
+	{
+		static const Spec specs[] = { { 10000, M_FORCE } };
+
+		side_init(&cs, 2, gd, M_NONE);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 1);
+		test_assert(DELTA(&r, 0, cc, 0) == 1 && r.snap[0].status == OK);	/* forced for the call */
+	}
+
+	/* A server that sends as it is, and a handler that does for a call. */
+	{
+		static const Spec specs[] = { { 10000, M_DEF }, { 10000, M_DEF } };
+
+		side_init(&cs, 2, gd, M_DEF);
+		side_init(&ss, 2, gd, M_NONE);
+		run_calls(&r, &cs, &ss, specs, 2);
+		test_assert(DELTA(&r, 0, sc, 0) == 0 && DELTA(&r, 0, cd, 0) == 0);
+		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, sd, 0) == 1);	/* it reads them */
+		test_assert(DELTA(&r, 1, sc, 0) == 0);
+	}
+	{
+		static const Spec specs[] = { { 10000, M_DEF } };
+
+		handler_set_none = 1;
+		handler_set_rv = -1;
+		side_init(&cs, 2, gd, M_DEF);
+		side_init(&ss, 2, gd, M_DEF);
+		run_calls(&r, &cs, &ss, specs, 1);
+		handler_set_none = 0;
+		test_assert(handler_set_rv == 0 && r.snap[0].status == OK);
+		test_assert(DELTA(&r, 0, sc, 0) == 0 && DELTA(&r, 0, cd, 0) == 0);	/* the handler said no */
+		puts("compress: a server and a handler that send as they are ok");
+	}
+
+	/* A message that expands past the server's limit is refused when it is
+	 * decompressed, not before: 1 MiB of 'a' is about 1 KiB of gzip. */
+	{
+		static const Spec specs[] = { { 1024 * 1024, M_DEF } };
+
+		side_init(&cs, 1, only_g, M_FORCE);
+		side_init(&ss, 1, only_g, M_DEF);
+		ss.max_message_size = 64 * 1024;
+		run_calls(&r, &cs, &ss, specs, 1);
+		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED && !r.snap[0].replied);
+		test_assert(DELTA(&r, 0, sd, 0) == 1);
+		puts("compress: expansion past the limit is refused ok");
+	}
+
+	/* the other plugins, forced, over a call both ways, and the limit too */
+	{
+		const ProtobufCGrpcCompressor *others[] = {
 #ifdef HAVE_ZSTD
 			&protobuf_c_grpc_zstd,
 #endif
@@ -372,27 +518,23 @@ main(void)
 		size_t k;
 
 		for (k = 0; others[k] != NULL; k++) {
-			Counting cc, sc;
-			ProtobufCGrpcCompressor c, sv;
-			const ProtobufCGrpcCompressor *cl = &c, *sl = &sv;
+			static const Spec one[] = { { 10000, M_DEF } };
+			static const Spec big[] = { { 1024 * 1024, M_DEF } };
+			const ProtobufCGrpcCompressor *only[1];
 
-			counting_init(&c, &cc, others[k]);
-			counting_init(&sv, &sc, others[k]);
-			cs.list = &cl; cs.n = 1; cs.send = &c;
-			ss.list = &sl; ss.n = 1; ss.send = &sv;
-			ss.max_message_size = 0;
-			call_once(&r, &cs, &ss, 10000);
-			check_reply(&r, 10000);
-			free(r.reply);
-			test_assert(cc.compressed == 1 && sc.decompressed == 1);
-			test_assert(sc.compressed == 1 && cc.decompressed == 1);
+			only[0] = others[k];
+			side_init(&cs, 1, only, M_FORCE);
+			side_init(&ss, 1, only, M_DEF);
+			run_calls(&r, &cs, &ss, one, 1);
+			test_assert(r.snap[0].status == OK && DELTA(&r, 0, cc, 0) == 1 &&
+				    DELTA(&r, 0, sd, 0) == 1 && DELTA(&r, 0, sc, 0) == 1 &&
+				    DELTA(&r, 0, cd, 0) == 1);
 			printf("compress: %s ok\n", others[k]->name);
-			/* the limit holds for it too */
+			side_init(&cs, 1, only, M_FORCE);
+			side_init(&ss, 1, only, M_DEF);
 			ss.max_message_size = 64 * 1024;
-			counting_init(&c, &cc, others[k]);
-			counting_init(&sv, &sc, others[k]);
-			call_once(&r, &cs, &ss, 1024 * 1024);
-			test_assert(r.status == PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED && !r.replied);
+			run_calls(&r, &cs, &ss, big, 1);
+			test_assert(r.snap[0].status == PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED);
 			printf("compress: %s limit ok\n", others[k]->name);
 		}
 	}

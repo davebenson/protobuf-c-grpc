@@ -80,7 +80,7 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	/** As the same-named members of ProtobufCGrpcClientOptions. */
 	const ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
-	const ProtobufCGrpcCompressor *send_compression;
+	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 } ProtobufCGrpcSyncClientOptions;
 
@@ -175,6 +175,8 @@ typedef struct ProtobufCGrpcSyncCaller {
 	const ProtobufCGrpcHeader *request_headers;
 	size_t n_request_headers;
 	ProtobufCGrpcHeadersFn headers;
+	/** As ProtobufCGrpcClientCaller::compression. */
+	ProtobufCGrpcCompressionMode compression;
 } ProtobufCGrpcSyncCaller;
 
 /** Returns -1, leaving `caller` unusable, if `handle` is not a sync client's

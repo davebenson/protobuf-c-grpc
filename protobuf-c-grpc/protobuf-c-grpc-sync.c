@@ -294,7 +294,7 @@ protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
 	o.user_agent = so.user_agent;
 	o.compressors = so.compressors;
 	o.n_compressors = so.n_compressors;
-	o.send_compression = so.send_compression;
+	o.compression = so.compression;
 	o.compression_min_size = so.compression_min_size;
 	o.io = w->io;
 	o.thread_safe = true;
@@ -445,6 +445,7 @@ sync_target(ProtobufCSyncSvc *service, ProtobufCGrpc__Target *t)
 		t->n_request_headers = caller.n_request_headers;
 		t->headers_fn = caller.headers;
 		t->headers_data = caller.data;
+		t->compression = caller.compression;
 		return 0;
 	}
 	return -1;

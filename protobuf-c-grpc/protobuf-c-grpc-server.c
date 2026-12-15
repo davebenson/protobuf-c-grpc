@@ -598,7 +598,7 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 		server->conn_options.n_compressors = o.n_compressors;
 	}
 	server->conn_options.max_request_header_bytes = o.max_request_header_bytes;
-	server->conn_options.send_compression = o.send_compression;
+	server->conn_options.compression = o.compression;
 	server->conn_options.compression_min_size = o.compression_min_size;
 	server->conn_options.max_message_size = o.max_message_size;
 	server->conn_options.default_timeout_ms = o.default_timeout_ms;
