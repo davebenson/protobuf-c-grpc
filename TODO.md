@@ -1,0 +1,216 @@
+# TODO
+
+What would make protobuf-c-grpc more useful, from three sources: the tools and
+libraries of [awesome-grpc](https://github.com/grpc-ecosystem/awesome-grpc) (read
+in December 2026), the gaps of the grpcurl clone, and compression.
+
+Not repeated here: the other languages for the stress test are in
+[stress/TODO.md](stress/TODO.md), and the gaps against gRPC's own guides are
+under **To improve** in [GUIDES_FOR_C.md](GUIDES_FOR_C.md). A box is checked
+when it is done.
+
+## Compression: negotiation, and per call
+
+Today a client sends in one algorithm that the program picked, and a server
+answers in its one `send_compression` only if the client lists it. Plugins:
+gzip, deflate, zstd, snappy.
+
+- [ ] **Learn what the server reads.** A client takes the server's
+  `grpc-accept-encoding` (from any response, or from the UNIMPLEMENTED that
+  refuses an encoding) and sends later calls in the best algorithm both have.
+  `send_compression` becomes a preference list.
+- [ ] **Retry after UNIMPLEMENTED**: a call refused for its `grpc-encoding`
+  is sent again, once, in an algorithm from the server's list (or identity), if
+  nothing of it has been delivered (a unary call, or a stream before its first
+  message).
+- [ ] **A server's preference list**, not one algorithm: it answers in the first
+  of its algorithms that the client accepts.
+- [ ] **Turn it off for one call** (`compression` of the caller: an algorithm,
+  or none), and **for one message** (a write flag on a stream's message, a flag
+  on the closure's response): compressing a secret next to data that an attacker
+  chooses leaks the secret (CRIME and BREACH). A handler can do the same for its
+  responses (`protobuf_c_grpc_server_call_set_compression()`, once, before the
+  first message).
+- [ ] **Levels and limits**: a level for each plugin (zlib, zstd), a minimum
+  size per algorithm.
+- [ ] Check zstd and snappy (and gzip, again) against implementations that read
+  them; only gzip has been checked, against grpc-go.
+
+## The grpcurl clone
+
+What [grpcurl](https://github.com/fullstorydev/grpcurl) has and
+`examples/grpcurl-clone` does not (its README says what it does):
+
+- [ ] `grpc-status-details-bin`: read it into the status of a call (a
+  `google.rpc.Status` with `Any` details: `ErrorInfo`, `BadRequest`, ...), print
+  it as grpcurl does, and the same for servers, which set it from an error's
+  details.
+- [ ] `-format-error`: errors in the output format.
+- [ ] `-protoset-out FILE`: write the descriptors of what was asked about (it
+  has them, from reflection, as a descriptor set).
+- [ ] `-expand-headers`: `${VAR}` in header values.
+- [ ] `-vv`, and what `-v` prints in grpcurl and here does not: "Request metadata
+  to send", "Estimated response size", "Sent N requests and received M
+  responses".
+- [ ] `-alts` and its flags (Google's ALTS handshake), if a use turns up.
+- [ ] Stream the requests from standard input as they are typed, while
+  responses arrive (now they are all read before the first is sent); the text
+  format for a stream of requests.
+- [ ] `list` and `describe` through `grpc.reflection.v1alpha` for servers that
+  have only that (the fetch for a call has it already).
+- [ ] Sample values in `-msg-template`, not the defaults; the template of a
+  message that reflection described.
+- [ ] A smoke test of `Any` through the registry.
+- [ ] Name resolution in the address (`dns:///`, several addresses).
+- [ ] Try what the others do with the same server: grpcurl itself, `grpc_cli`,
+  [Evans](https://github.com/ktr0731/evans), [grpc-client-cli](https://github.com/vadimi/grpc-client-cli),
+  [gWhisper](https://github.com/IBM/gWhisper), and [buf curl](https://buf.build);
+  keep a table of what differs.
+
+## Tools to run against this library
+
+From awesome-grpc: they find what a server or a client gets wrong, and they are
+how people will first meet it.
+
+- [ ] **Reflection clients**: [grpcui](https://github.com/fullstorydev/grpcui),
+  Postman, [Kreya](https://kreya.app), [Wombat](https://github.com/rogchap/wombat),
+  [gRPCox](https://github.com/gusaul/grpcox): call `libuv-server` from each,
+  check what they need (reflection v1 and v1alpha, `file_containing_extension`,
+  `all_extension_numbers_of_type`).
+- [ ] **Load testers**: [ghz](https://github.com/bojand/ghz),
+  [fortio](https://github.com/fortio/fortio),
+  [strest-grpc](https://github.com/BuoyantIO/strest-grpc): numbers in
+  BENCHMARKS.md, and what a slow client does to a server.
+- [ ] **[grpc_bench](https://github.com/LesnyRumcajs/grpc_bench)**: add this
+  library, to be compared with the others on their terms.
+- [ ] **Debugging proxies and capture**:
+  [grpc-tools](https://github.com/bradleyjkemp/grpc-tools),
+  [grpcdump](https://github.com/rmedvedev/grpcdump), Wireshark (its HTTP/2 and
+  protobuf dissectors): a page on reading this library's traffic.
+- [ ] **[grpcdebug](https://github.com/grpc-ecosystem/grpcdebug)** wants channelz,
+  health and (for xDS clients) the admin services: see Observability below.
+- [ ] **Mock servers** ([gripmock](https://github.com/tokopedia/gripmock),
+  [Microcks](https://github.com/microcks/microcks),
+  [camouflage](https://github.com/testinggospels/camouflage)): their clients are
+  ours to test against, and a mock built on the registry (answers from
+  descriptors and canned text-format messages) would be a short example.
+- [ ] **API linting** of this repository's own `.proto` files
+  ([buf](https://buf.build) lint, [api-linter](https://github.com/googleapis/api-linter))
+  and breaking-change detection for the generated API.
+
+## Behind proxies, gateways and meshes
+
+- [ ] **Envoy**, **nginx** (`grpc_pass`), **HAProxy**, **Traefik**, **APISIX**:
+  run the server and the client behind each, and write down the settings that
+  matter: `max_concurrent_streams`, idle timeouts and our keepalive, GOAWAY on
+  drain, Trailers-Only, `grpc-timeout`, header size limits. The notes in
+  [gRPC with a load balancer or proxy](https://gist.github.com/bojand/6a604f7e369d7c7d8c39eb77878a42c2)
+  are the checklist.
+- [ ] **gRPC-Web** ([grpc-web](https://github.com/grpc/grpc-web), and what
+  Envoy's filter does): a server that speaks `application/grpc-web` and
+  `application/grpc-web-text` itself, for browsers, with the trailers in the body.
+- [ ] **HTTP/JSON transcoding** ([grpc-gateway](https://github.com/grpc-ecosystem/grpc-gateway),
+  [grpc-http-proxy](https://github.com/mercari/grpc-http-proxy),
+  [grpc-json-proxy](https://github.com/jnewmano/grpc-json-proxy), `google.api.http`
+  of [AIP-127](https://google.aip.dev/127)): `POST /<package.Service>/<Method>` with
+  a JSON body on the server's own port, from the JSON code and the registry; the
+  `google.api.http` mappings later. [cmux](https://github.com/soheilhy/cmux) is
+  how one port serves HTTP/1 and HTTP/2.
+- [ ] **OpenAPI** for a service, from its descriptors
+  ([grpc-swagger](https://github.com/grpc-swagger/grpc-swagger)): a page served
+  next to reflection, or a generator.
+- [ ] **Rate limiting and external authorization**: clients of Envoy's rate limit
+  service ([lyft/ratelimit](https://github.com/lyft/ratelimit),
+  [limitador](https://github.com/Kuadrant/limitador)) and `ext_authz`, as
+  examples, and as an authenticator of ours.
+
+## Observability
+
+- [ ] **Health**: a ready-made `grpc.health.v1.Health` (with `Watch`), and the
+  client side, for [grpc_health_probe](https://github.com/grpc-ecosystem/grpc-health-probe)
+  and Kubernetes.
+- [ ] **Channelz** (`grpc.channelz.v1`) over the statistics the server and the
+  client keep, for [grpcdebug](https://github.com/grpc-ecosystem/grpcdebug) and
+  [go-grpc-channelz](https://github.com/rantav/go-grpc-channelz).
+- [ ] **Prometheus**: a text exposition of `ProtobufCGrpcStats`, as
+  [promgrpc](https://github.com/piotrkowalczuk/promgrpc) does for Go; and the
+  names and labels of OpenTelemetry's gRPC metrics.
+- [ ] **Tracing**: carry `traceparent` (W3C) and `grpc-trace-bin` through the
+  metadata (headers are there now), a helper to continue a trace in a handler and
+  in the calls it makes, and an OTLP/gRPC exporter as an example client (a real
+  service to call: Jaeger, Tempo, the OpenTelemetry collector).
+- [ ] **A log hook** (as [rk-grpc](https://github.com/rookie-ninja/rk-grpc) logs
+  every call): one function for server and client, with the method, status,
+  duration and peer.
+- [ ] **Interceptors**
+  ([go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware)'s
+  logging, auth, retry, rate limit, recovery, validation): a real interceptor
+  chain, instead of wrapping services by hand.
+- [ ] **Validation** of messages
+  ([protovalidate](https://github.com/bufbuild/protovalidate),
+  [protoc-gen-validate](https://github.com/bufbuild/protoc-gen-validate)): rules
+  from the options of a `.proto`, run before the handler, with the status
+  `INVALID_ARGUMENT` and `BadRequest` details.
+
+## Name resolution and balancing
+
+From the resolvers and balancers of awesome-grpc
+([kuberesolver](https://github.com/sercand/kuberesolver),
+[grpc-consul-resolver](https://github.com/mbobakov/grpc-consul-resolver),
+[jawlb](https://github.com/joa/jawlb)); see also the guides' sections on name
+resolution, load balancing and service config.
+
+- [ ] A resolver interface, with DNS (all addresses, re-resolved), a static list,
+  and Kubernetes endpoints; a client over several connections, with
+  `pick_first` and `round_robin`; client-side health checks.
+- [ ] Service config (retry, timeout and wait-for-ready per method), and then
+  retries and hedging by it.
+- [ ] xDS, if there is a deployment that needs it.
+
+## Other transports
+
+- [ ] **In-process**: a client and a server in one program with no socket (as
+  [grpchan](https://github.com/fullstorydev/grpchan) does), for tests and for
+  programs that embed both; the loopback tests do it by hand now.
+- [ ] **ttrpc** ([containerd's](https://github.com/containerd/ttrpc), "gRPC for
+  low-memory environments"): the same services over a lighter framing, for
+  small systems, with the Unix socket that exists. Worth it only if C programs
+  in that world ask for it.
+- [ ] gRPC over a WebSocket, to cross a firewall
+  ([grpc-boomerang](https://github.com/glerchundi/grpc-boomerang)); over NATS
+  ([nrpc](https://github.com/rapidloop/nrpc)). Low.
+
+## Security
+
+- [ ] Work through [gRPC Goat](https://github.com/rootxjs/grpc-goat) and the
+  [grpc-pentest-suite](https://github.com/nxenon/grpc-pentest-suite) against the
+  server, and record what each does.
+- [ ] Fuzz the server's input (HTTP/2 frames into `protobuf_c_grpc_conn_read()`, the
+  gRPC framing, headers), the client's, and the JSON, text and `.proto` parsers
+  (the `.proto` parser has a small fuzz test; the rest have none), under ASan
+  and UBSan.
+- [ ] Check the limits against the known attacks: decompression bombs (a limit
+  exists), many tiny HEADERS and rapid reset (nghttp2's), huge headers, slow
+  readers and writers, reflection that tells too much.
+- [ ] Reflection as an option that is easy to leave off in production (it is an
+  option now; say so in the docs next to the example).
+
+## Examples, and being found
+
+- [ ] An entry for C under Language-Specific in
+  [awesome-grpc](https://github.com/grpc-ecosystem/awesome-grpc) (it has C++ and
+  none for C), once the repository has a release.
+- [ ] A C server and client in [hello-grpc](https://github.com/feuyeux/hello-grpc)
+  (many languages, proxies and Kubernetes).
+- [ ] Examples of real services other than etcd: the OpenTelemetry collector
+  (OTLP), the Kubernetes CRI over its Unix socket, Cloud Storage (done, over
+  the metadata server and service accounts), Envoy's access log and rate limit
+  services.
+- [ ] More languages for the stress test than the ones in
+  [stress/TODO.md](stress/TODO.md): awesome-grpc also lists Swift, PHP,
+  Objective-C, Ballerina and Qt (`qtgrpc`), and C++ over Asio (`asio-grpc`).
+- [ ] Documentation generators that read the `.proto` files
+  ([protoc-gen-doc](https://github.com/pseudomuto/protoc-gen-doc),
+  [sabledocs](https://github.com/markvincze/sabledocs)): a page for the
+  examples' services, and a way to put comments of a service into its manifest
+  for reflection-based tools.

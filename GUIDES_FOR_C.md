@@ -41,8 +41,8 @@ was found by reading it and has not been tested.
 
 1. A producer that ignores `pause()`, and a server's streams of requests, are
    not held back ([Flow Control](#flow-control)).
-2. A handler of a unary or client-streaming method is not told that its caller
-   has given up ([Cancellation](#cancellation)).
+2. A handler is told that its caller has given up only if it asks
+   ([Cancellation](#cancellation)): `protobuf_c_grpc_server_call_on_end()`.
 3. Set a timeout on every call, and turn on [keepalive](#keepalive): without it
    nothing notices a dead connection.
 
