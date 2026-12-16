@@ -1,0 +1,115 @@
+/*
+ * Prometheus metrics for servers and clients: counters per method and per
+ * status code, and a histogram of call durations, in the names of
+ * go-grpc-prometheus (grpc_server_handled_total, grpc_server_handling_seconds,
+ * ...), so that the usual dashboards work; and, if wanted, a small HTTP
+ * endpoint that serves them (`GET /metrics`).
+ *
+ *     ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(NULL);
+ *
+ *     ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+ *     so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+ *     ...
+ *     // on the loop that the server runs on, the same I/O system:
+ *     protobuf_c_grpc_prometheus_listen(prom, io, "127.0.0.1", 9100, NULL);
+ *
+ * The registry `prom` must outlive every server and client that has its
+ * factory. Servers and clients that share it add up (a server's calls are
+ * "grpc_server_*", a client's "grpc_client_*"). The ordinary snapshots
+ * (protobuf_c_grpc_server_get_stats() and the like) go on working, with
+ * timings.
+ *
+ * Threads: counting happens on the thread of the loop that runs the server or
+ * client, with atomic counters, so protobuf_c_grpc_prometheus_render() may be
+ * called from any thread.
+ */
+#ifndef PROTOBUF_C_GRPC_PROMETHEUS_H
+#define PROTOBUF_C_GRPC_PROMETHEUS_H
+
+#include "protobuf-c-grpc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The counters of all the servers and clients that were given its factory. */
+typedef struct ProtobufCGrpcPrometheus ProtobufCGrpcPrometheus;
+
+/** Options; see the note about options structs in protobuf-c-grpc.h. */
+typedef struct ProtobufCGrpcPrometheusOptions {
+	/** sizeof(ProtobufCGrpcPrometheusOptions). */
+	size_t struct_size;
+	/**
+	 * The upper bounds, in seconds, of the buckets of the histogram of call
+	 * durations (`grpc_*_handling_seconds`), ascending; `+Inf` is added.
+	 * NULL (and 0): 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10.
+	 */
+	const double *buckets;
+	size_t n_buckets;
+} ProtobufCGrpcPrometheusOptions;
+
+#define PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcPrometheusOptions) }
+
+/** A registry. `options` may be NULL. Returns NULL if memory is short or the
+ *  buckets are not ascending numbers. */
+ProtobufCGrpcPrometheus *protobuf_c_grpc_prometheus_new(
+	const ProtobufCGrpcPrometheusOptions *options);
+
+/** Free the registry, after the servers and clients that count into it, and
+ *  its endpoints (NULL is fine). */
+void protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *prom);
+
+/**
+ * The `stats_factory` for the options of a server or a client. It wraps the
+ * default factory with timings, so the usual statistics are also kept. The
+ * factory belongs to the registry.
+ */
+ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_prometheus_factory(
+	ProtobufCGrpcPrometheus *prom);
+
+/**
+ * The metrics in the Prometheus text format (version 0.0.4): for each of
+ * server and client that has had a service, per method,
+ *
+ *   grpc_{server,client}_started_total{grpc_type,grpc_service,grpc_method}
+ *   grpc_{server,client}_handled_total{...,grpc_code}   (codes with calls, and OK)
+ *   grpc_{server,client}_msg_received_total, grpc_{server,client}_msg_sent_total
+ *   grpc_{server,client}_handling_seconds_{bucket,sum,count}   (histogram)
+ *
+ * and grpc_server_connections_{opened,closed}_total,
+ * grpc_client_connections_{opened,closed}_total and
+ * grpc_client_connect_failures_total. `grpc_type` is unary, client_stream,
+ * server_stream or bidi_stream. A server's received messages are requests, a
+ * client's are responses. Returns a string to give to free(), or NULL if
+ * memory is short.
+ */
+char *protobuf_c_grpc_prometheus_render(ProtobufCGrpcPrometheus *prom);
+
+/** The HTTP endpoint that serves the metrics. */
+typedef struct ProtobufCGrpcPrometheusEndpoint ProtobufCGrpcPrometheusEndpoint;
+
+/**
+ * Serve protobuf_c_grpc_prometheus_render() as `GET path` ("/metrics" if
+ * `path` is NULL; HEAD too; other paths get 404) on host:port, on the event
+ * loop of `io`, which is the I/O system of the server or client (or one on the
+ * same loop). HTTP/1.1, one request per connection. A query string is ignored.
+ * There is no authentication or TLS: bind to a local address, or put it behind
+ * what you use for that. If `io` has a `ref` member the endpoint takes a
+ * reference, released by protobuf_c_grpc_prometheus_endpoint_free().
+ * Returns NULL on failure (the address in use, say).
+ */
+ProtobufCGrpcPrometheusEndpoint *protobuf_c_grpc_prometheus_listen(
+	ProtobufCGrpcPrometheus *prom, ProtobufCGrpcIoSystem *io,
+	const char *host, unsigned port, const char *path);
+
+/** Stop serving and close the connections of the endpoint; on the loop's
+ *  thread. NULL is fine. */
+void protobuf_c_grpc_prometheus_endpoint_free(
+	ProtobufCGrpcPrometheusEndpoint *endpoint);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PROTOBUF_C_GRPC_PROMETHEUS_H */

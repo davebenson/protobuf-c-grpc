@@ -70,7 +70,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
-	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
+	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
 	examples/greeter.proto examples/libuv-server.c \
 	examples/libuv-client.c examples/cloud-auth-client.c examples/smoke-test.sh examples/background-rpc.c \
@@ -259,6 +259,14 @@ libprotobuf_c_grpc_glib_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-glib.h
 pkgconfig_DATA += libprotobuf-c-grpc-glib.pc
 endif
+
+# ---- Prometheus metrics ----
+lib_LTLIBRARIES += libprotobuf-c-grpc-prometheus.la
+libprotobuf_c_grpc_prometheus_la_SOURCES = prometheus/protobuf-c-grpc-prometheus.c
+libprotobuf_c_grpc_prometheus_la_LIBADD = libprotobuf-c-grpc.la
+libprotobuf_c_grpc_prometheus_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-prometheus.h
+pkgconfig_DATA += libprotobuf-c-grpc-prometheus.pc
 
 # ---- zlib compression plugin ----
 if WITH_ZLIB
@@ -720,6 +728,23 @@ t_test_stats_poll_SOURCES = t/stats.c t/loop-backend-poll.c
 nodist_t_test_stats_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_stats_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_stats_poll_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+endif
+# Prometheus plugin and its endpoint
+if BUILD_UV_TESTS
+check_PROGRAMS += t/test-prometheus-uv
+TESTS += t/test-prometheus-uv
+t_test_prometheus_uv_SOURCES = t/prometheus.c t/loop-backend-uv.c
+nodist_t_test_prometheus_uv_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_prometheus_uv_CPPFLAGS = $(AM_CPPFLAGS) $(LIBUV_CFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_prometheus_uv_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc-uv.la libprotobuf-c-grpc.la $(LIBUV_LIBS) $(PROTOBUF_C_LIBS)
+endif
+if BUILD_POLL_TESTS
+check_PROGRAMS += t/test-prometheus-poll
+TESTS += t/test-prometheus-poll
+t_test_prometheus_poll_SOURCES = t/prometheus.c t/loop-backend-poll.c
+nodist_t_test_prometheus_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_prometheus_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_prometheus_poll_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 endif
 if BUILD_GLIB_TESTS
 check_PROGRAMS += t/test-stats-glib

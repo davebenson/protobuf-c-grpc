@@ -89,3 +89,50 @@ no locking: ask for snapshots on that thread too (post to it from another
 thread, with the I/O system's `post`). Clients and servers made only with the
 sans-I/O API's connections (`protobuf_c_grpc_conn_client_new()`) have no
 statistics to ask for.
+
+## Prometheus
+
+`libprotobuf-c-grpc-prometheus` (`protobuf-c-grpc-prometheus.h`) counts calls
+into a registry, in the names that
+[go-grpc-prometheus](https://github.com/grpc-ecosystem/go-grpc-prometheus)
+uses, so that its dashboards and alerts work, and can serve them to Prometheus.
+
+    ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(NULL);
+
+    ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+    so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+    /* ... the same for a client's options, if you want its calls too ... */
+
+    /* on the loop of the server (its `io`): GET http://127.0.0.1:9100/metrics */
+    protobuf_c_grpc_prometheus_listen(prom, so.io, "127.0.0.1", 9100, NULL);
+
+For each of server and client (`grpc_server_*`, `grpc_client_*`), and for
+each method of the services they have (the labels are `grpc_type` (`unary`,
+`client_stream`, `server_stream` or `bidi_stream`), `grpc_service` and
+`grpc_method`):
+
+| metric | |
+|---|---|
+| `_started_total` | calls begun |
+| `_handled_total{grpc_code}` | calls ended, by status (`OK` always, the others once they have happened) |
+| `_msg_received_total`, `_msg_sent_total` | messages (a server receives requests, a client responses) |
+| `_handling_seconds` | a histogram of the duration of calls, with `_bucket{le}`, `_sum` and `_count` |
+
+and, per server or client, `_connections_opened_total` and
+`_connections_closed_total`, and for a client `grpc_client_connect_failures_total`.
+The durations are measured as for the timed snapshots above (a server's from
+the moment the method is found; a client's from the invocation). The buckets
+are Prometheus' defaults (5 ms to 10 s); `ProtobufCGrpcPrometheusOptions`
+sets others.
+
+The registry may be shared by several servers and clients, which add up, and
+must outlive them. The snapshots (`protobuf_c_grpc_server_get_stats()`) go on
+working, with timings: the factory wraps the stock timed one. The counters
+are atomic, so `protobuf_c_grpc_prometheus_render()` (the text, for a metrics
+page of your own) may be called from any thread.
+
+The endpoint speaks HTTP/1.1 on the loop of the I/O system it is given, with
+`Connection: close`, and answers `GET` and `HEAD` for its path (`/metrics`),
+404 for another path and 405 for another method. It has no TLS and no
+authentication: bind it to a local address, or to an interface that only
+Prometheus can reach.
