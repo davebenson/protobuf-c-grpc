@@ -1,0 +1,7 @@
+syntax = "proto3";
+package validatetest_bad;
+import "buf/validate/validate.proto";
+
+message M {
+  int32 n = 1 [(buf.validate.field).string.min_len = 1];
+}

@@ -192,6 +192,10 @@ how people will first meet it.
   [protoc-gen-validate](https://github.com/bufbuild/protoc-gen-validate)): rules
   from the options of a `.proto`, run before the handler, with the status
   `INVALID_ARGUMENT` and `BadRequest` details.
+  Phase 1 is done: `validate/` (`protoc-gen-c-validate`, standard rules as generated
+  C, see `validate/README.md`). Left: a conformance run against protovalidate's
+  cases, string formats / `pattern` / Duration / Timestamp / Any / FieldMask rules,
+  and the server hook (a validator table per service, `INVALID_ARGUMENT`).
 
 ## Name resolution and balancing
 

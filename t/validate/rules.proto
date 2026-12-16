@@ -1,0 +1,75 @@
+// Messages with rules, for the tests of protoc-gen-c-validate.
+syntax = "proto3";
+
+package validatetest;
+
+import "buf/validate/validate.proto";
+
+enum Level {
+  LEVEL_UNSPECIFIED = 0;
+  LOW = 1;
+  HIGH = 2;
+}
+
+message Address {
+  string street = 1 [(buf.validate.field).string.min_len = 1];
+  string zip = 2 [(buf.validate.field).string.len = 5];
+}
+
+// no rules of its own, but an Address in it
+message Holder {
+  Address address = 1;
+  repeated Address addresses = 2;
+  map<string, Address> by_name = 3;
+}
+
+message Person {
+  string name = 1 [(buf.validate.field).string = {min_len: 2, max_len: 10}];
+  int32 age = 2 [(buf.validate.field).int32 = {gte: 0, lte: 150}];
+  optional int32 score = 3 [(buf.validate.field).int32.gt = 10];
+  optional string nick = 4 [(buf.validate.field) = {required: true, string: {prefix: "x-"}}];
+  Address address = 5 [(buf.validate.field).required = true];
+  repeated string tags = 6 [(buf.validate.field).repeated = {
+    min_items: 1, max_items: 3, unique: true, items: {string: {min_len: 2}}
+  }];
+  map<string, int32> limits = 7 [(buf.validate.field).map = {
+    max_pairs: 2, keys: {string: {min_len: 1}}, values: {int32: {gt: 0}}
+  }];
+  Level level = 8 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  bytes token = 9 [(buf.validate.field).bytes = {min_len: 4, prefix: "\x01"}];
+  oneof contact {
+    option (buf.validate.oneof).required = true;
+    string email = 10;
+    string phone = 11 [(buf.validate.field).string.min_len = 5];
+  }
+  double ratio = 12 [(buf.validate.field).double = {gt: 0, lt: 1}];
+  bool flag = 13 [(buf.validate.field).bool.const = true];
+  int32 outside = 14 [(buf.validate.field).int32 = {gt: 10, lt: 5}];
+  int64 big = 16 [(buf.validate.field).int64 = {in: [1, 2, 3]}];
+  uint32 u = 17 [(buf.validate.field).uint32.lte = 100];
+  float f = 18 [(buf.validate.field).float.finite = true];
+  string maybe = 19 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, string: {min_len: 3}}];
+  repeated int32 nums = 20 [(buf.validate.field).repeated.unique = true];
+  string word = 21 [(buf.validate.field).string = {contains: "ab", not_contains: "zz", suffix: "!"}];
+  Address skipped = 22 [(buf.validate.field).ignore = IGNORE_ALWAYS];
+}
+
+message Pair {
+  option (buf.validate.message).oneof = {fields: ["a", "b"], required: true};
+  string a = 1;
+  string b = 2;
+}
+
+message Ranges {
+  int32 closed = 1 [(buf.validate.field).int32 = {gte: 1, lte: 9}];
+  int32 half = 2 [(buf.validate.field).int32 = {gt: 1, lte: 9}];
+  int32 half2 = 3 [(buf.validate.field).int32 = {gte: 1, lt: 9}];
+  int32 open = 4 [(buf.validate.field).int32 = {gt: 1, lt: 9}];
+  int32 rev_gte_lte = 5 [(buf.validate.field).int32 = {gte: 9, lte: 1}];
+  int32 only_lt = 6 [(buf.validate.field).int32.lt = 0];
+  int32 only_gte = 7 [(buf.validate.field).int32.gte = 0];
+  sint64 min = 8 [(buf.validate.field).sint64.gt = -9223372036854775807];
+  fixed64 big = 9 [(buf.validate.field).fixed64.lt = 18446744073709551615];
+  double d = 10 [(buf.validate.field).double = {gte: 0.5, lte: 1.5}];
+  double dconst = 11 [(buf.validate.field).double.const = 2.5];
+}

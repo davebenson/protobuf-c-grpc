@@ -63,3 +63,9 @@ __pycache__/
 /stress/node/node_modules/
 docs/out/
 Testing/
+!/validate/buf/validate/*.pb-c.c
+!/validate/buf/validate/*.pb-c.h
+!/validate/google/protobuf/*.pb-c.c
+!/validate/google/protobuf/*.pb-c.h
+!/validate/google/protobuf/compiler/*.pb-c.c
+!/validate/google/protobuf/compiler/*.pb-c.h

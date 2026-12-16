@@ -5,6 +5,7 @@ check_LTLIBRARIES =
 TESTS =
 BUILT_SOURCES =
 CLEANFILES =
+bin_PROGRAMS =
 # The generated code of this package's own .proto files: from the plugin of
 # protobuf-c 1.5.3 (next to the headers), or, for an older protobuf-c, from
 # protoc-gen-c 1.5.2 (legacy/, see legacy/README.md; the headers are the same).
@@ -101,6 +102,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-stats.c \
 	protobuf-c-grpc/protobuf-c-grpc-observers.c \
 	protobuf-c-grpc/protobuf-c-grpc-log.c \
+	protobuf-c-grpc/protobuf-c-validate.c \
 	protobuf-c-grpc/protobuf-c-grpc-error.c \
 	protobuf-c-grpc/protobuf-c-grpc-unix.c \
 	protobuf-c-grpc/protobuf-c-grpc-streams.c \
@@ -149,6 +151,7 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc-stats.h \
 	protobuf-c-grpc/protobuf-c-grpc-events.h \
 	protobuf-c-grpc/protobuf-c-grpc-log.h \
+	protobuf-c-grpc/protobuf-c-validate.h \
 	protobuf-c-grpc/protobuf-c-grpc-error.h \
 	protobuf-c-grpc/protobuf-c-grpc-streams.h \
 	protobuf-c-grpc/protobuf-c-grpc-svc.h \
@@ -386,7 +389,7 @@ CLEANFILES += t/reflection/stamp \
 # protoc-gen-c-svc: the generator of the code of services (the messages are made
 # by protoc-gen-c)
 if BUILD_SVC_GENERATOR
-bin_PROGRAMS = protoc-gen-c-svc
+bin_PROGRAMS += protoc-gen-c-svc
 protoc_gen_c_svc_SOURCES = \
 	svc-generator/main.cc \
 	svc-generator/svc_generator.cc \
@@ -817,6 +820,45 @@ if WITH_ZLIB
 t_test_prometheus_poll_CPPFLAGS += -DPROM_TEST_ZLIB=1
 t_test_prometheus_poll_LDADD += libprotobuf-c-grpc-zlib.la
 endif
+endif
+# protoc-gen-c-validate (protobuf-c 1.5.3): the rules of protovalidate as C; see validate/README.md
+if PBC_FEATURES
+bin_PROGRAMS += protoc-gen-c-validate
+protoc_gen_c_validate_SOURCES = validate/protoc-gen-c-validate.c \
+	validate/buf/validate/validate.pb-c.c validate/google/protobuf/compiler/plugin.pb-c.c \
+	validate/google/protobuf/duration.pb-c.c validate/google/protobuf/timestamp.pb-c.c \
+	validate/google/protobuf/field_mask.pb-c.c protobuf-c-grpc/google/protobuf/descriptor.pb-c.c \
+	validate/buf/validate/validate.pb-c.h validate/google/protobuf/compiler/plugin.pb-c.h \
+	validate/google/protobuf/duration.pb-c.h validate/google/protobuf/timestamp.pb-c.h \
+	validate/google/protobuf/field_mask.pb-c.h
+protoc_gen_c_validate_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/validate
+protoc_gen_c_validate_LDADD = $(PROTOBUF_C_LIBS) -lm
+validatedir = $(datadir)/protobuf-c-grpc/proto/buf/validate
+dist_validate_DATA = validate/buf/validate/validate.proto
+validateincludedir = $(includedir)/buf/validate
+validateinclude_HEADERS = validate/buf/validate/validate.pb-c.h
+EXTRA_DIST += validate/README.md validate/google/protobuf/duration.proto \
+	validate/google/protobuf/timestamp.proto validate/google/protobuf/field_mask.proto \
+	validate/google/protobuf/compiler/plugin.proto \
+	t/validate/rules.proto t/validate/rules2.proto t/validate/rules3.proto \
+	t/validate/bad-unsupported.proto t/validate/bad-cel.proto t/validate/bad-mismatch.proto \
+	t/validate/plugin-errors.sh t/validate/validate-test.c
+
+check_PROGRAMS += t/validate/test-validate
+TESTS += t/validate/test-validate t/validate/plugin-errors.test
+t_validate_test_validate_SOURCES = t/validate/validate-test.c
+nodist_t_validate_test_validate_SOURCES = t/validate/rules.pb-c.c t/validate/rules2.pb-c.c t/validate/rules3.pb-c.c \
+	t/validate/rules.validate.pb-c.c t/validate/rules2.validate.pb-c.c t/validate/rules3.validate.pb-c.c \
+	t/validate/rules.pb-c.h t/validate/rules2.pb-c.h t/validate/rules3.pb-c.h \
+	t/validate/rules.validate.pb-c.h t/validate/rules2.validate.pb-c.h t/validate/rules3.validate.pb-c.h
+t_validate_test_validate_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir) -I$(srcdir)/t -I$(srcdir)/validate -I$(builddir)/t/validate
+t_validate_test_validate_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS) -lm
+BUILT_SOURCES += t/validate/validate.stamp
+CLEANFILES += t/validate/validate.stamp t/validate/rules.pb-c.c t/validate/rules.pb-c.h t/validate/rules2.pb-c.c t/validate/rules2.pb-c.h t/validate/rules3.pb-c.c t/validate/rules3.pb-c.h t/validate/rules.validate.pb-c.c t/validate/rules.validate.pb-c.h t/validate/rules2.validate.pb-c.c t/validate/rules2.validate.pb-c.h t/validate/rules3.validate.pb-c.c t/validate/rules3.validate.pb-c.h t/validate/plugin-errors.test
+t/validate/validate.stamp: t/validate/rules.proto t/validate/rules2.proto t/validate/rules3.proto validate/buf/validate/validate.proto protoc-gen-c-validate$(EXEEXT)
+	$(AM_V_GEN)$(MKDIR_P) t/validate && $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) --plugin=protoc-gen-c-validate=./protoc-gen-c-validate$(EXEEXT) -I$(top_srcdir)/t/validate -I$(top_srcdir)/validate --c_out=t/validate --c-validate_out=t/validate rules.proto rules2.proto rules3.proto && touch $@
+t/validate/plugin-errors.test: t/validate/plugin-errors.sh Makefile
+	$(AM_V_GEN)printf '#!/bin/sh\nexec sh "%s/t/validate/plugin-errors.sh" "%s" "%s" "%s/protoc-gen-c-validate" "%s"\n' "$(abs_srcdir)" "$(PROTOC)" "$(PROTOC_GEN_C)" "$(abs_builddir)" "$(abs_srcdir)" > $@ && chmod +x $@
 endif
 # OTLP exporter (protobuf-c 1.5.3)
 if PBC_FEATURES

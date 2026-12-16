@@ -1,0 +1,11 @@
+edition = "2023";
+
+package validatetest3;
+
+import "buf/validate/validate.proto";
+
+message Ed {
+  int32 a = 1 [(buf.validate.field).int32.gt = 0];
+  int32 b = 2 [features.field_presence = IMPLICIT, (buf.validate.field).int32.gt = 0];
+  string c = 3 [features.field_presence = IMPLICIT, (buf.validate.field).string.min_len = 1];
+}

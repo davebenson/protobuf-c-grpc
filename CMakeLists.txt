@@ -223,6 +223,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-stats.c
   protobuf-c-grpc/protobuf-c-grpc-observers.c
   protobuf-c-grpc/protobuf-c-grpc-log.c
+  protobuf-c-grpc/protobuf-c-validate.c
   protobuf-c-grpc/protobuf-c-grpc-idmap.c
   protobuf-c-grpc/protobuf-c-grpc-reflection.c
   ${REFLECTION_PBC}
@@ -265,6 +266,7 @@ install(FILES
   protobuf-c-grpc/protobuf-c-grpc-stats.h
   protobuf-c-grpc/protobuf-c-grpc-events.h
   protobuf-c-grpc/protobuf-c-grpc-log.h
+  protobuf-c-grpc/protobuf-c-validate.h
   protobuf-c-grpc/grpc-reflection.pb-c.h
   protobuf-c-grpc/grpc-reflection.svc.pb-c.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
@@ -565,6 +567,30 @@ if(PROTOBUF_C_HAS_FEATURES)
   install(FILES protobuf-c-grpc/protobuf-c-grpc-otlp.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-otlp)
+endif()
+# protoc-gen-c-validate: the rules of protovalidate as C (validate/README.md); like
+# the OTLP library it needs protobuf-c 1.5.3 (its own protos are proto2 and use features)
+if(PROTOBUF_C_HAS_FEATURES)
+  add_executable(protoc-gen-c-validate validate/protoc-gen-c-validate.c
+    validate/buf/validate/validate.pb-c.c
+    validate/google/protobuf/compiler/plugin.pb-c.c
+    validate/google/protobuf/duration.pb-c.c validate/google/protobuf/timestamp.pb-c.c
+    validate/google/protobuf/field_mask.pb-c.c protobuf-c-grpc/google/protobuf/descriptor.pb-c.c)
+  target_include_directories(protoc-gen-c-validate PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/validate ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc)
+  target_compile_options(protoc-gen-c-validate PRIVATE -Wall -Wextra)
+  target_link_libraries(protoc-gen-c-validate PkgConfig::PROTOBUF_C m)
+  set_source_files_properties(
+    validate/buf/validate/validate.pb-c.c validate/google/protobuf/compiler/plugin.pb-c.c
+    validate/google/protobuf/duration.pb-c.c validate/google/protobuf/timestamp.pb-c.c
+    validate/google/protobuf/field_mask.pb-c.c PROPERTIES COMPILE_OPTIONS "-w")
+  install(TARGETS protoc-gen-c-validate RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  # what a program that uses the rules needs: the proto to import, and the header that
+  # protoc-gen-c's code for such a proto includes
+  install(FILES validate/buf/validate/validate.proto
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/protobuf-c-grpc/proto/buf/validate)
+  install(FILES validate/buf/validate/validate.pb-c.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/buf/validate)
 endif()
 if(OPENSSL_FOUND)
   add_library(protobuf-c-grpc-openssl openssl/protobuf-c-grpc-openssl.c)
@@ -915,6 +941,33 @@ if(BUILD_TESTS)
       target_link_options(fuzz-${kind}-conn PRIVATE -fsanitize=fuzzer)
     endif()
   endforeach()
+
+  # the validators that protoc-gen-c-validate makes
+  if(TARGET protoc-gen-c-validate)
+    set(VT ${CMAKE_CURRENT_BINARY_DIR}/t/validate)
+    file(MAKE_DIRECTORY ${VT})
+    set(VGEN)
+    foreach(p rules rules2 rules3)
+      list(APPEND VGEN ${VT}/${p}.pb-c.c ${VT}/${p}.pb-c.h
+           ${VT}/${p}.validate.pb-c.c ${VT}/${p}.validate.pb-c.h)
+    endforeach()
+    add_custom_command(
+      OUTPUT ${VGEN}
+      COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C}
+              --plugin=protoc-gen-c-validate=$<TARGET_FILE:protoc-gen-c-validate>
+              -I${CMAKE_CURRENT_SOURCE_DIR}/t/validate -I${CMAKE_CURRENT_SOURCE_DIR}/validate
+              --c_out=${VT} --c-validate_out=${VT} rules.proto rules2.proto rules3.proto
+      DEPENDS t/validate/rules.proto t/validate/rules2.proto t/validate/rules3.proto
+              validate/buf/validate/validate.proto protoc-gen-c-validate)
+    add_executable(test-validate t/validate/validate-test.c ${VGEN})
+    target_include_directories(test-validate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/validate ${VT})
+    target_link_libraries(test-validate protobuf-c-grpc m)
+    add_test(NAME validate COMMAND test-validate)
+    add_test(NAME validate-plugin COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/t/validate/plugin-errors.sh
+             ${PROTOC} ${PROTOC_GEN_C} $<TARGET_FILE:protoc-gen-c-validate> ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(validate validate-plugin PROPERTIES TIMEOUT 60)
+  endif()
 
   add_executable(test-pipe t/pipe.c
     ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.svc.pb-c.c)
