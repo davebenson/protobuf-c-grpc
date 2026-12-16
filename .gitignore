@@ -46,6 +46,8 @@ Makefile.in
 # descriptor.proto, made with protoc-gen-c and checked in
 !protobuf-c-grpc/google/protobuf/descriptor.pb-c.c
 !protobuf-c-grpc/google/protobuf/descriptor.pb-c.h
+!/otlp/opentelemetry/**/*.pb-c.c
+!/otlp/opentelemetry/**/*.pb-c.h
 # test logs
 *.log
 *.trs

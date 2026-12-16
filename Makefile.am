@@ -70,7 +70,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
-	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
+	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
 	examples/greeter.proto examples/libuv-server.c \
 	examples/libuv-client.c examples/cloud-auth-client.c examples/smoke-test.sh examples/background-rpc.c \
@@ -267,6 +267,32 @@ libprotobuf_c_grpc_prometheus_la_LIBADD = libprotobuf-c-grpc.la
 libprotobuf_c_grpc_prometheus_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-prometheus.h
 pkgconfig_DATA += libprotobuf-c-grpc-prometheus.pc
+
+# ---- OTLP metrics exporter (protobuf-c 1.5.3: the OTLP protos have proto3 `optional`) ----
+if PBC_FEATURES
+lib_LTLIBRARIES += libprotobuf-c-grpc-otlp.la
+libprotobuf_c_grpc_otlp_la_SOURCES = otlp/protobuf-c-grpc-otlp.c \
+	otlp/opentelemetry/proto/common/v1/common.pb-c.c \
+	otlp/opentelemetry/proto/resource/v1/resource.pb-c.c \
+	otlp/opentelemetry/proto/metrics/v1/metrics.pb-c.c \
+	otlp/opentelemetry/proto/collector/metrics/v1/metrics_service.pb-c.c \
+	otlp/opentelemetry/proto/collector/metrics/v1/metrics_service.svc.pb-c.c \
+	otlp/opentelemetry/proto/common/v1/common.pb-c.h \
+	otlp/opentelemetry/proto/resource/v1/resource.pb-c.h \
+	otlp/opentelemetry/proto/metrics/v1/metrics.pb-c.h \
+	otlp/opentelemetry/proto/collector/metrics/v1/metrics_service.pb-c.h \
+	otlp/opentelemetry/proto/collector/metrics/v1/metrics_service.svc.pb-c.h
+libprotobuf_c_grpc_otlp_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/otlp
+libprotobuf_c_grpc_otlp_la_LIBADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+libprotobuf_c_grpc_otlp_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-otlp.h
+pkgconfig_DATA += libprotobuf-c-grpc-otlp.pc
+endif
+EXTRA_DIST += libprotobuf-c-grpc-otlp.pc.in otlp/README.md \
+	otlp/opentelemetry/proto/common/v1/common.proto \
+	otlp/opentelemetry/proto/resource/v1/resource.proto \
+	otlp/opentelemetry/proto/metrics/v1/metrics.proto \
+	otlp/opentelemetry/proto/collector/metrics/v1/metrics_service.proto
 
 # ---- zlib compression plugin ----
 if WITH_ZLIB
@@ -752,6 +778,25 @@ t_test_prometheus_poll_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-gr
 if WITH_ZLIB
 t_test_prometheus_poll_CPPFLAGS += -DPROM_TEST_ZLIB=1
 t_test_prometheus_poll_LDADD += libprotobuf-c-grpc-zlib.la
+endif
+endif
+# OTLP exporter (protobuf-c 1.5.3)
+if PBC_FEATURES
+if BUILD_UV_TESTS
+check_PROGRAMS += t/test-otlp-uv
+TESTS += t/test-otlp-uv
+t_test_otlp_uv_SOURCES = t/otlp.c t/loop-backend-uv.c
+nodist_t_test_otlp_uv_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_otlp_uv_CPPFLAGS = $(AM_CPPFLAGS) $(LIBUV_CFLAGS) -I$(srcdir)/t -I$(srcdir)/otlp -I$(builddir)/examples
+t_test_otlp_uv_LDADD = libprotobuf-c-grpc-otlp.la libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc-uv.la libprotobuf-c-grpc.la $(LIBUV_LIBS) $(PROTOBUF_C_LIBS)
+endif
+if BUILD_POLL_TESTS
+check_PROGRAMS += t/test-otlp-poll
+TESTS += t/test-otlp-poll
+t_test_otlp_poll_SOURCES = t/otlp.c t/loop-backend-poll.c
+nodist_t_test_otlp_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_otlp_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(srcdir)/otlp -I$(builddir)/examples
+t_test_otlp_poll_LDADD = libprotobuf-c-grpc-otlp.la libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 endif
 endif
 if BUILD_GLIB_TESTS

@@ -160,6 +160,44 @@ by status, so a method has one set of 42 and two of 15 buckets for each status
 that has happened. Setting both styles writes both families, which is how to
 move dashboards over; the connection counters are there in either.
 
+### Pushing to an OpenTelemetry collector (OTLP)
+
+`libprotobuf-c-grpc-otlp` (`protobuf-c-grpc-otlp.h`) sends those same A66
+metrics over OTLP/gRPC to an OpenTelemetry Collector (or Grafana Alloy, or a
+vendor's endpoint), instead of waiting to be scraped:
+
+    po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;       /* the registry */
+    ...
+    ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+    co.host = "collector.example.com";  co.io = io;                /* port 4317 if 0 */
+    ProtobufCGrpcOtlpOptions oo = PROTOBUF_C_GRPC_OTLP_OPTIONS_INIT;
+    oo.registry = prom;  oo.client = &co;  oo.service_name = "my-service";
+    ProtobufCGrpcOtlpExporter *ex = protobuf_c_grpc_otlp_exporter_new(&oo);
+
+It exports every `interval_ms` (60 s by default, OpenTelemetry's), on the loop
+of the I/O system in `co`, with the library's own client, so `co` takes TLS
+(`secure_transport`), call `credentials` and `compressors` like any client; the
+resource has `service.name` (`service_name`, else `unknown_service`) and the
+`resource_attributes` you give; `headers` go with every export (an API key).
+The temporality is cumulative, so an export that is lost, or skipped because
+the last one is still going, costs nothing: the next one has it all. The
+metrics are those listed above, with OpenTelemetry's own names (`grpc.server.call.duration`,
+unit `s`), as `Sum` and `Histogram` data points with the attributes `grpc.method`,
+`grpc.status` and, for a client, `grpc.target`.
+
+`protobuf_c_grpc_otlp_exporter_flush(ex, done, data)` exports now, and tells
+when the collector has answered: for a last export at shutdown, free the
+exporter in `done`. `protobuf_c_grpc_otlp_exporter_get_stats()` counts the exports
+that succeeded and failed, those skipped, and the data points that a collector
+rejected (a partial success); `on_export` is told of each. It was checked
+against the OpenTelemetry Collector (v0.167), which parsed everything, with and
+without gzip.
+
+It needs protobuf-c 1.5.3 (the OTLP protos have proto3 `optional`, which
+protoc-gen-c 1.5.2 cannot make code for), and the OTLP protos are in `otlp/`.
+Another exporter can read the same metrics, as values, with
+`protobuf_c_grpc_prometheus_visit_otel()`.
+
 The registry may be shared by several servers and clients, which add up, and
 must outlive them. The snapshots (`protobuf_c_grpc_server_get_stats()`) go on
 working, with timings: the factory wraps the stock timed one. The counters

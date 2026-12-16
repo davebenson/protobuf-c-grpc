@@ -538,6 +538,30 @@ install(TARGETS protobuf-c-grpc-prometheus
 install(FILES protobuf-c-grpc/protobuf-c-grpc-prometheus.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
 grpc_pc(protobuf-c-grpc-prometheus)
+# the OTLP exporter: needs protobuf-c 1.5.3 (the OTLP protos have proto3 `optional`)
+if(PROTOBUF_C_HAS_FEATURES)
+  set(OTLP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/otlp/opentelemetry/proto)
+  add_library(protobuf-c-grpc-otlp otlp/protobuf-c-grpc-otlp.c
+    ${OTLP_DIR}/common/v1/common.pb-c.c ${OTLP_DIR}/resource/v1/resource.pb-c.c
+    ${OTLP_DIR}/metrics/v1/metrics.pb-c.c
+    ${OTLP_DIR}/collector/metrics/v1/metrics_service.pb-c.c
+    ${OTLP_DIR}/collector/metrics/v1/metrics_service.svc.pb-c.c)
+  target_include_directories(protobuf-c-grpc-otlp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_include_directories(protobuf-c-grpc-otlp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/otlp)
+  target_link_libraries(protobuf-c-grpc-otlp PUBLIC protobuf-c-grpc-prometheus protobuf-c-grpc)
+  target_compile_options(protobuf-c-grpc-otlp PRIVATE -Wall -Wextra)
+  set_source_files_properties(
+    ${OTLP_DIR}/collector/metrics/v1/metrics_service.svc.pb-c.c PROPERTIES
+    COMPILE_OPTIONS "-Wno-unused-parameter;-Wno-missing-field-initializers")
+  set_target_properties(protobuf-c-grpc-otlp PROPERTIES
+    VERSION ${PROJECT_VERSION} SOVERSION 0)
+  install(TARGETS protobuf-c-grpc-otlp
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES protobuf-c-grpc/protobuf-c-grpc-otlp.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+  grpc_pc(protobuf-c-grpc-otlp)
+endif()
 if(OPENSSL_FOUND)
   add_library(protobuf-c-grpc-openssl openssl/protobuf-c-grpc-openssl.c)
   target_link_libraries(protobuf-c-grpc-openssl PUBLIC protobuf-c-grpc
@@ -1190,6 +1214,18 @@ if(BUILD_TESTS)
     endif()
     add_test(NAME prometheus-${backend} COMMAND test-prometheus-${backend})
     set_tests_properties(prometheus-${backend} PROPERTIES TIMEOUT 60)
+
+    if(TARGET protobuf-c-grpc-otlp)
+      add_executable(test-otlp-${backend} t/otlp.c
+        t/loop-backend-${backend}.c
+        ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+      target_include_directories(test-otlp-${backend} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/otlp
+        ${CMAKE_CURRENT_BINARY_DIR}/examples)
+      target_link_libraries(test-otlp-${backend} protobuf-c-grpc-otlp protobuf-c-grpc-${lib})
+      add_test(NAME otlp-${backend} COMMAND test-otlp-${backend})
+      set_tests_properties(otlp-${backend} PROPERTIES TIMEOUT 60)
+    endif()
 
     add_executable(test-client-${backend} t/client.c
       t/loop-backend-${backend}.c

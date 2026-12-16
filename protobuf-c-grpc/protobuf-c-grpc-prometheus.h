@@ -136,6 +136,55 @@ ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_prometheus_factory(
  */
 char *protobuf_c_grpc_prometheus_render(ProtobufCGrpcPrometheus *prom);
 
+/* ------------------------------------------------------------------ */
+/* The metrics as values, for other exporters (see protobuf-c-grpc-otlp.h) */
+
+/** An attribute of a data point: gRPC's, as OpenTelemetry names them (`grpc.method`). */
+typedef struct ProtobufCGrpcMetricLabel {
+	const char *name;
+	const char *value;
+} ProtobufCGrpcMetricLabel;
+
+/**
+ * Receives the metrics of the GRPC_OTEL style (gRFC A66; the registry must
+ * have that style) as OpenTelemetry has them: dotted names, units, and the
+ * data points of each metric together, after its `begin`. The strings are valid
+ * during the call only, and the functions must not call the registry.
+ */
+typedef struct ProtobufCGrpcMetricVisitor {
+	void *data;
+	/**
+	 * A metric begins: `name` ("grpc.server.call.duration"), its `unit` ("s",
+	 * "By", "{call}", "{attempt}") and `description`; `histogram` says which
+	 * of `counter` and `histogram` follow, until the next `begin`.
+	 */
+	void (*begin)(void *data, const char *name, const char *unit,
+		      const char *description, int histogram);
+	/** A data point of a monotonic counter (cumulative). */
+	void (*counter)(void *data, const ProtobufCGrpcMetricLabel *labels,
+			size_t n_labels, uint64_t value);
+	/**
+	 * A data point of a histogram (cumulative): `counts[i]` is the number of
+	 * observations that are over `bounds[i - 1]` and at most `bounds[i]`, for
+	 * `i` up to `n_bounds`, the last being what is over the last bound.
+	 */
+	void (*histogram)(void *data, const ProtobufCGrpcMetricLabel *labels,
+			  size_t n_labels, const double *bounds, size_t n_bounds,
+			  const uint64_t *counts, uint64_t count, double sum);
+} ProtobufCGrpcMetricVisitor;
+
+/** Walk the metrics of the GRPC_OTEL style (server's, then client's). Returns
+ *  0, or -1 if the registry does not have that style or memory is short. */
+int protobuf_c_grpc_prometheus_visit_otel(ProtobufCGrpcPrometheus *prom,
+					  const ProtobufCGrpcMetricVisitor *visitor);
+
+/** The styles that the registry was made with (bits of ProtobufCGrpcPrometheusStyle). */
+unsigned protobuf_c_grpc_prometheus_styles(const ProtobufCGrpcPrometheus *prom);
+
+/** When the registry was made, in nanoseconds since 1970: the start of its
+ *  cumulative counters. */
+uint64_t protobuf_c_grpc_prometheus_start_time_unix_nano(const ProtobufCGrpcPrometheus *prom);
+
 /** The HTTP endpoint that serves the metrics. */
 typedef struct ProtobufCGrpcPrometheusEndpoint ProtobufCGrpcPrometheusEndpoint;
 

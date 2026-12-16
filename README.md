@@ -275,7 +275,9 @@ code, with a latency histogram, in the names of go-grpc-prometheus, and serves
     protobuf_c_grpc_prometheus_listen(prom, so.io, "127.0.0.1", 9100, NULL);
 
 (`po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL` writes the names of
-gRPC's own OpenTelemetry metrics, gRFC A66, as grpc-go and grpc-java do.)
+gRPC's own OpenTelemetry metrics, gRFC A66, as grpc-go and grpc-java do, and
+`libprotobuf-c-grpc-otlp` pushes those to an OpenTelemetry Collector over
+OTLP/gRPC: `protobuf_c_grpc_otlp_exporter_new()`.)
 
 See [METRICS.md](METRICS.md).
 

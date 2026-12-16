@@ -151,10 +151,13 @@ how people will first meet it.
   for servers and clients, with an HTTP `/metrics` endpoint.
 - [x] gRPC's OpenTelemetry metric names (gRFC A66), in the Prometheus plugin
   (`styles`); not OpenTelemetry's older `rpc.server.duration` family.
-- [ ] An OTLP exporter for the same data (push to a collector, with the client of
-  this library and the OTLP protos), and the A66 attributes `grpc.lb.*`,
-  `grpc.disconnect_error` and the per-channel metrics (A78, A94) that need a load
-  balancer.
+- [x] An OTLP/gRPC exporter for the A66 metrics (`protobuf-c-grpc-otlp.h`,
+  `METRICS.md`), checked against the OpenTelemetry Collector.
+- [ ] OTLP, more: OTLP/HTTP (protobuf over HTTP/1.1); retry with backoff on
+  UNAVAILABLE (cumulative data makes it matter little); the go-grpc-prometheus
+  style's metrics as well; logs and traces (see Tracing); the A66 attributes
+  `grpc.lb.*`, `grpc.disconnect_error` and the per-channel metrics (A78, A94) that
+  need a load balancer.
 - [ ] Prometheus, more: TLS and Basic auth for the endpoint; keep-alive
   connections and gzip in the endpoint; in-flight gauges; exemplars (trace ids,
   with Tracing); the message sizes in the stock snapshots too (the stats

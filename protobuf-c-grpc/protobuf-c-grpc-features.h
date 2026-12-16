@@ -15,7 +15,8 @@
  *    proto3 with the labels as they are;
  *  - the registry (protobuf-c-registry.h), which makes descriptors from the
  *    features, is not built, and neither are the manifests, the reflection
- *    client and what builds on them (the grpcurl-clone example).
+ *    client and what builds on them (the grpcurl-clone example), and neither is
+ *    the OTLP exporter (protobuf-c-grpc-otlp.h: its protos need proto3 `optional`).
  *
  * Code that must work with both tests these macros, which are 1 or 0.
  */

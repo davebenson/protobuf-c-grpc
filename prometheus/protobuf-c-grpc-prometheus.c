@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc-prometheus.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-svc.h"
@@ -83,6 +84,7 @@ struct ProtobufCGrpcPrometheus {
 	double *size_bounds;
 	size_t n_size_bounds;
 	unsigned styles;
+	uint64_t start_unix_ns;		/* of the registry */
 	double *otel_lat, *otel_size;
 	size_t n_otel_lat, n_otel_size;
 	Role role[2];
@@ -295,6 +297,12 @@ protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 	}
 	p->n_bounds = n;
 	p->n_size_bounds = sn;
+	{
+		struct timespec ts;
+
+		clock_gettime(CLOCK_REALTIME, &ts);
+		p->start_unix_ns = (uint64_t) ts.tv_sec * 1000000000u + (uint64_t) ts.tv_nsec;
+	}
 	return p;
 }
 
@@ -932,107 +940,102 @@ static const char *const family_suffix[N_FAMILIES] = {
 	"msg_received_wire_bytes_total", "msg_sent_wire_bytes_total"
 };
 
-/* ---- gRFC A66 families, named as OpenTelemetry's Prometheus exporter does ---- */
-
-/* NAME SUFFIX{grpc_method="..",[grpc_target="..",][grpc_status=".."  (not closed) */
-static void
-otel_head(Buf *b, const char *name, const char *suffix, const OtelEntry *e,
-	  unsigned method, int with_target, const char *status)
-{
-	const char *mname = e->svc->methods[method].name;
-
-	buf_str(b, name);
-	buf_str(b, suffix);
-	buf_str(b, "{grpc_method=\"");
-	buf_label_value(b, e->svc->name != NULL ? e->svc->name : "");
-	buf_str(b, "/");
-	buf_label_value(b, mname != NULL ? mname : "");
-	buf_str(b, "\"");
-	if (with_target) {
-		buf_str(b, ",grpc_target=\"");
-		buf_label_value(b, e->target);
-		buf_str(b, "\"");
-	}
-	if (status != NULL) {
-		buf_str(b, ",grpc_status=\"");
-		buf_str(b, status);
-		buf_str(b, "\"");
-	}
-}
+/* ---- gRFC A66: the metrics as values, in OpenTelemetry's terms ---- */
 
 typedef enum { O_STARTED, O_DURATION, O_SENT, O_RCVD, O_CALL_DURATION } OtelFamily;
 
-static void
-render_otel(Buf *b, ProtobufCGrpcPrometheus *p, int which)
+/* every data point of the A66 families of a role, family by family */
+static int
+visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetricVisitor *v)
 {
 	Role *role = &p->role[which];
 	int client = which == ROLE_CLIENT;
-	/* the families of a server, then of a client, in this order of kinds */
 	static const OtelFamily server_order[] = { O_STARTED, O_SENT, O_RCVD, O_DURATION };
 	static const OtelFamily client_order[] = { O_STARTED, O_DURATION, O_SENT, O_RCVD,
 						   O_CALL_DURATION };
 	const OtelFamily *order = client ? client_order : server_order;
 	size_t n_order = client ? sizeof client_order / sizeof client_order[0]
 				: sizeof server_order / sizeof server_order[0];
-	size_t k;
+	uint64_t *counts;
+	size_t k, max_counts = p->n_otel_lat > p->n_otel_size ? p->n_otel_lat : p->n_otel_size;
 
+	counts = malloc((max_counts + 1) * sizeof(*counts));
+	if (counts == NULL)
+		return -1;
 	for (k = 0; k < n_order; k++) {
 		OtelFamily f = order[k];
-		const char *name, *help;
+		const char *name, *unit, *help;
 		OtelEntry *e;
 
 		switch (f) {
 		case O_STARTED:
-			name = client ? "grpc_client_attempt_started_total" : "grpc_server_call_started_total";
+			name = client ? "grpc.client.attempt.started" : "grpc.server.call.started";
+			unit = client ? "{attempt}" : "{call}";
 			help = client ? "The total number of RPC attempts started, including those that have not completed."
 				      : "The total number of RPCs started, including those that have not completed.";
 			break;
 		case O_DURATION:
-			name = client ? "grpc_client_attempt_duration_seconds" : "grpc_server_call_duration_seconds";
+			name = client ? "grpc.client.attempt.duration" : "grpc.server.call.duration";
+			unit = "s";
 			help = client ? "End-to-end time taken to complete an RPC attempt including the time it takes to pick a subchannel."
 				      : "End2end time taken to complete an RPC from the server transport's perspective.";
 			break;
 		case O_SENT:
-			name = client ? "grpc_client_attempt_sent_total_compressed_message_size_bytes"
-				      : "grpc_server_call_sent_total_compressed_message_size_bytes";
+			name = client ? "grpc.client.attempt.sent_total_compressed_message_size"
+				      : "grpc.server.call.sent_total_compressed_message_size";
+			unit = "By";
 			help = client ? "Total bytes (compressed but not encrypted) sent across all request messages (metadata excluded) per RPC attempt; does not include grpc or transport framing bytes."
 				      : "Total bytes (compressed but not encrypted) sent across all response messages (metadata excluded) per RPC; does not include grpc or transport framing bytes.";
 			break;
 		case O_RCVD:
-			name = client ? "grpc_client_attempt_rcvd_total_compressed_message_size_bytes"
-				      : "grpc_server_call_rcvd_total_compressed_message_size_bytes";
+			name = client ? "grpc.client.attempt.rcvd_total_compressed_message_size"
+				      : "grpc.server.call.rcvd_total_compressed_message_size";
+			unit = "By";
 			help = client ? "Total bytes (compressed but not encrypted) received across all response messages (metadata excluded) per RPC attempt; does not include grpc or transport framing bytes."
 				      : "Total bytes (compressed but not encrypted) received across all request messages (metadata excluded) per RPC; does not include grpc or transport framing bytes.";
 			break;
 		default:
-			name = "grpc_client_call_duration_seconds";
+			name = "grpc.client.call.duration";
+			unit = "s";
 			help = "End-to-end time the gRPC library takes to complete an RPC from the application's perspective.";
 			break;
 		}
-		family(b, name, f == O_STARTED ? "counter" : "histogram", help);
+		v->begin(v->data, name, unit, help, f != O_STARTED);
 		for (e = role->ohead; e != NULL; e = e->next) {
 			unsigned i, code;
+			char method[300];
 
 			for (i = 0; i < e->svc->n_methods; i++) {
 				OtelMethod *om = &e->methods[i];
+				ProtobufCGrpcMetricLabel labels[3];
+				size_t n_labels = 0;
 
+				snprintf(method, sizeof method, "%s/%s",
+					 e->svc->name != NULL ? e->svc->name : "",
+					 e->svc->methods[i].name != NULL ? e->svc->methods[i].name : "");
+				labels[n_labels].name = "grpc.method";
+				labels[n_labels++].value = method;
+				if (client) {
+					labels[n_labels].name = "grpc.target";
+					labels[n_labels++].value = e->target;
+				}
 				if (f == O_STARTED) {
-					otel_head(b, name, "", e, i, client, NULL);
-					buf_printf(b, "} %llu\n", (unsigned long long) load(&om->started));
+					v->counter(v->data, labels, n_labels, load(&om->started));
 					continue;
 				}
 				for (code = 0; code < N_CODES; code++) {
 					OtelStatus *s = atomic_load_explicit(&om->status[code],
 									     memory_order_acquire);
-					const char *status = protobuf_c_grpc_status_name((ProtobufCErrorCode) code);
 					const double *bounds;
 					size_t nb, kk;
 					const Counter *buckets;
-					uint64_t count, cum = 0;
+					uint64_t count;
 					double sum;
 
 					if (s == NULL)
 						continue;
+					labels[n_labels].name = "grpc.status";
+					labels[n_labels].value = protobuf_c_grpc_status_name((ProtobufCErrorCode) code);
 					if (f == O_DURATION || f == O_CALL_DURATION) {
 						bounds = p->otel_lat;
 						nb = p->n_otel_lat;
@@ -1046,27 +1049,138 @@ render_otel(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 						count = load(f == O_SENT ? &s->sent_count : &s->rcvd_count);
 						sum = (double) load(f == O_SENT ? &s->sent_sum : &s->rcvd_sum);
 					}
-					for (kk = 0; kk <= nb; kk++) {
-						cum += load(&buckets[kk]);
-						otel_head(b, name, "_bucket", e, i, client, status);
-						if (kk < nb) {
-							char le[40];
-
-							fmt_double(le, sizeof le, bounds[kk]);
-							buf_printf(b, ",le=\"%s\"} %llu\n", le,
-								   (unsigned long long) cum);
-						} else
-							buf_printf(b, ",le=\"+Inf\"} %llu\n",
-								   (unsigned long long) cum);
-					}
-					otel_head(b, name, "_sum", e, i, client, status);
-					buf_printf(b, "} %.9g\n", sum);
-					otel_head(b, name, "_count", e, i, client, status);
-					buf_printf(b, "} %llu\n", (unsigned long long) count);
+					for (kk = 0; kk <= nb; kk++)
+						counts[kk] = load(&buckets[kk]);
+					v->histogram(v->data, labels, n_labels + 1, bounds, nb, counts,
+						     count, sum);
 				}
 			}
 		}
 	}
+	free(counts);
+	return 0;
+}
+
+int
+protobuf_c_grpc_prometheus_visit_otel(ProtobufCGrpcPrometheus *p,
+				      const ProtobufCGrpcMetricVisitor *v)
+{
+	int rv;
+
+	if (!STYLE_OTEL)
+		return -1;
+	pthread_mutex_lock(&p->mu);
+	rv = visit_otel_role(p, ROLE_SERVER, v);
+	if (rv == 0)
+		rv = visit_otel_role(p, ROLE_CLIENT, v);
+	pthread_mutex_unlock(&p->mu);
+	return rv;
+}
+
+unsigned
+protobuf_c_grpc_prometheus_styles(const ProtobufCGrpcPrometheus *p)
+{
+	return p->styles;
+}
+
+uint64_t
+protobuf_c_grpc_prometheus_start_time_unix_nano(const ProtobufCGrpcPrometheus *p)
+{
+	return p->start_unix_ns;
+}
+
+/* The text format of those: a visitor that writes it, as OpenTelemetry's
+ * Prometheus exporter would (dots to underscores; the unit as a suffix; _total
+ * for counters). */
+typedef struct {
+	Buf *b;
+	char name[160];
+	int histogram;
+} TextSink;
+
+static void
+sink_begin(void *data, const char *name, const char *unit, const char *help, int histogram)
+{
+	TextSink *s = data;
+	size_t n = 0;
+
+	for (; *name != 0 && n < sizeof s->name - 24; name++)
+		s->name[n++] = *name == '.' ? '_' : *name;
+	s->name[n] = 0;
+	if (strcmp(unit, "s") == 0)
+		strcat(s->name, "_seconds");
+	else if (strcmp(unit, "By") == 0)
+		strcat(s->name, "_bytes");
+	if (!histogram)
+		strcat(s->name, "_total");
+	s->histogram = histogram;
+	family(s->b, s->name, histogram ? "histogram" : "counter", help);
+}
+
+/* NAME SUFFIX{label="value",...  (not closed) */
+static void
+sink_head(TextSink *s, const char *suffix, const ProtobufCGrpcMetricLabel *labels, size_t n)
+{
+	size_t i;
+
+	buf_str(s->b, s->name);
+	buf_str(s->b, suffix);
+	for (i = 0; i < n; i++) {
+		const char *c;
+
+		buf_str(s->b, i == 0 ? "{" : ",");
+		for (c = labels[i].name; *c != 0; c++)
+			buf_put(s->b, *c == '.' ? "_" : c, 1);
+		buf_str(s->b, "=\"");
+		buf_label_value(s->b, labels[i].value);
+		buf_str(s->b, "\"");
+	}
+}
+
+static void
+sink_counter(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n, uint64_t value)
+{
+	TextSink *s = data;
+
+	sink_head(s, "", labels, n);
+	buf_printf(s->b, "} %llu\n", (unsigned long long) value);
+}
+
+static void
+sink_histogram(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n,
+	       const double *bounds, size_t n_bounds, const uint64_t *counts,
+	       uint64_t count, double sum)
+{
+	TextSink *s = data;
+	uint64_t cum = 0;
+	size_t k;
+
+	for (k = 0; k <= n_bounds; k++) {
+		cum += counts[k];
+		sink_head(s, "_bucket", labels, n);
+		if (k < n_bounds) {
+			char le[40];
+
+			fmt_double(le, sizeof le, bounds[k]);
+			buf_printf(s->b, ",le=\"%s\"} %llu\n", le, (unsigned long long) cum);
+		} else {
+			buf_printf(s->b, ",le=\"+Inf\"} %llu\n", (unsigned long long) cum);
+		}
+	}
+	sink_head(s, "_sum", labels, n);
+	buf_printf(s->b, "} %.9g\n", sum);
+	sink_head(s, "_count", labels, n);
+	buf_printf(s->b, "} %llu\n", (unsigned long long) count);
+}
+
+static void
+render_otel(Buf *b, ProtobufCGrpcPrometheus *p, int which)
+{
+	TextSink sink = { .b = b };
+	ProtobufCGrpcMetricVisitor v = { &sink, sink_begin, sink_counter, sink_histogram };
+
+	if (visit_otel_role(p, which, &v) != 0)
+		b->oom = 1;
 }
 
 static void
