@@ -539,6 +539,9 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 		free(server);
 		return NULL;
 	}
+	server->obs.get_tracer = o.get_optional_tracer;
+	server->obs.release_tracer = o.release_tracer;
+	server->obs.tracer_data = o.tracer_data;
 	for (i = 0; i < o.n_services; i++) {
 		if (protobuf_c_grpc_server_add_service(server, o.services[i]) != 0) {
 			protobuf_c_grpc__server_free_registry(server);

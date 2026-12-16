@@ -16,7 +16,8 @@ protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind)
 	static const char *const names[PROTOBUF_C_GRPC_EVENT_N_KINDS] = {
 		"conn_opened", "conn_closed", "connect_failed", "goaway", "keepalive",
 		"drain", "protocol_error", "call_started", "call_ended", "call_rejected",
-		"stream_reset", "message_received", "message_sent", "message_error"
+		"stream_reset", "message_received", "message_sent", "message_error",
+		"call_headers"
 	};
 
 	return (unsigned) kind < PROTOBUF_C_GRPC_EVENT_N_KINDS ? names[kind] : "?";

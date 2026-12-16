@@ -1241,6 +1241,16 @@ if(BUILD_TESTS)
     add_test(NAME log-${backend} COMMAND test-log-${backend})
     set_tests_properties(log-${backend} PROPERTIES TIMEOUT 60)
 
+    add_executable(test-trace-${backend} t/trace.c
+      t/loop-backend-${backend}.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+    target_include_directories(test-trace-${backend} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t
+      ${CMAKE_CURRENT_BINARY_DIR}/examples)
+    target_link_libraries(test-trace-${backend} protobuf-c-grpc-${lib})
+    add_test(NAME trace-${backend} COMMAND test-trace-${backend})
+    set_tests_properties(trace-${backend} PROPERTIES TIMEOUT 60)
+
     add_executable(test-client-${backend} t/client.c
       t/loop-backend-${backend}.c
       ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)

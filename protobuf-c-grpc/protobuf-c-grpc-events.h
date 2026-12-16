@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "protobuf-c-grpc-auth.h"
 #include "protobuf-c-grpc-error.h"
 #include "protobuf-c-grpc-svc.h"
 
@@ -85,6 +86,11 @@ typedef enum ProtobufCGrpcEventKind {
 	 *  parse, in an encoding that is not known. `status` and `message` are what
 	 *  the call fails with. */
 	PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR,
+	/** The headers of a call's response arrived (a client) or are being sent (a
+	 *  server): `message` is "initial" or "trailers", `headers` the metadata of
+	 *  them (not the `:status`, `grpc-status` or `grpc-message`, which are
+	 *  `call_ended`'s). A server tells only those that its handler set. */
+	PROTOBUF_C_GRPC_EVENT_CALL_HEADERS,
 
 	PROTOBUF_C_GRPC_EVENT_N_KINDS
 } ProtobufCGrpcEventKind;
@@ -129,6 +135,12 @@ typedef struct ProtobufCGrpcEvent {
 	int64_t stream_id;
 	/** The TLS identity of the peer (a certificate's name), if known. */
 	const char *peer;
+	/** For CALL_STARTED, the request's headers (a server's: as received, those of
+	 *  gRPC's own included; a client's: those that the caller gave), and for
+	 *  CALL_HEADERS the response's. Only if there is a `get_optional_tracer` or an
+	 *  observer of CALL_STARTED, or of CALL_HEADERS, for them; else NULL. */
+	const ProtobufCGrpcHeader *headers;
+	size_t n_headers;
 	/** The method of a call: `service->methods[method_index]`. */
 	const ProtobufCSvcDescriptor *service;
 	unsigned method_index;
@@ -155,6 +167,39 @@ typedef struct ProtobufCGrpcEvent {
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;
+
+/**
+ * What a call is, when `get_optional_tracer` is asked whether to trace it.
+ */
+typedef struct ProtobufCGrpcCallInfo {
+	/** sizeof(ProtobufCGrpcCallInfo) as the library has it. */
+	size_t struct_size;
+	int is_server;
+	uint64_t conn_id;
+	/** The HTTP/2 stream (-1 on a client: it has none yet). */
+	int64_t stream_id;
+	/** The method: `service->methods[method_index]`. */
+	const ProtobufCSvcDescriptor *service;
+	unsigned method_index;
+	/**
+	 * The request's HTTP headers (names in lower case; for a server, as they
+	 * arrived, without the pseudo-headers (`:path` and the like), at most
+	 * ProtobufCGrpcServerOptions::max_request_header_bytes of them; for a client,
+	 * those that the caller gave). Valid during the callback only.
+	 */
+	const ProtobufCGrpcHeader *request_headers;
+	size_t n_request_headers;
+	/** The TLS identity of the peer, if there is one. */
+	const char *peer;
+} ProtobufCGrpcCallInfo;
+
+/**
+ * Whether to trace a call, and with what: asked once for every call (see
+ * ProtobufCGrpcServerOptions::get_optional_tracer). Returns the observer that is
+ * to hear of this call and of no other, or NULL not to trace it.
+ */
+typedef ProtobufCGrpcObserver *(*ProtobufCGrpcGetTracerFn)(
+	void *data, const ProtobufCGrpcCallInfo *call);
 
 /**
  * Something that is told of events. Fill in `interest` and `event` (and the

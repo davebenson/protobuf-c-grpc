@@ -172,13 +172,17 @@ how people will first meet it.
   connections and gzip in the endpoint; in-flight gauges; exemplars (trace ids,
   with Tracing); the message sizes in the stock snapshots too (the stats
   updater has the hooks; `ProtobufCGrpcStats` has no bytes yet).
-- [ ] **Tracing**: carry `traceparent` (W3C) and `grpc-trace-bin` through the
-  metadata (headers are there now), a helper to continue a trace in a handler and
-  in the calls it makes, and an OTLP/gRPC exporter as an example client (a real
-  service to call: Jaeger, Tempo, the OpenTelemetry collector).
-- [ ] **A log hook** (as [rk-grpc](https://github.com/rookie-ninja/rk-grpc) logs
-  every call): one function for server and client, with the method, status,
-  duration and peer.
+- [x] **Tracing** as a log of chosen calls: `get_optional_tracer` (server and
+  client options) is asked for every call, with its request headers, which
+  observer is to hear of it and of nothing else (`EVENTS.md`); `call_headers`
+  events for the response's headers and trailers.
+- [ ] **Distributed tracing**: spans. Carry `traceparent` (W3C) and
+  `grpc-trace-bin` from a request into the calls a handler makes (a helper that
+  continues a trace, given the handler's call), spans for calls as an observer
+  (`call_started` and `call_ended` are the start and end of one), and an OTLP/gRPC
+  export of them with the exporter that is there for metrics.
+- [x] **A log hook** (as [rk-grpc](https://github.com/rookie-ninja/rk-grpc) logs
+  every call): the log sink, for servers and clients (`protobuf-c-grpc-log.h`).
 - [ ] **Interceptors**
   ([go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware)'s
   logging, auth, retry, rate limit, recovery, validation): a real interceptor

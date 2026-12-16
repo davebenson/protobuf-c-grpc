@@ -299,7 +299,9 @@ one. With no observer for a kind of event, an event site costs a bit test.
     ProtobufCGrpcObserver *log = protobuf_c_grpc_log_observer_new(&lo);  /* to stderr */
     so.observers = &log;  so.n_observers = 1;
 
-See [EVENTS.md](EVENTS.md).
+A callback of the options (`get_optional_tracer`) can pick calls to *trace*, by
+their request headers: those, and only those, tell one more observer every event,
+messages and response headers included. See [EVENTS.md](EVENTS.md).
 
 ## Calls, errors and streaming
 

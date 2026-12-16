@@ -553,9 +553,10 @@ test_limits_and_format(void)
 {
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcObserver *many[PROTOBUF_C_GRPC_MAX_OBSERVERS + 1];
-	ProtobufCGrpcEvent ev = { sizeof ev, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
-				  PROTOBUF_C_GRPC_LOG_INFO, 1, 7, 3, NULL, NULL, 0, NULL,
-				  PROTOBUF_C_ERROR_OK, "a \"quoted\"\nmessage" };
+	ProtobufCGrpcEvent ev = { .struct_size = sizeof ev, .kind = PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
+				  .level = PROTOBUF_C_GRPC_LOG_INFO, .is_server = 1, .conn_id = 7,
+				  .stream_id = 3, .status = PROTOBUF_C_ERROR_OK,
+				  .message = "a \"quoted\"\nmessage" };
 	char small[16], big[512];
 	size_t need;
 	int i;

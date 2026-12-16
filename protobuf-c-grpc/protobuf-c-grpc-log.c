@@ -146,6 +146,47 @@ field_dur(Fields *f, uint64_t ns)
 		out_printf(f->o, "%.1fus", (double) ns / 1e3);
 }
 
+/* Headers that carry credentials: their values are not written. */
+static int
+header_is_secret(const char *name)
+{
+	static const char *const secret[] = {
+		"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof secret / sizeof secret[0]; i++)
+		if (strcmp(name, secret[i]) == 0)
+			return 1;
+	return 0;
+}
+
+static void
+field_headers(Fields *f, const ProtobufCGrpcHeader *h, size_t n)
+{
+	size_t i;
+
+	if (f->json) {
+		field_key(f, "headers");
+		out_put(f->o, "[", 1);
+		for (i = 0; i < n; i++) {
+			out_str(f->o, i == 0 ? "[" : ",[");
+			out_quoted(f->o, h[i].name);
+			out_put(f->o, ",", 1);
+			out_quoted(f->o, header_is_secret(h[i].name) ? "<redacted>" : h[i].value);
+			out_put(f->o, "]", 1);
+		}
+		out_put(f->o, "]", 1);
+		return;
+	}
+	for (i = 0; i < n; i++) {
+		char key[200];
+
+		snprintf(key, sizeof key, "h.%.190s", h[i].name);
+		field_str(f, key, header_is_secret(h[i].name) ? "<redacted>" : h[i].value);
+	}
+}
+
 static size_t
 format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *buf, size_t size)
 {
@@ -179,6 +220,8 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *
 	}
 	if (ev->path != NULL)
 		field_str(&f, "path", ev->path);
+	if (ev->headers != NULL && ev->n_headers > 0)
+		field_headers(&f, ev->headers, ev->n_headers);
 	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_REJECTED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR)

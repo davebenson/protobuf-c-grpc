@@ -312,6 +312,23 @@ struct ProtobufCGrpcServerOptions {
 	 */
 	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	/**
+	 * Tracing: asked once for every call, after the request's headers are in
+	 * (before authentication), whether to trace it. The answer is the observer that
+	 * is to hear of that call only, or NULL: not to trace it. That tracer is
+	 * told of every event of the call that it asks for, whatever level and kinds
+	 * the other observers want (so a log sink with `min_level` DEBUG, given for
+	 * calls that carry a header such as `x-trace: 1`, logs those calls message
+	 * by message and the rest not at all). `call` has the request headers. Without
+	 * this, calls cost nothing for tracing; with it, one call of the function each.
+	 * The tracer is not owned: it must be there until `release_tracer` (or, without
+	 * one, for ever).
+	 */
+	ProtobufCGrpcGetTracerFn get_optional_tracer;
+	/** Optional: told when a call is done with the tracer that it was given (its
+	 *  last event has been delivered), to free one that was made for the call. */
+	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
+	void *tracer_data;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
@@ -459,6 +476,11 @@ typedef struct ProtobufCGrpcClientOptions {
 	size_t n_stats_factories;
 	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	/** As for the server's: whether to trace a call, asked as it is invoked, with
+	 *  the request headers that the caller gave. */
+	ProtobufCGrpcGetTracerFn get_optional_tracer;
+	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
+	void *tracer_data;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \

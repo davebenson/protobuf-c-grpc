@@ -47,6 +47,7 @@ WARN up, a JSON one with everything to a file or a collector.
 | `stream_reset` | RST_STREAM sent or received | `remote`, `http2_error`, `message`, `stream_id` | DEBUG for the peer's CANCEL, else WARN |
 | `message_received`, `message_sent` | each message | `message_bytes` (as protobuf), `wire_bytes` | DEBUG |
 | `message_error` | a message could not be taken: too large, would not decompress, would not parse, an encoding that is not known | `status`, `message` (the reason) | ERROR |
+| `call_headers` | the response's headers (`"initial"`) or trailers (`"trailers"`) came, or are being sent; only for a traced call, or if an observer asks | `headers`, `message` | DEBUG |
 
 A call that an authenticator turns down begins and ends like any other, with
 its status. `conn_id` is a number counted per server or client, from 1, to tell
@@ -95,6 +96,46 @@ NULL. You can count in several ways at once, without one wrapping another:
         protobuf_c_grpc_stats_factory_default_timed(),      /* get_stats() */
         protobuf_c_grpc_prometheus_factory(prom) };
     so.stats_factories = f;  so.n_stats_factories = 2;
+
+## Tracing
+
+A log of every message of every call is too much for a busy server, and a log
+of warnings is too little to see what one call did. Tracing is a log for the
+calls that you choose, chosen by their request headers: give the options a
+callback that is asked, once for every call, whether to trace it, and with what.
+
+    static ProtobufCGrpcObserver *get_optional_tracer(void *data, const ProtobufCGrpcCallInfo *call)
+    {
+        for (size_t i = 0; i < call->n_request_headers; i++)
+            if (strcmp(call->request_headers[i].name, "x-trace") == 0)
+                return (ProtobufCGrpcObserver *) data;    /* a log sink at DEBUG, say */
+        return NULL;                                       /* the rest: not traced */
+    }
+    ...
+    so.get_optional_tracer = get_optional_tracer;  so.tracer_data = debug_log;
+
+The answer is the observer for that call alone (or NULL), so it may be one for
+every call, made for it (`release_tracer` frees it when the call is done with
+it), or the same log sink for all. `call` says who is calling what, with the
+request's HTTP headers: a server's as they arrived (without the pseudo-headers),
+before authentication; a client's as the caller gave them. A W3C `traceparent`
+with its sampled flag set, `grpc-trace-bin`, a header that you add for
+debugging, an `x-request-id` from a gateway: all of them are in the headers.
+
+A traced call tells its tracer every event that the tracer asks for
+(`interest`, `min_level`), whatever the other observers want, so a log sink at
+DEBUG gets each message of the traced calls, and a server whose other observers
+want warnings hears nothing of them. The events are those of the call:
+`call_started` (with the request's headers), `message_received`, `message_sent`,
+`call_headers` (the response's: a server's are those that its handler set, a
+client's as they came, `"initial"` and `"trailers"`; a server's trailers follow
+its `call_ended`), `stream_reset`, `message_error` and `call_ended`. Connection
+events are not of a call, and the tracer does not get them.
+
+Without `get_optional_tracer` tracing costs a pointer test for every call; with
+one, a call of the function. The log sinks do not write the values of
+`authorization`, `proxy-authorization`, `cookie`, `set-cookie` and `x-api-key`
+(`<redacted>`); another observer that writes headers should do the same.
 
 ## Levels
 

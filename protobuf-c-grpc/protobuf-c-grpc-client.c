@@ -180,6 +180,9 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 		free(c);
 		return NULL;
 	}
+	c->obs.get_tracer = o.get_optional_tracer;
+	c->obs.release_tracer = o.release_tracer;
+	c->obs.tracer_data = o.tracer_data;
 	c->home = pthread_self();
 	c->accepting = true;
 	c->host = dup_or_null(o.host);

@@ -164,6 +164,11 @@ struct Call {
 	uint32_t n_msgs_in, n_msgs_out;
 	uint64_t wire_in, wire_out;	/* bytes of messages, as they travelled */
 	const char *err_why;		/* why call_feed() failed (a literal), for the event */
+	/* tracing: the observer that hears of this call only (see get_optional_tracer) */
+	ProtobufCGrpcObserver *tracer;
+	void *tracer_state;
+	void (*tracer_release)(void *, ProtobufCGrpcObserver *);
+	void *tracer_data;
 
 	/* server side */
 	char *path;
@@ -623,24 +628,93 @@ call_event_init(Call *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind kind,
 	ev->method_index = c->method_index;
 }
 
-/* The observers hear of the call from now on, if any wants to. */
+/* Does anybody want an event of this kind and level for the call: an observer
+ * of the server or client, or the call's tracer? */
+static int
+call_wants(const Call *c, ProtobufCGrpcEventKind kind, ProtobufCGrpcLogLevel level)
+{
+	return (c->obs != NULL && OBS_WANTS_AT(c->obs, kind, level)) ||
+	       (c->tracer != NULL && (c->tracer->interest & EV_BIT(kind)) &&
+		level >= c->tracer->min_level);
+}
+
+/* Tell them, as call_wants() said. */
+static void
+call_emit(Call *c, ProtobufCGrpcEvent *ev)
+{
+	if (c->obs != NULL && OBS_WANTS_AT(c->obs, ev->kind, ev->level))
+		protobuf_c_grpc__obs_emit(c->obs, ev, c->obs_state);
+	if (c->tracer != NULL && (c->tracer->interest & EV_BIT(ev->kind)) &&
+	    ev->level >= c->tracer->min_level) {
+		ev->state = &c->tracer_state;
+		c->tracer->event(c->tracer, ev);
+	}
+}
+
+/* The observers hear of the call from now on, if any wants to; and the
+ * program is asked whether to trace it (`hdrs` are the request's headers). */
 static void
 call_count_start(Call *c, ProtobufCGrpcObservers *obs,
-		 const ProtobufCSvcDescriptor *d, unsigned method_index)
+		 const ProtobufCSvcDescriptor *d, unsigned method_index,
+		 const ProtobufCGrpcHeader *hdrs, size_t n_hdrs)
 {
-	if (obs == NULL || !(obs->interest & CALL_EVENT_KINDS))
+	ProtobufCGrpcEvent ev;
+
+	if (obs == NULL)
+		return;
+	if (obs->get_tracer != NULL) {
+		ProtobufCGrpcCallInfo info;
+		ProtobufCGrpcObserver *tracer;
+
+		memset(&info, 0, sizeof info);
+		info.struct_size = sizeof info;
+		info.is_server = c->is_server;
+		info.conn_id = conn_id_of(c->conn);
+		info.stream_id = c->stream_id;
+		info.service = d;
+		info.method_index = method_index;
+		info.request_headers = hdrs;
+		info.n_request_headers = n_hdrs;
+		info.peer = c->conn != NULL ? c->conn->peer : NULL;
+		tracer = obs->get_tracer(obs->tracer_data, &info);
+		if (tracer != NULL && tracer->event != NULL) {
+			c->tracer = tracer;
+			c->tracer_release = obs->release_tracer;
+			c->tracer_data = obs->tracer_data;
+		} else if (tracer != NULL && obs->release_tracer != NULL) {
+			obs->release_tracer(obs->tracer_data, tracer);	/* of no use */
+		}
+	}
+	if (!(obs->interest & CALL_EVENT_KINDS) && c->tracer == NULL)
 		return;
 	c->obs = obs;
 	c->desc = d;
 	c->method_index = method_index;
-	if (obs->wants_duration)
+	if (obs->wants_duration || (c->tracer != NULL && c->tracer->wants_duration))
 		c->start_ns = now_ns();
-	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED)) {
-		ProtobufCGrpcEvent ev;
-
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_STARTED, PROTOBUF_C_GRPC_LOG_DEBUG)) {
 		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_STARTED,
 				PROTOBUF_C_GRPC_LOG_DEBUG);
-		protobuf_c_grpc__obs_emit(obs, &ev, c->obs_state);
+		ev.headers = hdrs;
+		ev.n_headers = n_hdrs;
+		call_emit(c, &ev);
+	}
+}
+
+/* Response headers (a client's, as they came; a server's, as it sends them):
+ * `which` is "initial" or "trailers". */
+static void
+call_note_headers(Call *c, const char *which, const ProtobufCGrpcHeader *h, size_t n)
+{
+	if (n > 0 && call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS, PROTOBUF_C_GRPC_LOG_DEBUG)) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS,
+				PROTOBUF_C_GRPC_LOG_DEBUG);
+		ev.message = which;
+		ev.headers = h;
+		ev.n_headers = n;
+		call_emit(c, &ev);
 	}
 }
 
@@ -675,14 +749,14 @@ count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor 
 static void
 call_message_error(Call *c, int status)
 {
-	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR))) {
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR, PROTOBUF_C_GRPC_LOG_ERROR)) {
 		ProtobufCGrpcEvent ev;
 
 		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR,
 				PROTOBUF_C_GRPC_LOG_ERROR);
 		ev.status = (ProtobufCErrorCode) status;
 		ev.message = c->err_why != NULL ? c->err_why : "bad message";
-		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+		call_emit(c, &ev);
 	}
 }
 
@@ -694,14 +768,14 @@ call_note_received(Call *c, size_t len)
 
 	c->n_msgs_in++;
 	c->wire_in += wire;
-	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED))) {
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED, PROTOBUF_C_GRPC_LOG_DEBUG)) {
 		ProtobufCGrpcEvent ev;
 
 		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED,
 				PROTOBUF_C_GRPC_LOG_DEBUG);
 		ev.message_bytes = len;
 		ev.wire_bytes = wire;
-		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+		call_emit(c, &ev);
 	}
 }
 
@@ -712,8 +786,8 @@ call_mark_done(Call *c, int status, const char *message)
 	c->done = 1;
 	if (c->is_server)
 		server_call_ended(c, status);
-	if (c->obs != NULL && OBS_WANTS_AT(c->obs, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
-					    protobuf_c_grpc__status_level((ProtobufCErrorCode) status))) {
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
+		       protobuf_c_grpc__status_level((ProtobufCErrorCode) status))) {
 		ProtobufCGrpcEvent ev;
 
 		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
@@ -725,7 +799,7 @@ call_mark_done(Call *c, int status, const char *message)
 		ev.n_messages_out = c->n_msgs_out;
 		ev.bytes_in = c->wire_in;
 		ev.bytes_out = c->wire_out;
-		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+		call_emit(c, &ev);
 	}
 }
 
@@ -846,6 +920,8 @@ call_unref(Call *c)
 	if (--c->refs > 0)
 		return;
 	call_unlink(c);
+	if (c->tracer != NULL && c->tracer_release != NULL)
+		c->tracer_release(c->tracer_data, c->tracer);
 	free(c->pend);
 	free(c->infl);
 	free(c->msg);
@@ -1161,14 +1237,14 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 	free(zipped);
 	c->n_msgs_out++;
 	c->wire_out += wire_size;
-	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT))) {
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT, PROTOBUF_C_GRPC_LOG_DEBUG)) {
 		ProtobufCGrpcEvent ev;
 
 		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT,
 				PROTOBUF_C_GRPC_LOG_DEBUG);
 		ev.message_bytes = size;
 		ev.wire_bytes = wire_size;
-		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+		call_emit(c, &ev);
 	}
 	if (c->stream_id >= 0)		/* else not submitted yet: it is sent then */
 		nghttp2_conn_resume_stream(ng_out(c->conn), c->stream_id);
@@ -1431,6 +1507,7 @@ server_send_initial(Call *c)
 		return;
 	server_decide_compression(c);
 	server_take_meta(c, true, false, &init, &n_init, &trailers, &n_trailers);
+	call_note_headers(c, "initial", init, n_init);
 	if (n_init + 5 > sizeof small / sizeof small[0]) {
 		nva = malloc((n_init + 5) * sizeof *nva);
 		if (nva == NULL) {	/* send what is ours */
@@ -1586,6 +1663,8 @@ server_finish(Call *c, int status, const char *message)
 	trailers_only = !c->replied;
 	server_take_meta(c, trailers_only, true, &init, &n_init, &trailers,
 			 &n_trailers);
+	call_note_headers(c, "initial", init, n_init);
+	call_note_headers(c, "trailers", trailers, n_trailers);
 	if (c->stream_gone)
 		goto out;
 	if (n_init + n_trailers + 8 > sizeof small / sizeof small[0]) {
@@ -2423,6 +2502,31 @@ server_auth_begin(Call *c, ProtobufCGrpcServerAuth *auth, bool fin)
 }
 
 /* Request headers are complete: validate and look up the method. */
+/* The request's headers as an array, whose names and values are in the call's
+ * buffer; malloc'd (NULL if there are none, or no memory). */
+static ProtobufCGrpcHeader *
+server_headers_array(const Call *c, size_t *n)
+{
+	ProtobufCGrpcHeader *h;
+	const char *p = c->rq_buf;
+	size_t i;
+
+	*n = 0;
+	if (c->rq_n == 0)
+		return NULL;
+	h = malloc(c->rq_n * sizeof *h);
+	if (h == NULL)
+		return NULL;
+	for (i = 0; i < c->rq_n; i++) {
+		h[i].name = p;
+		p += strlen(p) + 1;
+		h[i].value = p;
+		p += strlen(p) + 1;
+	}
+	*n = c->rq_n;
+	return h;
+}
+
 /* A request that is turned away before it is a call of a method: the observers
  * are told (a call that is counted tells them itself), and it is answered. */
 static void
@@ -2487,9 +2591,16 @@ server_on_headers_end(Call *c, bool fin)
 		for (j = 0; j < d->n_methods; j++) {
 			if (d->methods[j].name != NULL &&
 			    strcmp(d->methods[j].name, slash + 1) == 0) {
+				ProtobufCGrpcHeader *hdrs = NULL;
+				size_t n_hdrs = 0;
+
 				c->service = srv->services[i];
-				call_count_start(c, &srv->obs, d,
-						 (unsigned) j);
+				/* the request's headers, for whoever asks to see them */
+				if (srv->obs.get_tracer != NULL ||
+				    OBS_WANTS(&srv->obs, PROTOBUF_C_GRPC_EVENT_CALL_STARTED))
+					hdrs = server_headers_array(c, &n_hdrs);
+				call_count_start(c, &srv->obs, d, (unsigned) j, hdrs, n_hdrs);
+				free(hdrs);
 				c->method = &d->methods[j];
 				c->method_index = (unsigned) j;
 				c->stream_flags = protobuf_c_svc_descriptor_method_flags(
@@ -3128,7 +3239,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		return;
 	}
 	snprintf(path, plen, "/%s/%s", d->name, m->name);
-	call_count_start(c, obs, d, index);
+	call_count_start(c, obs, d, index, t->request_headers, t->n_request_headers);
 	c->method = m;
 	c->method_index = index;
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
@@ -3494,7 +3605,9 @@ client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
 {
 	char *name, *value;
 
-	if (c->headers_fn == NULL || c->done || c->cancelled || header_is_ours(n))
+	if ((c->headers_fn == NULL &&
+	     !call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS, PROTOBUF_C_GRPC_LOG_DEBUG)) ||
+	    c->done || c->cancelled || header_is_ours(n))
 		return;
 	if (c->rcv_bytes + n->len + v->len > MAX_COLLECTED_HEADER_BYTES)
 		return;
@@ -3541,6 +3654,9 @@ client_learn_accept(Call *c)
 static void
 client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 {
+	if (c->n_rcv > 0 && !c->done && !c->cancelled && !c->rcv_informational)
+		call_note_headers(c, kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "initial" : "trailers",
+				  c->rcv, c->n_rcv);
 	if (c->n_rcv > 0 && c->headers_fn != NULL && !c->done && !c->cancelled &&
 	    !c->rcv_informational) {
 		ProtobufCGrpcHeadersInfo info;
@@ -3863,19 +3979,20 @@ stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 		return 0;
 	c->stream_gone = true;
 	if ((flags & (NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_LOCAL |
-		      NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_REMOTE)) != 0 &&
-	    c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_STREAM_RESET))) {
+		      NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_REMOTE)) != 0) {
 		ProtobufCGrpcEvent ev;
 		int remote = (flags & NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_REMOTE) != 0;
-
 		/* the peer cancelling is routine; anything else is not */
-		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_STREAM_RESET,
-				remote && (error_code == 0 || error_code == HTTP2_CANCEL)
-				? PROTOBUF_C_GRPC_LOG_DEBUG : PROTOBUF_C_GRPC_LOG_WARN);
-		ev.remote = remote;
-		ev.http2_error = error_code;
-		ev.message = nghttp2_http2_strerror(error_code);
-		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+		ProtobufCGrpcLogLevel level = remote && (error_code == 0 || error_code == HTTP2_CANCEL)
+			? PROTOBUF_C_GRPC_LOG_DEBUG : PROTOBUF_C_GRPC_LOG_WARN;
+
+		if (call_wants(c, PROTOBUF_C_GRPC_EVENT_STREAM_RESET, level)) {
+			call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_STREAM_RESET, level);
+			ev.remote = remote;
+			ev.http2_error = error_code;
+			ev.message = nghttp2_http2_strerror(error_code);
+			call_emit(c, &ev);
+		}
 	}
 	if (c->is_server) {
 		if (!c->done) {
