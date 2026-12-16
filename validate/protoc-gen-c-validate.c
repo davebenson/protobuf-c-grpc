@@ -2210,7 +2210,7 @@ generate_file(FileDesc *file, FileDesc **all, size_t n_all,
 	P(&h, 0, "#define PROTOBUF_C_VALIDATE_%s_INCLUDED", guard);
 	P(&h, 0, "");
 	P(&h, 0, "#include \"%s.pb-c.h\"", base);
-	P(&h, 0, "#include <protobuf-c-grpc/protobuf-c-validate.h>");
+	P(&h, 0, "#include <protobuf-c-validate/protobuf-c-validate.h>");
 	for (i = 0; i < file->n_dependency; i++) {
 		FileDesc *dep = find_file(file->dependency[i], all, n_all);
 

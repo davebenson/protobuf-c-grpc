@@ -14,7 +14,8 @@ descriptor (`protobuf_c_validator_find`). The checks are plain C compiled in: no
 interpreter, no allocation unless something is violated.
 
 The runtime half (`ProtobufCValidation`, the violations, field paths, helpers) is
-`<protobuf-c-grpc/protobuf-c-validate.h>`, part of the core library.
+`<protobuf-c-validate/protobuf-c-validate.h>`, the library `libprotobuf-c-validate` (it needs only
+protobuf-c; `libprotobuf-c-grpc-validate` plugs the generated validators into a gRPC server).
 
 ## Use
 
@@ -44,6 +45,25 @@ protovalidate), the path of the rule in the field's rules (`rule_path`: `int32.g
 `repeated.items.string.min_len`, `map.keys.string.min_len`) and a message. Map-key
 violations are marked `for_key`. Rules of the wrapper types (`google.protobuf.Int32Value`...)
 apply to their `value`.
+
+## In a gRPC server or client
+
+`libprotobuf-c-grpc-validate` makes a *validator factory* (protobuf-c-grpc-validator.h) from the
+generated tables. A server (or client) asks it, as each service is added, for a check of each method's
+messages; the library itself knows nothing of protovalidate.
+
+```c
+ProtobufCValidatorTable tables[] = { { person__validators, &person__n_validators } };
+ProtobufCGrpcValidateOptions vo = PROTOBUF_C_GRPC_VALIDATE_OPTIONS_INIT;
+vo.tables = tables;  vo.n_tables = 1;
+ProtobufCGrpcValidatorFactory *f = protobuf_c_grpc_validate_factory_new(&vo);
+ProtobufCGrpcValidatorFactory *factories[] = { f };
+so.validator_factories = factories;  so.n_validator_factories = 1;   /* ProtobufCGrpcServerOptions */
+```
+
+A request that breaks a rule is answered `INVALID_ARGUMENT`, with `field: message (rule_id)` of the
+first few violations, after authentication and before the handler. By default only a server's requests
+are checked (`vo.where`).
 
 Plugin parameters (`--c-validate_out=skip_cel,...:dir`, comma separated):
 

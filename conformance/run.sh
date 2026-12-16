@@ -55,7 +55,7 @@ pbclibs=$(pkg-config --libs libprotobuf-c)
 for l in $pbclibs; do case $l in -L*) pbclibs="$pbclibs -Wl,-rpath,${l#-L}";; esac; done
 $CC -O1 -w -I"$here" -I"$out" -I"$top/validate" -I"$top" -I"$top/protobuf-c-grpc" $(pkg-config --cflags libprotobuf-c) \
 	"$here/executor.c" "$work/table.c" $srcs "$top/validate/buf/validate/validate.pb-c.c" \
-	"$top/protobuf-c-grpc/google/protobuf/descriptor.pb-c.c" "$top/protobuf-c-grpc/protobuf-c-validate.c" \
+	"$top/protobuf-c-grpc/google/protobuf/descriptor.pb-c.c" "$top/protobuf-c-validate/protobuf-c-validate.c" \
 	$pbclibs -lm -o "$work/executor"
 
 python3 "$here/classify.py" "$HARNESS" "$work/executor"

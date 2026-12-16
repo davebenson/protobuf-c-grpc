@@ -224,7 +224,6 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-observers.c
   protobuf-c-grpc/protobuf-c-grpc-validator.c
   protobuf-c-grpc/protobuf-c-grpc-log.c
-  protobuf-c-grpc/protobuf-c-validate.c
   protobuf-c-grpc/protobuf-c-grpc-idmap.c
   protobuf-c-grpc/protobuf-c-grpc-reflection.c
   ${REFLECTION_PBC}
@@ -267,7 +266,6 @@ install(FILES
   protobuf-c-grpc/protobuf-c-grpc-stats.h
   protobuf-c-grpc/protobuf-c-grpc-events.h
   protobuf-c-grpc/protobuf-c-grpc-log.h
-  protobuf-c-grpc/protobuf-c-validate.h
   protobuf-c-grpc/protobuf-c-grpc-validator.h
   protobuf-c-grpc/grpc-reflection.pb-c.h
   protobuf-c-grpc/grpc-reflection.svc.pb-c.h
@@ -534,6 +532,33 @@ if(ZLIB_FOUND)
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-zlib)
 endif()
+# validation by protovalidate's rules: the runtime of the code that protoc-gen-c-validate makes
+# (it needs only protobuf-c), and the validators of a gRPC server or client made from it
+add_library(protobuf-c-validate protobuf-c-validate/protobuf-c-validate.c)
+# (the generated code of a file that imports validate.proto includes descriptor.pb-c.h, which
+# the core library installs in include/protobuf-c-grpc/google/protobuf)
+target_include_directories(protobuf-c-validate PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}> $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc>)
+target_link_libraries(protobuf-c-validate PUBLIC PkgConfig::PROTOBUF_C)
+target_compile_options(protobuf-c-validate PRIVATE -Wall -Wextra)
+set_target_properties(protobuf-c-validate PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+install(TARGETS protobuf-c-validate
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(FILES protobuf-c-validate/protobuf-c-validate.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-validate)
+grpc_pc(protobuf-c-validate)
+add_library(protobuf-c-grpc-validate validate/protobuf-c-grpc-validate.c)
+target_include_directories(protobuf-c-grpc-validate PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(protobuf-c-grpc-validate PUBLIC protobuf-c-grpc protobuf-c-validate)
+target_compile_options(protobuf-c-grpc-validate PRIVATE -Wall -Wextra)
+set_target_properties(protobuf-c-grpc-validate PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+install(TARGETS protobuf-c-grpc-validate
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(FILES protobuf-c-grpc/protobuf-c-grpc-validate.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+grpc_pc(protobuf-c-grpc-validate)
 add_library(protobuf-c-grpc-prometheus prometheus/protobuf-c-grpc-prometheus.c)
 target_include_directories(protobuf-c-grpc-prometheus PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(protobuf-c-grpc-prometheus PUBLIC protobuf-c-grpc)
@@ -964,7 +989,19 @@ if(BUILD_TESTS)
     add_executable(test-validate t/validate/validate-test.c ${VGEN})
     target_include_directories(test-validate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
       ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/validate ${VT})
-    target_link_libraries(test-validate protobuf-c-grpc m)
+    target_link_libraries(test-validate protobuf-c-validate m)
+    # a service whose messages have rules: the validators of a server (libprotobuf-c-grpc-validate)
+    set(VCHECKER ${VT}/checker.pb-c.c ${VT}/checker.pb-c.h ${VT}/checker.svc.pb-c.c ${VT}/checker.svc.pb-c.h
+                 ${VT}/checker.validate.pb-c.c ${VT}/checker.validate.pb-c.h)
+    add_custom_command(
+      OUTPUT ${VCHECKER}
+      COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C}
+              --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC}
+              --plugin=protoc-gen-c-validate=$<TARGET_FILE:protoc-gen-c-validate>
+              -I${CMAKE_CURRENT_SOURCE_DIR}/t/validate -I${CMAKE_CURRENT_SOURCE_DIR}/validate
+              --c_out=${VT} --c-svc_out=${VT} --c-validate_out=${VT} checker.proto
+      DEPENDS t/validate/checker.proto validate/buf/validate/validate.proto
+              protoc-gen-c-validate protoc-gen-c-svc)
     add_test(NAME validate COMMAND test-validate)
     add_test(NAME validate-plugin COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/t/validate/plugin-errors.sh
              ${PROTOC} ${PROTOC_GEN_C} $<TARGET_FILE:protoc-gen-c-validate> ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1315,6 +1352,16 @@ if(BUILD_TESTS)
     target_link_libraries(test-validator-${backend} protobuf-c-grpc-${lib})
     add_test(NAME validator-${backend} COMMAND test-validator-${backend})
     set_tests_properties(validator-${backend} PROPERTIES TIMEOUT 60)
+
+    if(VCHECKER)
+      add_executable(test-validate-grpc-${backend} t/validate/grpc-test.c
+        t/loop-backend-${backend}.c ${VCHECKER})
+      target_include_directories(test-validate-grpc-${backend} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/validate ${VT})
+      target_link_libraries(test-validate-grpc-${backend} protobuf-c-grpc-validate protobuf-c-grpc-${lib})
+      add_test(NAME validate-grpc-${backend} COMMAND test-validate-grpc-${backend})
+      set_tests_properties(validate-grpc-${backend} PROPERTIES TIMEOUT 60)
+    endif()
 
     add_executable(test-trace-${backend} t/trace.c
       t/loop-backend-${backend}.c

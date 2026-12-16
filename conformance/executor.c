@@ -20,7 +20,7 @@
 
 #include "buf/validate/conformance/harness/harness.pb-c.h"
 #include "buf/validate/validate.pb-c.h"
-#include <protobuf-c-grpc/protobuf-c-validate.h>
+#include <protobuf-c-validate/protobuf-c-validate.h>
 
 typedef Buf__Validate__Conformance__Harness__TestResult TestResult;
 typedef Buf__Validate__Conformance__Harness__TestConformanceResponse__ResultsEntry ResultsEntry;

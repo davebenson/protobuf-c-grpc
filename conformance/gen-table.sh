@@ -3,7 +3,7 @@
 # The table of the descriptors and the validators of all that protoc made in the directory.
 dir=$1
 echo '#include <stddef.h>'
-echo '#include <protobuf-c-grpc/protobuf-c-validate.h>'
+echo '#include <protobuf-c-validate/protobuf-c-validate.h>'
 descs=$(cd "$dir" && grep -h '^extern const ProtobufCMessageDescriptor ' $(find . -name '*.pb-c.h' | sort) | sed 's/.* \([A-Za-z0-9_]*\);.*/\1/')
 tables=$(cd "$dir" && grep -h '^extern const ProtobufCValidatorEntry ' $(find . -name '*.validate.pb-c.h' | sort) | sed 's/.* \([A-Za-z0-9_]*\)__validators\[\].*/\1/')
 for d in $descs; do echo "extern const ProtobufCMessageDescriptor $d;"; done
