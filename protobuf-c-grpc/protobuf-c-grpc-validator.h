@@ -8,7 +8,8 @@
  * protobuf_c_grpc_client_get_service()), once for its requests and once for its
  * responses, and answers with a validator for the message type, or NULL for none.
  * What it makes can be built from anything: the code that protoc-gen-c-validate makes
- * (libprotobuf-c-validate, validate/README.md), rules read from a file, a table.
+ * from protovalidate's rules (the separate package protobuf-c-protovalidate, which has such a
+ * factory), rules read from a file, a table.
  * A message type with no validator costs a test of a NULL pointer.
  *
  * What is checked is up to the factory, which is told whether it is for a server or a

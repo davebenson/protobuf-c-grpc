@@ -187,17 +187,11 @@ how people will first meet it.
   ([go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware)'s
   logging, auth, retry, rate limit, recovery, validation): a real interceptor
   chain, instead of wrapping services by hand.
-- [ ] **Validation** of messages
-  ([protovalidate](https://github.com/bufbuild/protovalidate),
-  [protoc-gen-validate](https://github.com/bufbuild/protoc-gen-validate)): rules
-  from the options of a `.proto`, run before the handler, with the status
-  `INVALID_ARGUMENT` and `BadRequest` details.
-  Phase 1 is done: `validate/` (`protoc-gen-c-validate`, standard rules as generated
-  C, see `validate/README.md`). Conformance harness: 2173 of 2888 cases pass, the
-  rest are CEL, formats, WKT rules and groups (`conformance/README.md`). The server and client hook is done
-  (`protobuf-c-grpc-validator.h`, `libprotobuf-c-grpc-validate`). Left: string formats /
-  `pattern` / Duration / Timestamp / Any / FieldMask rules, and a `BadRequest` detail
-  (waits for `grpc-status-details-bin`).
+- [x] **Validation** of messages: the hook is here (`protobuf-c-grpc-validator.h`: a factory in
+  the options of a server or client makes a validator for each method's requests and responses).
+  The rules of [protovalidate](https://github.com/bufbuild/protovalidate) are a separate package,
+  `protobuf-c-protovalidate` (the protoc plugin, its runtime, a factory for this hook, and the
+  conformance run). A `BadRequest` detail on the refusal waits for `grpc-status-details-bin`.
 
 ## Name resolution and balancing
 
