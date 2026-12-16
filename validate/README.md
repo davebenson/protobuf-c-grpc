@@ -38,9 +38,12 @@ if (foo__person__validate(&person, v) != 0)
         puts(protobuf_c_validation_to_string(v));         /* "age: must be ... (int32.gte_lte)" */
 ```
 
-A violation has the path of the field (`addresses[1].zip`, `limits["b"]`), the rule id
-(`string.min_len`, `int32.gt_lt`, `required`, ... as in protovalidate) and a message.
-Map-key violations are marked `for_key`.
+A violation has the path of the field (`addresses[1].zip`, `limits["b"]`, also in parts:
+`path[]`), the rule id (`string.min_len`, `int32.gt_lt`, `required`, ... as in
+protovalidate), the path of the rule in the field's rules (`rule_path`: `int32.gt`,
+`repeated.items.string.min_len`, `map.keys.string.min_len`) and a message. Map-key
+violations are marked `for_key`. Rules of the wrapper types (`google.protobuf.Int32Value`...)
+apply to their `value`.
 
 Plugin parameters (`--c-validate_out=skip_cel,...:dir`, comma separated):
 
@@ -49,6 +52,7 @@ Plugin parameters (`--c-validate_out=skip_cel,...:dir`, comma separated):
 | `skip_cel` | ignore `cel` / `cel_expression` rules (otherwise they are an error) |
 | `skip_unsupported` | ignore other unsupported rules, with a warning (otherwise an error) |
 | `validated=a.proto;b.proto` | files whose validators come from another run, to descend into their messages |
+| `broken_as_errors` | a message whose rules are wrong gets a validator that reports `!rules` (an error of the schema), instead of stopping the run; for the conformance executor |
 
 A rule that cannot be honoured is an error by default, so that nothing is silently
 unchecked.
@@ -70,5 +74,10 @@ unchecked.
 Not yet: CEL (`cel`, `cel_expression`; out of scope), string formats (`email`, `uri`,
 `ip`, `uuid`, ...), `pattern`, `Any`/`Duration`/`Timestamp`/`FieldMask` rules, the
 `c_package` file option.
+
+## Conformance
+
+`conformance/` runs protovalidate's own test suite (2888 cases) against the generated
+code: see [conformance/README.md](../conformance/README.md).
 
 Needs protobuf-c 1.5.3 (the plugin and `validate.proto` use features/proto3 optional).

@@ -15,6 +15,7 @@
  */
 #include <ctype.h>
 #include <math.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -175,6 +176,11 @@ warn(const char *fmt, ...)
 
 /* An error that is the .proto's: protoc is told in the response, and the plugin
  * exits with 0, as protoc's plugin protocol says. */
+/* set while the code of one message is made, if broken rules are to be reported by the
+ * message's validator (broken_as_errors), instead of ending the run */
+static jmp_buf *recover_to;
+static char *recover_msg;
+
 static void
 die(const char *fmt, ...)
 {
@@ -188,6 +194,10 @@ die(const char *fmt, ...)
 	va_start(ap, fmt);
 	str_vprintf(&msg, fmt, ap);
 	va_end(ap);
+	if (recover_to != NULL) {
+		recover_msg = msg.p;
+		longjmp(*recover_to, 1);
+	}
 	rsp.error = msg.p;
 	len = google__protobuf__compiler__code_generator_response__get_packed_size(&rsp);
 	buf = xmalloc(len);
@@ -379,7 +389,7 @@ static Enum *enums;
 static size_t n_enums, cap_enums;
 
 static char *param_validated;		/* files that have validators from another run */
-static int skip_cel, skip_unsupported;
+static int skip_cel, skip_unsupported, broken_as_errors;
 
 static int
 in_list(const char *list, const char *name)
@@ -910,13 +920,38 @@ num_ge(NumKind k, Num a, Num b)
 /* ------------------------------------------------------------------ */
 /* the code of a check */
 
+/* the rules that a value has are those of the field, or of its items, keys, or values:
+ * the part of the path of the rule that comes before the rules of the value's type */
+static const char *rule_prefix = "";
+
+/* The rule of the path `rule` in FieldRules. The id of a range names both of its bounds
+ * (`int32.gt_lt`, `int32.gte_lte_exclusive`): the path is that of the lower bound. */
+static char *
+rule_path_of(const char *rule_id)
+{
+	Str o = { 0 };
+	const char *dot = strchr(rule_id, '.'), *us;
+
+	str_puts(&o, rule_prefix);
+	us = dot != NULL ? strchr(dot, '_') : NULL;
+	if (us != NULL && (strncmp(dot + 1, "gt", 2) == 0) &&
+	    (strstr(us, "_lt") == us || strstr(us, "_lte") == us)) {
+		str_put(&o, rule_id, (size_t) (us - rule_id));
+	} else {
+		str_puts(&o, rule_id);
+	}
+	return o.p;
+}
+
 /* a violation, and out if it is over */
 static void
 emit_fail(Str *o, int n, const char *rule_id, const char *message)
 {
 	char *lit = c_literal(message, strlen(message));
+	char *rp = rule_path_of(rule_id);
 
-	P(o, n, "protobuf_c_validation_add(v, \"%s\", %s);", rule_id, lit);
+	P(o, n, "protobuf_c_validation_add(v, \"%s\", \"%s\", %s);", rule_id, rp, lit);
+	free(rp);
 	P(o, n, "if (protobuf_c_validation_stopped(v)) return -1;");
 	free(lit);
 }
@@ -1354,6 +1389,24 @@ emit_enum_rules(Str *o, int ind, const Field *fld, const Value *val, const Buf__
 /* a message's fields */
 
 static int validatable(const Msg *m);
+/* the type of the `value` of a wrapper message (google.protobuf.Int32Value...), else 0 */
+static int
+wrapper_type(const Msg *m)
+{
+	static const struct { const char *name; int type; } w[] = {
+		{ "google.protobuf.DoubleValue", T_DOUBLE }, { "google.protobuf.FloatValue", T_FLOAT },
+		{ "google.protobuf.Int64Value", T_INT64 }, { "google.protobuf.UInt64Value", T_UINT64 },
+		{ "google.protobuf.Int32Value", T_INT32 }, { "google.protobuf.UInt32Value", T_UINT32 },
+		{ "google.protobuf.BoolValue", T_BOOL }, { "google.protobuf.StringValue", T_STRING },
+		{ "google.protobuf.BytesValue", T_BYTES }
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof w / sizeof w[0]; i++)
+		if (strcmp(m->full_name, w[i].name) == 0)
+			return w[i].type;
+	return 0;
+}
 static int dep_generated(FileDesc *dep);
 
 /* the rules that a value of this type has, in a FieldRules: the check of the right
@@ -1474,12 +1527,71 @@ ignore_if_zero(const FieldRules *r)
 
 /* the checks of one value (a field's, a list item, a map's key or value): its rules,
  * then, if it is a message that has a validator, that */
+/* "this value is the zero of its type" for an item, a key or a value */
+static char *
+value_zero_expr(const Value *val)
+{
+	Str o = { 0 };
+
+	switch (val->type) {
+	case T_STRING:
+		str_printf(&o, "(%s == NULL || %s[0] == 0)", val->expr, val->expr);
+		break;
+	case T_BYTES:
+		str_printf(&o, "(%s).len == 0", val->expr);
+		break;
+	case T_MESSAGE:
+	case T_GROUP:
+		str_printf(&o, "%s == NULL", val->expr);
+		break;
+	default:
+		str_printf(&o, "%s == 0", val->expr);
+		break;
+	}
+	return o.p;
+}
+
+static void emit_value_checks(Str *o, int ind, const Field *fld, const Value *val, const FieldRules *r);
+
 static void
 emit_value(Str *o, int ind, const Field *fld, const Value *val, const FieldRules *r, int in_container)
 {
-	(void) in_container;
-	if (r != NULL)
+	/* the `ignore` of the rules of items, keys and values */
+	if (in_container && ignore_always(r))
+		return;
+	if (in_container && ignore_if_zero(r)) {
+		char *z = value_zero_expr(val);
+
+		P(o, ind, "if (!(%s)) {", z);
+		emit_value_checks(o, ind + 1, fld, val, r);
+		P(o, ind, "}");
+		free(z);
+		return;
+	}
+	emit_value_checks(o, ind, fld, val, r);
+}
+
+static void
+emit_value_checks(Str *o, int ind, const Field *fld, const Value *val, const FieldRules *r)
+{
+	if (r != NULL && val->type == T_MESSAGE && val->msg != NULL && wrapper_type(val->msg) != 0 &&
+	    r->type_case != BUF__VALIDATE__FIELD_RULES__TYPE__NOT_SET) {
+		/* the rules of a wrapper (google.protobuf.Int32Value...) are those of its `value` */
+		Str e = { 0 };
+		Value inner;
+
+		str_printf(&e, "(%s)->value", val->expr);
+		inner.type = wrapper_type(val->msg);
+		inner.expr = e.p;
+		inner.msg = NULL;
+		inner.en = NULL;
+		P(o, ind, "if (%s != NULL) {", val->expr);
+		emit_scalar_check(o, ind + 1, fld, &inner, r);
+		P(o, ind, "}");
+		free(e.p);
+	} else if (r != NULL) {
 		emit_scalar_check(o, ind, fld, val, r);
+	}
 	if (val->type == T_MESSAGE && val->msg != NULL && validatable(val->msg) && !ignore_always(r)) {
 		P(o, ind, "if (%s != NULL) {", val->expr);
 		P(o, ind + 1, "(void) %s__validate(%s, v);", val->msg->lower, val->expr);
@@ -1502,7 +1614,11 @@ set_expr(const Field *fld)
 		str_printf(&o, "m->has_%s", fld->cname);
 		break;
 	case P_PTR:
-		str_printf(&o, "m->%s != NULL", fld->cname);
+		if (fld->type == T_STRING && fld->f->default_value != NULL)	/* protobuf-c fills in the default */
+			str_printf(&o, "(m->%s != NULL && !protobuf_c_validate_is_default(&%s__descriptor, %d, m->%s))",
+				   fld->cname, fld->msg->lower, fld->number, fld->cname);
+		else
+			str_printf(&o, "m->%s != NULL", fld->cname);
 		break;
 	case P_REPEATED:
 	case P_MAP:
@@ -1565,6 +1681,8 @@ emit_field(Str *o, const Field *fld)
 	Str expr = { 0 };
 	char *set, *zero;
 	int ind = 1, in_set;
+	/* a field that is always there (`required` of proto2) has no zero to ignore */
+	int ignz = ignore_if_zero(r) && fld->pres != P_ALWAYS;
 
 	if (ignore_always(r))
 		return;
@@ -1589,9 +1707,14 @@ emit_field(Str *o, const Field *fld)
 		in_set = 1;
 		if (explicit_)
 			P(o, ind, "if (%s) {", set);
-		else if (ignore_if_zero(r))
+		else if (ignz)
 			P(o, ind, "if (!(%s)) {", zero);
-		else
+		else if (r != NULL && r->has_required && r->required && fld->pres != P_ALWAYS) {
+			/* implicit presence: zero is `required`'s failure, and the only one of the field */
+			P(o, ind, "if (%s) {", zero);
+			emit_fail(o, ind + 1, "required", "value is required");
+			P(o, ind, "} else {");
+		} else
 			P(o, ind, "{");
 		ind++;
 		(void) in_set;
@@ -1655,7 +1778,9 @@ emit_field(Str *o, const Field *fld)
 				P(o, ind + 1, "size_t i;");
 				P(o, ind + 1, "for (i = 0; i < m->n_%s; i++) {", fld->cname);
 				P(o, ind + 2, "protobuf_c_validation_push_index(v, i);");
+				rule_prefix = "repeated.items.";
 				emit_value(o, ind + 2, fld, &val, items, 1);
+				rule_prefix = "";
 				P(o, ind + 2, "protobuf_c_validation_pop(v);");
 				P(o, ind + 1, "}");
 				P(o, ind, "}");
@@ -1703,10 +1828,14 @@ emit_field(Str *o, const Field *fld)
 				}
 				if (mr != NULL && mr->keys != NULL) {
 					P(o, ind + 2, "protobuf_c_validation_set_for_key(v, 1);");
+					rule_prefix = "map.keys.";
 					emit_value(o, ind + 2, fld, &kv, mr->keys, 1);
+					rule_prefix = "";
 					P(o, ind + 2, "protobuf_c_validation_set_for_key(v, 0);");
 				}
+				rule_prefix = "map.values.";
 				emit_value(o, ind + 2, fld, &vv, mr != NULL ? mr->values : NULL, 1);
+				rule_prefix = "";
 				P(o, ind + 2, "protobuf_c_validation_pop(v);");
 				P(o, ind + 1, "}");
 				P(o, ind, "}");
@@ -1734,10 +1863,6 @@ emit_field(Str *o, const Field *fld)
 				P(o, ind, "else {");
 				emit_fail(o, ind + 1, "required", "value is required");
 				P(o, ind, "}");
-			} else if (!ignore_if_zero(r)) {
-				P(o, ind, "if (%s) {", zero);
-				emit_fail(o, ind + 1, "required", "value is required");
-				P(o, ind, "}");
 			}
 		}
 	}
@@ -1751,6 +1876,19 @@ emit_field(Str *o, const Field *fld)
 /* ------------------------------------------------------------------ */
 /* which messages have a validator */
 
+static int
+in_message_oneof(Msg *m, const char *field_name)
+{
+	Buf__Validate__MessageRules *mr = message_rules_of(m->d);
+	size_t i, k;
+
+	for (i = 0; mr != NULL && i < mr->n_oneof; i++)
+		for (k = 0; k < mr->oneof[i]->n_fields; k++)
+			if (strcmp(mr->oneof[i]->fields[k], field_name) == 0)
+				return 1;
+	return 0;
+}
+
 static Field *
 fields_of(Msg *m, size_t *n_out)
 {
@@ -1759,6 +1897,15 @@ fields_of(Msg *m, size_t *n_out)
 
 	for (i = 0; i < n; i++) {
 		classify(m, m->d->field[i], &f[i]);
+		/* a field named in a message oneof is ignored when zero, unless it says otherwise */
+		if (in_message_oneof(m, m->d->field[i]->name) && (f[i].rules == NULL || !f[i].rules->has_ignore)) {
+			if (f[i].rules == NULL) {
+				f[i].rules = xmalloc(sizeof *f[i].rules);
+				buf__validate__field_rules__init(f[i].rules);
+			}
+			f[i].rules->has_ignore = 1;
+			f[i].rules->ignore = BUF__VALIDATE__IGNORE__IGNORE_IF_ZERO_VALUE;
+		}
 		if (f[i].pres == P_MAP && f[i].type_msg != NULL && f[i].type_msg->d->n_field == 2) {
 			Field *kv = xmalloc(2 * sizeof *kv);
 
@@ -1849,6 +1996,16 @@ emit_message_oneof_rules(Str *o, Msg *m, Field *f, size_t n_f, Buf__Validate__Me
 		Str set_all = { 0 }, names = { 0 };
 		size_t found = 0;
 
+		if (rule->n_fields == 0)
+			die("at least one field must be specified in oneof rule for the message %s", m->full_name);
+		for (k = 0; k < rule->n_fields; k++) {
+			size_t j;
+
+			for (j = 0; j < k; j++)
+				if (strcmp(rule->fields[j], rule->fields[k]) == 0)
+					die("duplicate %s in oneof rule for the message %s", rule->fields[k], m->full_name);
+		}
+
 		P(o, 1, "{");
 		P(o, 2, "int n_set = 0;");
 		for (k = 0; k < rule->n_fields; k++) {
@@ -1875,20 +2032,27 @@ emit_message_oneof_rules(Str *o, Msg *m, Field *f, size_t n_f, Buf__Validate__Me
 		}
 		(void) set_all;
 		(void) found;
+		/* the rule is of the message: no path of a rule in FieldRules */
 		P(o, 2, "if (n_set > 1) {");
 		{
-			char msg[400];
+			char msg[400], *lit;
 
 			snprintf(msg, sizeof msg, "only one of %s can be set", names.p);
-			emit_fail(o, 3, "message.oneof", msg);
+			lit = c_literal(msg, strlen(msg));
+			P(o, 3, "protobuf_c_validation_add(v, \"message.oneof\", \"\", %s);", lit);
+			P(o, 3, "if (protobuf_c_validation_stopped(v)) return -1;");
+			free(lit);
 		}
 		P(o, 2, "}");
 		if (rule->has_required && rule->required) {
-			char msg[400];
+			char msg[400], *lit;
 
 			P(o, 2, "if (n_set == 0) {");
 			snprintf(msg, sizeof msg, "one of %s must be set", names.p);
-			emit_fail(o, 3, "message.oneof", msg);
+			lit = c_literal(msg, strlen(msg));
+			P(o, 3, "protobuf_c_validation_add(v, \"message.oneof\", \"\", %s);", lit);
+			P(o, 3, "if (protobuf_c_validation_stopped(v)) return -1;");
+			free(lit);
 			P(o, 2, "}");
 		}
 		P(o, 1, "}");
@@ -1910,6 +2074,8 @@ emit_message(Str *o, Msg *m)
 	P(o, 1, "if (m == NULL)");
 	P(o, 2, "return 0;");
 	emit_message_oneof_rules(o, m, f, n, mr);
+	for (i = 0; i < n; i++)
+		emit_field(o, &f[i]);
 	for (k = 0; k < m->d->n_oneof_decl; k++) {
 		Buf__Validate__OneofRules *orr = oneof_rules_of(m->d->oneof_decl[k]);
 		char *l;
@@ -1922,13 +2088,18 @@ emit_message(Str *o, Msg *m)
 			P(o, 1, "if (m->%s_case == 0) {", l);
 			P(o, 2, "protobuf_c_validation_push_name(v, \"%s\");", m->d->oneof_decl[k]->name);
 			str_puts(&msg, "exactly one field is required in oneof");
-			emit_fail(o, 2, "required", msg.p);
+			{
+				char *lit = c_literal(msg.p, strlen(msg.p));
+
+				/* no rule path: the rule is of the oneof, not of a field */
+				P(o, 2, "protobuf_c_validation_add(v, \"required\", \"\", %s);", lit);
+				P(o, 2, "if (protobuf_c_validation_stopped(v)) return -1;");
+				free(lit);
+			}
 			P(o, 2, "protobuf_c_validation_pop(v);");
 			P(o, 1, "}");
 		}
 	}
-	for (i = 0; i < n; i++)
-		emit_field(o, &f[i]);
 	P(o, 1, "return protobuf_c_validation_n_violations(v) == before ? 0 : -1;");
 	P(o, 0, "}");
 	P(o, 0, "");
@@ -1956,7 +2127,33 @@ decl_fn(Msg *m, void *arg)
 static void
 body_fn(Msg *m, void *arg)
 {
-	emit_message((Str *) arg, m);
+	Str piece = { 0 };
+	jmp_buf jb;
+
+	if (!broken_as_errors) {
+		emit_message((Str *) arg, m);
+		return;
+	}
+	/* rules that are wrong: the validator says so (rule id `!rules`), as an error of the schema */
+	recover_to = &jb;
+	if (setjmp(jb) == 0) {
+		emit_message(&piece, m);
+		recover_to = NULL;
+		str_puts((Str *) arg, piece.p != NULL ? piece.p : "");
+	} else {
+		char *lit = c_literal(recover_msg, strlen(recover_msg));
+
+		recover_to = NULL;
+		rule_prefix = "";
+		P((Str *) arg, 0, "int %s__validate(const %s *m, ProtobufCValidation *v)", m->lower, m->c_name);
+		P((Str *) arg, 0, "{");
+		P((Str *) arg, 1, "(void) m;");
+		P((Str *) arg, 1, "protobuf_c_validation_add(v, \"!rules\", \"!rules\", %s);", lit);
+		P((Str *) arg, 1, "return -1;");
+		P((Str *) arg, 0, "}");
+		P((Str *) arg, 0, "");
+		free(lit);
+	}
 }
 
 static void
@@ -2117,10 +2314,12 @@ main(void)
 				skip_cel = 1;
 			else if (strcmp(tok, "skip_unsupported") == 0)
 				skip_unsupported = 1;
+			else if (strcmp(tok, "broken_as_errors") == 0)
+				broken_as_errors = 1;
 			else if (strncmp(tok, "validated=", 10) == 0)
 				param_validated = xstrdup(tok + 10);
 			else if (tok[0] != 0)
-				die("unknown parameter `%s` (skip_cel, skip_unsupported, validated=a.proto;b.proto)", tok);
+				die("unknown parameter `%s` (skip_cel, skip_unsupported, broken_as_errors, validated=a.proto;b.proto)", tok);
 			tok = comma;
 		}
 	}

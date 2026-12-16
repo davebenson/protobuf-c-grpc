@@ -842,7 +842,9 @@ EXTRA_DIST += validate/README.md validate/google/protobuf/duration.proto \
 	validate/google/protobuf/compiler/plugin.proto \
 	t/validate/rules.proto t/validate/rules2.proto t/validate/rules3.proto \
 	t/validate/bad-unsupported.proto t/validate/bad-cel.proto t/validate/bad-mismatch.proto \
-	t/validate/plugin-errors.sh t/validate/validate-test.c
+	t/validate/plugin-errors.sh t/validate/validate-test.c \
+	conformance/README.md conformance/run.sh conformance/executor.c conformance/gen-table.sh \
+	conformance/classify.py conformance/strip-unsupported.py
 
 check_PROGRAMS += t/validate/test-validate
 TESTS += t/validate/test-validate t/validate/plugin-errors.test

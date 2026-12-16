@@ -46,6 +46,15 @@ summary(ProtobufCValidation *v)
 		free(got_); \
 	} while (0)
 
+/* the rule's path of the first violation, and the parts of the field's path */
+#define EXPECT_RULE_PATH(want) do { \
+		const ProtobufCViolation *x_ = protobuf_c_validation_violation(V, 0); \
+		if (strcmp(x_->rule_path, (want)) != 0) { \
+			fprintf(stderr, "%s:%d: rule path wanted [%s], got [%s]\n", __FILE__, __LINE__, (want), x_->rule_path); \
+			test_assert(0); \
+		} \
+	} while (0)
+
 #define CHECK_PERSON(p, want) EXPECT(validatetest__person__validate(&(p), V), want)
 
 /* ---- a valid Person, to break ---- */
@@ -130,6 +139,7 @@ test_person(void)
 	/* a range, both ends in */
 	x.p.age = -1;
 	CHECK_PERSON(x.p, "age:int32.gte_lte");
+	EXPECT_RULE_PATH("int32.gte");
 	x.p.age = 151;
 	CHECK_PERSON(x.p, "age:int32.gte_lte");
 	x.p.age = 0;
@@ -175,6 +185,14 @@ test_person(void)
 	CHECK_PERSON(x.p, "tags:repeated.unique");
 	x.tags[1] = "a";
 	CHECK_PERSON(x.p, "tags[1]:string.min_len");
+	EXPECT_RULE_PATH("repeated.items.string.min_len");
+	{
+		const ProtobufCViolation *x_ = protobuf_c_validation_violation(V, 0);
+
+		test_assert(x_->n_path == 2);
+		test_assert(x_->path[0].kind == PROTOBUF_C_PATH_NAME && strcmp(x_->path[0].name, "tags") == 0);
+		test_assert(x_->path[1].kind == PROTOBUF_C_PATH_INDEX && x_->path[1].index == 1);
+	}
 	x.tags[1] = "cd";
 	x.p.n_tags = 2;
 
@@ -184,9 +202,11 @@ test_person(void)
 	x.p.n_limits = 2;
 	x.e1.key = "";
 	CHECK_PERSON(x.p, "limits[\"\"]:key:string.min_len");
+	EXPECT_RULE_PATH("map.keys.string.min_len");
 	x.e1.key = "b";
 	x.e1.value = 0;
 	CHECK_PERSON(x.p, "limits[\"b\"]:int32.gt");
+	EXPECT_RULE_PATH("map.values.int32.gt");
 	x.e1.value = 2;
 
 	/* an enum */

@@ -41,15 +41,28 @@ protobuf_c_validation_new(unsigned flags)
 	return v;
 }
 
+static void
+free_violation(ProtobufCViolation *x)
+{
+	size_t k;
+
+	for (k = 0; k < x->n_path; k++)
+		if (x->path[k].kind == PROTOBUF_C_PATH_NAME || x->path[k].kind == PROTOBUF_C_PATH_KEY_STRING)
+			free((char *) x->path[k].name);
+	free(x->path);
+	free(x->field_path);
+	free(x->rule_id);
+	free(x->rule_path);
+	free(x->message);
+}
+
 void
 protobuf_c_validation_clear(ProtobufCValidation *v)
 {
 	size_t i;
 
 	for (i = 0; i < v->n; i++) {
-		free(v->violations[i].field_path);
-		free(v->violations[i].rule_id);
-		free(v->violations[i].message);
+		free_violation(&v->violations[i]);
 	}
 	v->n = 0;
 	v->depth = 0;
@@ -252,8 +265,61 @@ path_string(const ProtobufCValidation *v)
 
 /* ---- violations ---- */
 
+/* the path in parts, with copies of the strings (the keys are gone when validation is over) */
+static int
+copy_path(const ProtobufCValidation *v, ProtobufCViolation *x)
+{
+	size_t i;
+
+	x->path = NULL;
+	x->n_path = 0;
+	if (v->depth > v->path_cap)
+		return 1;
+	x->path = calloc(v->depth ? v->depth : 1, sizeof(*x->path));
+	if (x->path == NULL)
+		return 0;
+	for (i = 0; i < v->depth; i++) {
+		const Segment *s = &v->path[i];
+		ProtobufCPathElement *e = &x->path[i];
+
+		x->n_path = i + 1;
+		switch (s->kind) {
+		case SEG_NAME:
+			e->kind = PROTOBUF_C_PATH_NAME;
+			e->name = strdup(s->u.s);
+			if (e->name == NULL)
+				return 0;
+			break;
+		case SEG_KEY_STRING:
+			e->kind = PROTOBUF_C_PATH_KEY_STRING;
+			e->name = strdup(s->u.s);
+			if (e->name == NULL)
+				return 0;
+			break;
+		case SEG_INDEX:
+			e->kind = PROTOBUF_C_PATH_INDEX;
+			e->index = s->u.index;
+			break;
+		case SEG_KEY_INT:
+			e->kind = PROTOBUF_C_PATH_KEY_INT;
+			e->key_int = s->u.i;
+			break;
+		case SEG_KEY_UINT:
+			e->kind = PROTOBUF_C_PATH_KEY_UINT;
+			e->index = s->u.u;
+			break;
+		case SEG_KEY_BOOL:
+			e->kind = PROTOBUF_C_PATH_KEY_BOOL;
+			e->key_int = s->u.i;
+			break;
+		}
+	}
+	return 1;
+}
+
 void
-protobuf_c_validation_add(ProtobufCValidation *v, const char *rule_id, const char *message)
+protobuf_c_validation_add(ProtobufCValidation *v, const char *rule_id, const char *rule_path,
+			  const char *message)
 {
 	ProtobufCViolation *x;
 
@@ -269,14 +335,15 @@ protobuf_c_validation_add(ProtobufCValidation *v, const char *rule_id, const cha
 		v->cap = cap;
 	}
 	x = &v->violations[v->n];
+	memset(x, 0, sizeof(*x));
 	x->field_path = path_string(v);
 	x->rule_id = strdup(rule_id);
+	x->rule_path = strdup(rule_path);
 	x->message = strdup(message);
 	x->for_key = v->for_key;
-	if (x->field_path == NULL || x->rule_id == NULL || x->message == NULL) {
-		free(x->field_path);
-		free(x->rule_id);
-		free(x->message);
+	if (x->field_path == NULL || x->rule_id == NULL || x->rule_path == NULL || x->message == NULL ||
+	    !copy_path(v, x)) {
+		free_violation(x);
 		v->oom = 1;
 		return;
 	}
@@ -284,7 +351,8 @@ protobuf_c_validation_add(ProtobufCValidation *v, const char *rule_id, const cha
 }
 
 void
-protobuf_c_validation_addf(ProtobufCValidation *v, const char *rule_id, const char *fmt, ...)
+protobuf_c_validation_addf(ProtobufCValidation *v, const char *rule_id, const char *rule_path,
+			   const char *fmt, ...)
 {
 	char small[256], *big = NULL;
 	va_list ap, ap2;
@@ -295,10 +363,10 @@ protobuf_c_validation_addf(ProtobufCValidation *v, const char *rule_id, const ch
 	n = vsnprintf(small, sizeof small, fmt, ap);
 	va_end(ap);
 	if (n >= 0 && (size_t) n < sizeof small) {
-		protobuf_c_validation_add(v, rule_id, small);
+		protobuf_c_validation_add(v, rule_id, rule_path, small);
 	} else if (n >= 0 && (big = malloc((size_t) n + 1)) != NULL) {
 		vsnprintf(big, (size_t) n + 1, fmt, ap2);
-		protobuf_c_validation_add(v, rule_id, big);
+		protobuf_c_validation_add(v, rule_id, rule_path, big);
 		free(big);
 	} else {
 		v->oom = 1;
@@ -482,4 +550,15 @@ protobuf_c_validate_unique_bytes(const ProtobufCBinaryData *a, size_t n)
 		}
 	free(c);
 	return unique;
+}
+
+int
+protobuf_c_validate_is_default(const ProtobufCMessageDescriptor *d, unsigned id, const void *value)
+{
+	unsigned i;
+
+	for (i = 0; i < d->n_fields; i++)
+		if (d->fields[i].id == id)
+			return d->fields[i].default_value == value;
+	return 0;
 }

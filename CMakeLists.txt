@@ -967,6 +967,16 @@ if(BUILD_TESTS)
     add_test(NAME validate-plugin COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/t/validate/plugin-errors.sh
              ${PROTOC} ${PROTOC_GEN_C} $<TARGET_FILE:protoc-gen-c-validate> ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(validate validate-plugin PROPERTIES TIMEOUT 60)
+    # protovalidate's conformance suite (conformance/README.md): needs a checkout of
+    # bufbuild/protovalidate and Go, so only if asked for: -DPROTOVALIDATE_DIR=<checkout>
+    set(PROTOVALIDATE_DIR "" CACHE PATH "checkout of bufbuild/protovalidate, for the conformance test")
+    if(PROTOVALIDATE_DIR)
+      add_test(NAME conformance
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/conformance/run.sh ${PROTOVALIDATE_DIR}
+                ${CMAKE_CURRENT_BINARY_DIR}/conformance)
+      set_tests_properties(conformance PROPERTIES TIMEOUT 900 ENVIRONMENT
+        "PROTOC=${PROTOC};PROTOC_GEN_C=${PROTOC_GEN_C};PLUGIN=$<TARGET_FILE:protoc-gen-c-validate>")
+    endif()
   endif()
 
   add_executable(test-pipe t/pipe.c

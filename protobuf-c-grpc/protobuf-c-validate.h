@@ -25,6 +25,23 @@
 extern "C" {
 #endif
 
+/** One element of the path of a field: a name, or the subscript of the name before it. */
+typedef enum {
+	PROTOBUF_C_PATH_NAME,		/**< a field: `name` */
+	PROTOBUF_C_PATH_INDEX,		/**< an item of a repeated field: `index` */
+	PROTOBUF_C_PATH_KEY_STRING,	/**< an entry of a map with string keys: `key_string` */
+	PROTOBUF_C_PATH_KEY_INT,	/**< ... with signed integer keys: `key_int` */
+	PROTOBUF_C_PATH_KEY_UINT,	/**< ... with unsigned integer keys: `key_uint` */
+	PROTOBUF_C_PATH_KEY_BOOL	/**< ... with bool keys: `key_int` is 0 or 1 */
+} ProtobufCPathKind;
+
+typedef struct ProtobufCPathElement {
+	ProtobufCPathKind kind;
+	const char *name;		/**< PATH_NAME and PATH_KEY_STRING (the key) */
+	uint64_t index;			/**< PATH_INDEX, PATH_KEY_UINT */
+	int64_t key_int;		/**< PATH_KEY_INT, PATH_KEY_BOOL */
+} ProtobufCPathElement;
+
 /** One rule that a message breaks. */
 typedef struct ProtobufCViolation {
 	/** The field, as a path: `name`, `address.street`, `phones[2].number`,
@@ -33,8 +50,16 @@ typedef struct ProtobufCViolation {
 	/** The rule, as protovalidate names it: `string.min_len`, `int32.gt_lt`,
 	 *  `required`, `repeated.unique`... */
 	char *rule_id;
+	/** The rule that is broken, as a path into the rules of the field, as
+	 *  protovalidate's `Violation.rule` has it: `int32.gt` (for rule_id `int32.gt_lt`),
+	 *  `map.keys.string.min_len`, `repeated.items.string.min_len`, `required`. */
+	char *rule_path;
 	/** A sentence for a person: `must be at least 3 characters`. */
 	char *message;
+	/** The path of the field in parts (the names and subscripts of field_path),
+	 *  for a program that wants field numbers or its own format. */
+	ProtobufCPathElement *path;
+	size_t n_path;
 	/** The rule is of the key of a map entry, not of its value. */
 	int for_key;
 } ProtobufCViolation;
@@ -87,12 +112,15 @@ void protobuf_c_validation_push_key_bool(ProtobufCValidation *v, int key);
 void protobuf_c_validation_pop(ProtobufCValidation *v);
 /** Violations from now are of a map's key (`for_key`), until set to 0 again. */
 void protobuf_c_validation_set_for_key(ProtobufCValidation *v, int for_key);
-void protobuf_c_validation_add(ProtobufCValidation *v, const char *rule_id, const char *message);
-void protobuf_c_validation_addf(ProtobufCValidation *v, const char *rule_id, const char *fmt, ...)
-	__attribute__((format(printf, 3, 4)));
+void protobuf_c_validation_add(ProtobufCValidation *v, const char *rule_id, const char *rule_path,
+			       const char *message);
+void protobuf_c_validation_addf(ProtobufCValidation *v, const char *rule_id, const char *rule_path,
+				const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 /** Is it over: fail-fast, and a violation has been found. */
 int protobuf_c_validation_stopped(const ProtobufCValidation *v);
 
+/** Is `value` the default that protobuf-c puts in the field `id` of a message that does not set it? */
+int protobuf_c_validate_is_default(const ProtobufCMessageDescriptor *d, unsigned id, const void *value);
 /** The number of characters (code points) in a UTF-8 string. */
 size_t protobuf_c_validate_utf8_length(const char *s);
 int protobuf_c_validate_bytes_has_prefix(const ProtobufCBinaryData *d, const void *prefix, size_t n);
