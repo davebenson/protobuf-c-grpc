@@ -274,6 +274,9 @@ code, with a latency histogram, in the names of go-grpc-prometheus, and serves
     so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);   /* a client's options too */
     protobuf_c_grpc_prometheus_listen(prom, so.io, "127.0.0.1", 9100, NULL);
 
+(`po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL` writes the names of
+gRPC's own OpenTelemetry metrics, gRFC A66, as grpc-go and grpc-java do.)
+
 See [METRICS.md](METRICS.md).
 
 ## Calls, errors and streaming

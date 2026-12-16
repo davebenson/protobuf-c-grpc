@@ -149,8 +149,13 @@ how people will first meet it.
   method and status code, a latency histogram, message sizes (and the bytes on
   the wire, for compression), in go-grpc-prometheus' names where it has them,
   for servers and clients, with an HTTP `/metrics` endpoint.
-- [ ] Prometheus, more: the names and labels of OpenTelemetry's gRPC metrics
-  (`rpc.server.duration`, ...); TLS and Basic auth for the endpoint; keep-alive
+- [x] gRPC's OpenTelemetry metric names (gRFC A66), in the Prometheus plugin
+  (`styles`); not OpenTelemetry's older `rpc.server.duration` family.
+- [ ] An OTLP exporter for the same data (push to a collector, with the client of
+  this library and the OTLP protos), and the A66 attributes `grpc.lb.*`,
+  `grpc.disconnect_error` and the per-channel metrics (A78, A94) that need a load
+  balancer.
+- [ ] Prometheus, more: TLS and Basic auth for the endpoint; keep-alive
   connections and gzip in the endpoint; in-flight gauges; exemplars (trace ids,
   with Tracing); the message sizes in the stock snapshots too (the stats
   updater has the hooks; `ProtobufCGrpcStats` has no bytes yet).

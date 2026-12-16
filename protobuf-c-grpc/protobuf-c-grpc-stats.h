@@ -236,6 +236,15 @@ struct ProtobufCGrpcStatsUpdaterFactory {
 	/** A new updater for a server; NULL if out of memory. */
 	ProtobufCGrpcServerStatsUpdater *(*new_server)(
 		ProtobufCGrpcStatsUpdaterFactory *self);
+	/**
+	 * Optional. If set, a client calls this instead of `new_client`, and says
+	 * its target in the canonical form of gRPC ("dns:///host:port", with a
+	 * bracketed IPv6 literal, or "unix:path"), which a metric can carry as
+	 * `grpc.target`. The string is valid only during the call. (Added after the
+	 * members above: a factory that predates it must have it zeroed.)
+	 */
+	ProtobufCGrpcClientStatsUpdater *(*new_client_target)(
+		ProtobufCGrpcStatsUpdaterFactory *self, const char *target);
 };
 
 /**

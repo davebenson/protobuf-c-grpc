@@ -120,6 +120,11 @@ static void *step_timer;
 static unsigned metrics_port;
 static int n_done;
 static int phase;
+static unsigned server_port;
+static unsigned styles_now;			/* ProtobufCGrpcPrometheusStyle bits of the run */
+
+#define GO_STYLE (PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GO_GRPC)
+#define OTEL_STYLE (PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL)
 
 static void step(void *unused);
 
@@ -261,6 +266,13 @@ http(const char *request, void (*done)(const char *response))
 	test_assert(io->connect(io, "127.0.0.1", metrics_port, http_connected, h, &handle) == 0);
 }
 
+#define LACKS(text, what) do { \
+		if (strstr((text), (what)) != NULL) { \
+			fprintf(stderr, "should not be there: %s\n", (what)); \
+			test_assert(0); \
+		} \
+	} while (0)
+
 #define HAS(text, what) do { \
 		if (strstr((text), (what)) == NULL) { \
 			fprintf(stderr, "missing: %s\n--- in:\n%s\n", (what), (text)); \
@@ -292,7 +304,10 @@ got_metrics(const char *r)
 	HAS(r, "HTTP/1.1 200 OK\r\n");
 	HAS(r, "Content-Type: text/plain; version=0.0.4; charset=utf-8");
 	HAS(r, "Connection: close");
-	HAS(r, "grpc_server_started_total{grpc_type=\"unary\",grpc_service=\"example.Greeter\",grpc_method=\"SayHello\"} 3");
+	if (styles_now & GO_STYLE)
+		HAS(r, "grpc_server_started_total{grpc_type=\"unary\",grpc_service=\"example.Greeter\",grpc_method=\"SayHello\"} 3");
+	else
+		HAS(r, "grpc_server_call_started_total{grpc_method=\"example.Greeter/SayHello\"} 3");
 	puts("prometheus: GET /metrics ok");
 	http("GET /nothing HTTP/1.1\r\nHost: x\r\n\r\n", got_404);
 }
@@ -311,14 +326,68 @@ value_of(const char *text, const char *prefix)
 	return strtod(p + strlen(prefix), NULL);
 }
 
+#define OM(m) "grpc_method=\"example.Greeter/" m "\""
+
+/* gRFC A66's families (style GRPC_OTEL), as OpenTelemetry's Prometheus exporter names them */
+static void
+check_otel(const char *t)
+{
+	char want[400];
+
+	/* the server: per call, by status */
+	HAS(t, "# TYPE grpc_server_call_started_total counter");
+	HAS(t, "grpc_server_call_started_total{" OM("SayHello") "} 3\n");
+	HAS(t, "grpc_server_call_started_total{" OM("Collect") "} 1\n");
+	HAS(t, "# TYPE grpc_server_call_duration_seconds histogram");
+	HAS(t, "grpc_server_call_duration_seconds_count{" OM("SayHello") ",grpc_status=\"OK\"} 2\n");
+	HAS(t, "grpc_server_call_duration_seconds_count{" OM("SayHello") ",grpc_status=\"NOT_FOUND\"} 1\n");
+	HAS(t, "grpc_server_call_duration_seconds_bucket{" OM("SayHello") ",grpc_status=\"OK\",le=\"+Inf\"} 2\n");
+	HAS(t, "grpc_server_call_duration_seconds_bucket{" OM("SayHello") ",grpc_status=\"OK\",le=\"0\"} 0\n");
+	HAS(t, "le=\"100\"");
+	/* the totals of a call: SayHello OK twice (5 in and 5 out each), NOT_FOUND once (6 in, 0 out) */
+	HAS(t, "# TYPE grpc_server_call_rcvd_total_compressed_message_size_bytes histogram");
+	HAS(t, "grpc_server_call_rcvd_total_compressed_message_size_bytes_sum{" OM("SayHello") ",grpc_status=\"OK\"} 10\n");
+	HAS(t, "grpc_server_call_rcvd_total_compressed_message_size_bytes_sum{" OM("SayHello") ",grpc_status=\"NOT_FOUND\"} 6\n");
+	HAS(t, "grpc_server_call_sent_total_compressed_message_size_bytes_sum{" OM("SayHello") ",grpc_status=\"OK\"} 10\n");
+	HAS(t, "grpc_server_call_sent_total_compressed_message_size_bytes_sum{" OM("SayHello") ",grpc_status=\"NOT_FOUND\"} 0\n");
+	HAS(t, "grpc_server_call_sent_total_compressed_message_size_bytes_count{" OM("SayHello") ",grpc_status=\"NOT_FOUND\"} 1\n");
+	/* the sum over a whole stream: Collect got two messages of 3, and answered with 11 */
+	HAS(t, "grpc_server_call_rcvd_total_compressed_message_size_bytes_sum{" OM("Collect") ",grpc_status=\"OK\"} 6\n");
+	HAS(t, "grpc_server_call_sent_total_compressed_message_size_bytes_sum{" OM("Collect") ",grpc_status=\"OK\"} 11\n");
+	HAS(t, "grpc_server_call_sent_total_compressed_message_size_bytes_bucket{" OM("Collect") ",grpc_status=\"OK\",le=\"1024\"} 1\n");
+	HAS(t, "le=\"4294967296\"");
+#ifdef PROM_TEST_ZLIB
+	/* compressed, as the name says: far less than the 4509 bytes of the three replies */
+	test_assert(value_of(t, "grpc_server_call_sent_total_compressed_message_size_bytes_sum{" OM("SayHelloMany") ",grpc_status=\"OK\"} ") < 600);
+#else
+	HAS(t, "grpc_server_call_sent_total_compressed_message_size_bytes_sum{" OM("SayHelloMany") ",grpc_status=\"OK\"} 4509\n");
+#endif
+	/* the client: attempts, with the target; and the call, which is the same here */
+	snprintf(want, sizeof want, "grpc_client_attempt_started_total{" OM("SayHello") ",grpc_target=\"dns:///127.0.0.1:%u\"} 3\n", server_port);
+	HAS(t, want);
+	snprintf(want, sizeof want, "grpc_client_attempt_duration_seconds_count{" OM("SayHello") ",grpc_target=\"dns:///127.0.0.1:%u\",grpc_status=\"NOT_FOUND\"} 1\n", server_port);
+	HAS(t, want);
+	snprintf(want, sizeof want, "grpc_client_call_duration_seconds_count{" OM("SayHello") ",grpc_target=\"dns:///127.0.0.1:%u\",grpc_status=\"OK\"} 2\n", server_port);
+	HAS(t, want);
+	snprintf(want, sizeof want, "grpc_client_attempt_sent_total_compressed_message_size_bytes_sum{" OM("Collect") ",grpc_target=\"dns:///127.0.0.1:%u\",grpc_status=\"OK\"} 6\n", server_port);
+	HAS(t, want);
+	snprintf(want, sizeof want, "grpc_client_attempt_rcvd_total_compressed_message_size_bytes_sum{" OM("Collect") ",grpc_target=\"dns:///127.0.0.1:%u\",grpc_status=\"OK\"} 11\n", server_port);
+	HAS(t, want);
+	HAS(t, "# TYPE grpc_client_call_duration_seconds histogram");
+	puts("prometheus: gRFC A66 families ok");
+}
+
 static void
 check_text(void)
 {
 	char *t = protobuf_c_grpc_prometheus_render(prom);
 
 	test_assert(t != NULL);
-	if (getenv("PROMETHEUS_DUMP") != NULL)
-		fputs(t, stdout);
+	if (getenv("PROMETHEUS_DUMP") != NULL && (unsigned) atoi(getenv("PROMETHEUS_DUMP")) == styles_now)
+		fputs(t, stdout);	/* PROMETHEUS_DUMP=1 (go), 2 (A66) or 3 (both): for looking at it */
+	HAS(t, "grpc_server_connections_opened_total 1\n");
+	HAS(t, "grpc_client_connections_opened_total 1\n");
+	if (styles_now & GO_STYLE) {
 	/* the server */
 	HAS(t, "# TYPE grpc_server_started_total counter");
 	HAS(t, "grpc_server_started_total{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 3\n");
@@ -337,6 +406,9 @@ check_text(void)
 	HAS(t, "grpc_server_handling_seconds_sum{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} ");
 	HAS(t, "le=\"0.005\"");
 	HAS(t, "le=\"10\"");
+	/* the bounds are written whole, not with %g's six digits */
+	HAS(t, "le=\"1048576\"");
+	HAS(t, "le=\"4194304\"");
 	/* message sizes: SayHello got "ann", "ann", "fail": 5 + 5 + 6 bytes, and
 	 * answered two of them with 5 + 5; Collect got two of 3 (name "x"); the
 	 * stream method had a request of 1505 (1500 'b's, count 3) and sent 3 of
@@ -379,6 +451,18 @@ check_text(void)
 		test_assert(p != NULL && strstr(p + 1, "# TYPE grpc_server_handled_total") == NULL);
 		test_assert(strstr(t, "# HELP grpc_server_handled_total") < p);
 	}
+	} else {
+		LACKS(t, "grpc_server_started_total");
+		LACKS(t, "grpc_server_handled_total");
+		LACKS(t, "grpc_client_msg_sent_bytes");
+	}
+	if (styles_now & OTEL_STYLE) {
+		check_otel(t);
+	} else {
+		LACKS(t, "grpc_server_call_");
+		LACKS(t, "grpc_client_attempt_");
+		LACKS(t, "grpc_client_call_");
+	}
 	free(t);
 	/* the ordinary statistics go on working */
 	{
@@ -409,45 +493,23 @@ step(void *unused)
 	io->destroy(io);
 }
 
-int
-main(void)
+static void
+run_scenario(unsigned styles)
 {
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	unsigned port = test_free_port();
-	ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
-	static const double backwards[] = { 1, 0.5 };
-	static const double mine[] = { 0.001, 0.1 };
+	ProtobufCGrpcPrometheusOptions po;
 
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
-
-	/* options: buckets must ascend */
-	po.buckets = backwards;
-	po.n_buckets = 2;
-	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
-	po.buckets = NULL;
-	po.n_buckets = 0;
-	po.size_buckets = backwards;
-	po.n_size_buckets = 2;
-	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
-	po.size_buckets = NULL;
-	po.n_size_buckets = 0;
-	po.buckets = mine;
-	po.n_buckets = 2;
-	{
-		ProtobufCGrpcPrometheus *p2 = protobuf_c_grpc_prometheus_new(&po);
-		char *t;
-
-		test_assert(p2 != NULL);
-		t = protobuf_c_grpc_prometheus_render(p2);
-		test_assert(t != NULL && t[0] == 0);	/* nothing counted: nothing said */
-		free(t);
-		protobuf_c_grpc_prometheus_free(p2);
-	}
-
-	prom = protobuf_c_grpc_prometheus_new(NULL);
+	po = (ProtobufCGrpcPrometheusOptions) PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+	po.styles = styles;
+	styles_now = styles != 0 ? styles : GO_STYLE;
+	n_done = 0;
+	phase = 0;
+	prom = protobuf_c_grpc_prometheus_new(&po);
 	test_assert(prom != NULL);
+	server_port = port;
 	loop = test_loop_new();
 	so.services = services;
 	so.n_services = 1;
@@ -489,6 +551,55 @@ main(void)
 	test_assert(test_loop_close(loop) == 0);
 	protobuf_c_grpc_prometheus_free(prom);
 	test_assert(phase == 5);
+}
+
+int
+main(void)
+{
+	ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+	static const double backwards[] = { 1, 0.5 };
+	static const double mine[] = { 0.001, 0.1 };
+
+	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+
+	/* options: buckets must ascend */
+	po.buckets = backwards;
+	po.n_buckets = 2;
+	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	po.buckets = NULL;
+	po.n_buckets = 0;
+	po.size_buckets = backwards;
+	po.n_size_buckets = 2;
+	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	po.size_buckets = NULL;
+	po.n_size_buckets = 0;
+	po.buckets = mine;
+	po.n_buckets = 2;
+	{
+		ProtobufCGrpcPrometheus *p2 = protobuf_c_grpc_prometheus_new(&po);
+		char *t;
+
+		test_assert(p2 != NULL);
+		t = protobuf_c_grpc_prometheus_render(p2);
+		test_assert(t != NULL && t[0] == 0);	/* nothing counted: nothing said */
+		free(t);
+		protobuf_c_grpc_prometheus_free(p2);
+	}
+
+	/* the A66 buckets must ascend too */
+	po = (ProtobufCGrpcPrometheusOptions) PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+	po.otel_buckets = backwards;
+	po.n_otel_buckets = 2;
+	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	po.otel_buckets = NULL;
+	po.n_otel_buckets = 0;
+	po.otel_size_buckets = backwards;
+	po.n_otel_size_buckets = 2;
+	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+
+	run_scenario(0);			/* the default: go-grpc-prometheus' names */
+	run_scenario(OTEL_STYLE);		/* gRFC A66's only */
+	run_scenario(GO_STYLE | OTEL_STYLE);	/* both */
 	puts("prometheus: ok");
 	return 0;
 }

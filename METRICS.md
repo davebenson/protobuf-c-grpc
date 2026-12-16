@@ -70,7 +70,9 @@ connection events (`connection_opened`, `connection_closed`, and for a client
 you get `protobuf_c_grpc_stats_factory_default()`, which keeps totals and a
 breakdown per method; `protobuf_c_grpc_stats_factory_small()` keeps the
 totals only (`n_methods` is then 0), a few numbers instead of a table. Write a
-factory of your own to feed a metrics system as things happen.
+factory of your own to feed a metrics system as things happen. A factory may
+also set `new_client_target`, which a client calls instead of `new_client`,
+telling its target (`dns:///host:port`), for a label.
 
 ## Timing
 
@@ -131,6 +133,32 @@ are Prometheus' defaults (5 ms to 10 s) and those of the sizes are 64 B to
 method has three histograms and a dozen counters for a server, as many for a
 client: with many methods, that is a lot of series, which Prometheus' relabeling
 can drop (`metric_relabel_configs`) where they are not wanted.
+
+### gRPC's OpenTelemetry names (gRFC A66)
+
+grpc-go, grpc-java and gRPC C++ export their own
+[OpenTelemetry metrics](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md),
+by call and not by message. To have the same names here (as OpenTelemetry's
+Prometheus exporter writes them), set the `styles` option:
+
+    po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;   /* or both, ORed with _STYLE_GO_GRPC */
+
+| server | client | |
+|---|---|---|
+| `grpc_server_call_started_total` | `grpc_client_attempt_started_total` | counters; `grpc_method`, and on a client `grpc_target` |
+| `grpc_server_call_duration_seconds` | `grpc_client_attempt_duration_seconds`, `grpc_client_call_duration_seconds` | histograms; `grpc_status` too |
+| `grpc_server_call_sent_total_compressed_message_size_bytes`, `..._rcvd_...` | the same, with `grpc_client_attempt_` | histograms of the bytes of all the messages of a call, as they travelled (compressed if they were; no framing) |
+
+`grpc_method` is `package.Service/Method` (only methods that the server has, so
+there is no `other`), `grpc_status` the name of the code (`OK`,
+`DEADLINE_EXCEEDED`), and `grpc_target` the target as gRPC canonicalizes it:
+`dns:///host:port` (an IPv6 literal in brackets), or `unix:path`. A client has
+no retries, so its attempt is its call, and the two duration histograms are the
+same numbers. The buckets are those of the proposal, 0 to 100 seconds and 0 to
+4 GiB; `otel_buckets` and `otel_size_buckets` change them. These histograms are
+by status, so a method has one set of 42 and two of 15 buckets for each status
+that has happened. Setting both styles writes both families, which is how to
+move dashboards over; the connection counters are there in either.
 
 The registry may be shared by several servers and clients, which add up, and
 must outlive them. The snapshots (`protobuf_c_grpc_server_get_stats()`) go on

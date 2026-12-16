@@ -164,7 +164,21 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	c->thread_safe = o.thread_safe != 0;
 	factory = o.stats_factory != NULL ? o.stats_factory
 					  : protobuf_c_grpc_stats_factory_default();
-	c->stats = factory->new_client(factory);
+	if (factory->new_client_target != NULL) {
+		/* the target of gRPC's naming: dns:///host:port, or unix:path */
+		const char *unix_path = protobuf_c_grpc_io_unix_path(o.host);
+		char target[400];
+
+		if (unix_path != NULL)
+			snprintf(target, sizeof target, "unix:%s", unix_path);
+		else if (strchr(o.host, ':') != NULL)	/* an IPv6 literal */
+			snprintf(target, sizeof target, "dns:///[%s]:%u", o.host, o.port);
+		else
+			snprintf(target, sizeof target, "dns:///%s:%u", o.host, o.port);
+		c->stats = factory->new_client_target(factory, target);
+	} else {
+		c->stats = factory->new_client(factory);
+	}
 	if (c->stats == NULL) {
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);

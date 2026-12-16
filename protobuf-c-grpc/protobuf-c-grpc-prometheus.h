@@ -35,6 +35,30 @@ extern "C" {
 /** The counters of all the servers and clients that were given its factory. */
 typedef struct ProtobufCGrpcPrometheus ProtobufCGrpcPrometheus;
 
+/**
+ * Which names the metrics have (bits of the `styles` option; both may be set,
+ * which is the way to migrate dashboards).
+ */
+typedef enum {
+	/**
+	 * The default (what 0 means): those of go-grpc-prometheus,
+	 * grpc_server_handled_total{grpc_code} and the like: counters and
+	 * histograms per method, with the messages counted one by one.
+	 */
+	PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GO_GRPC = 1,
+	/**
+	 * Those of gRPC's own OpenTelemetry metrics (gRFC A66), as OpenTelemetry's
+	 * Prometheus exporter writes them: grpc_server_call_started_total,
+	 * grpc_server_call_duration_seconds{grpc_method,grpc_status},
+	 * grpc_server_call_{sent,rcvd}_total_compressed_message_size_bytes,
+	 * and for a client grpc_client_attempt_started_total,
+	 * grpc_client_attempt_duration_seconds, the same two sizes and
+	 * grpc_client_call_duration_seconds, with `grpc_target` (see below). A
+	 * client's attempt is its call: there are no retries.
+	 */
+	PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL = 2
+} ProtobufCGrpcPrometheusStyle;
+
 /** Options; see the note about options structs in protobuf-c-grpc.h. */
 typedef struct ProtobufCGrpcPrometheusOptions {
 	/** sizeof(ProtobufCGrpcPrometheusOptions). */
@@ -54,6 +78,17 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 	 */
 	const double *size_buckets;
 	size_t n_size_buckets;
+	/** Bits of ProtobufCGrpcPrometheusStyle; 0 is the go-grpc-prometheus names. */
+	unsigned styles;
+	/**
+	 * The buckets of the latency (seconds) and the size (bytes) histograms of
+	 * the GRPC_OTEL style, ascending. NULL (and 0): those that gRFC A66 lists
+	 * (0, 10 us ... 100 s; 0, 1 KiB ... 4 GiB).
+	 */
+	const double *otel_buckets;
+	size_t n_otel_buckets;
+	const double *otel_size_buckets;
+	size_t n_otel_size_buckets;
 } ProtobufCGrpcPrometheusOptions;
 
 #define PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT \
@@ -91,7 +126,10 @@ ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_prometheus_factory(
  *
  * and grpc_server_connections_{opened,closed}_total,
  * grpc_client_connections_{opened,closed}_total and
- * grpc_client_connect_failures_total. `grpc_type` is unary, client_stream,
+ * grpc_client_connect_failures_total. (That is the GO_GRPC style, the
+ * default; with the GRPC_OTEL style the families of gRFC A66 are written
+ * instead, or as well if both are asked for, and the connection ones are
+ * always there.) `grpc_type` is unary, client_stream,
  * server_stream or bidi_stream. A server's received messages are requests, a
  * client's are responses. Returns a string to give to free(), or NULL if
  * memory is short.
