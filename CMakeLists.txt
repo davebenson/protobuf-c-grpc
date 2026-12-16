@@ -222,6 +222,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-auth.c
   protobuf-c-grpc/protobuf-c-grpc-stats.c
   protobuf-c-grpc/protobuf-c-grpc-observers.c
+  protobuf-c-grpc/protobuf-c-grpc-validator.c
   protobuf-c-grpc/protobuf-c-grpc-log.c
   protobuf-c-grpc/protobuf-c-validate.c
   protobuf-c-grpc/protobuf-c-grpc-idmap.c
@@ -267,6 +268,7 @@ install(FILES
   protobuf-c-grpc/protobuf-c-grpc-events.h
   protobuf-c-grpc/protobuf-c-grpc-log.h
   protobuf-c-grpc/protobuf-c-validate.h
+  protobuf-c-grpc/protobuf-c-grpc-validator.h
   protobuf-c-grpc/grpc-reflection.pb-c.h
   protobuf-c-grpc/grpc-reflection.svc.pb-c.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
@@ -1303,6 +1305,16 @@ if(BUILD_TESTS)
     target_link_libraries(test-log-${backend} protobuf-c-grpc-${lib})
     add_test(NAME log-${backend} COMMAND test-log-${backend})
     set_tests_properties(log-${backend} PROPERTIES TIMEOUT 60)
+
+    add_executable(test-validator-${backend} t/validator.c
+      t/loop-backend-${backend}.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+    target_include_directories(test-validator-${backend} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t
+      ${CMAKE_CURRENT_BINARY_DIR}/examples)
+    target_link_libraries(test-validator-${backend} protobuf-c-grpc-${lib})
+    add_test(NAME validator-${backend} COMMAND test-validator-${backend})
+    set_tests_properties(validator-${backend} PROPERTIES TIMEOUT 60)
 
     add_executable(test-trace-${backend} t/trace.c
       t/loop-backend-${backend}.c

@@ -137,6 +137,8 @@ struct Call {
 	/* method being invoked */
 	ProtobufCAsyncSvc *service;	/* server only */
 	const ProtobufCSvcMethodDescriptor *method;
+	ProtobufCGrpcValidator *const *vreq;	/* server: checks of the request messages, or NULL */
+	char *val_msg;			/* why a request failed them (malloc'd) */
 	unsigned method_index;
 	unsigned stream_flags;		/* PROTOBUF_C_METHOD_*_STREAMING */
 
@@ -940,6 +942,7 @@ call_unref(Call *c)
 	free(c->infl);
 	free(c->msg);
 	free(c->path);
+	free(c->val_msg);
 	free(c->grpc_message);
 	{
 		size_t i;
@@ -2312,6 +2315,17 @@ server_on_message(Call *c, const uint8_t *data, size_t len)
 		return PROTOBUF_C_ERROR_INTERNAL;	/* request parse failure */
 	}
 	call_note_received(c, len);
+	if (c->vreq != NULL) {
+		ProtobufCGrpcValidationFailure f;
+
+		if (protobuf_c_grpc__validators_run(c->vreq, msg, &f) != 0) {
+			/* the call ends with the validator's status and words */
+			free(c->val_msg);
+			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid message");
+			protobuf_c_message_free_unpacked(msg, NULL);
+			return f.status;
+		}
+	}
 	if (c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) {
 		if (c->requests != NULL) {
 			c->refs++;
@@ -2443,8 +2457,10 @@ server_start_dispatch(Call *c, bool fin)
 			int rv = call_feed(c, data, len, server_on_message);
 
 			if (rv != 0) {
-				server_finish(c, rv, "bad request message");
-				server_abort(c, rv, "bad request message");
+				const char *why = c->val_msg != NULL ? c->val_msg : "bad request message";
+
+				server_finish(c, rv, why);
+				server_abort(c, rv, why);
 			}
 		}
 		free(data);
@@ -2652,6 +2668,8 @@ server_on_headers_end(Call *c, bool fin)
 				free(hdrs);
 				c->method = &d->methods[j];
 				c->method_index = (unsigned) j;
+				if (srv->validators != NULL && srv->validators[i] != NULL)
+					c->vreq = srv->validators[i][j].req;
 				c->stream_flags = protobuf_c_svc_descriptor_method_flags(
 					d, (unsigned) j);
 				goto found;
@@ -3984,9 +4002,12 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 			return 0;
 		rv = call_feed(c, data, datalen, server_on_message);
 		if (rv != 0) {
-			call_message_error(c, rv);
-			server_finish(c, rv, "bad request message");
-			server_abort(c, rv, "bad request message");
+			const char *why = c->val_msg != NULL ? c->val_msg : "bad request message";
+
+			if (c->val_msg == NULL)
+				call_message_error(c, rv);
+			server_finish(c, rv, why);
+			server_abort(c, rv, why);
 		}
 	} else if (c->http_status != 200) {
 		return 0;		/* an HTTP error page, not gRPC messages */
@@ -4747,12 +4768,27 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 	for (i = 0; i < server->n_services; i++)
 		if (strcmp(server->services[i]->descriptor->name, name) == 0)
 			return -1;
+	ProtobufCGrpcMethodValidators *mv = NULL, **vn;
+
+	if (protobuf_c_grpc__validators_new(server->vfactories, server->n_vfactories, true,
+					    service->descriptor, &mv) != 0)
+		return -1;
 	n = realloc(server->services, (server->n_services + 1) * sizeof(*n));
-	if (n == NULL)
+	vn = realloc(server->validators, (server->n_services + 1) * sizeof(*vn));
+	if (vn != NULL)
+		server->validators = vn;
+	if (n == NULL || vn == NULL) {
+		protobuf_c_grpc__validators_free(mv, service->descriptor->n_methods);
+		if (n != NULL)
+			server->services = n;
 		return -1;
+	}
 	server->services = n;
-	if (protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0)
+	if (protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0) {
+		protobuf_c_grpc__validators_free(mv, service->descriptor->n_methods);
 		return -1;
+	}
+	vn[server->n_services] = mv;
 	n[server->n_services++] = service;
 	return 0;
 }

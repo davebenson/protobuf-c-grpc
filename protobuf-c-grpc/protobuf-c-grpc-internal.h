@@ -183,6 +183,24 @@ int protobuf_c_grpc__obs_init(ProtobufCGrpcObservers *set, bool is_server,
 			       const char *client_target);
 /* Destroys the observers that were made by obs_init (the updaters). */
 void protobuf_c_grpc__obs_free(ProtobufCGrpcObservers *set);
+/* The validators that a server or client's factories make for the methods of a
+ * service (protobuf-c-grpc-validator.h), by method index. A list is NULL-terminated,
+ * and NULL for none. */
+typedef struct ProtobufCGrpcMethodValidators {
+	ProtobufCGrpcValidator **req, **resp;
+} ProtobufCGrpcMethodValidators;
+/* Ask the factories about each method of `service`. *out is NULL if none is
+ * validated (also then 0). -1: out of memory. */
+int protobuf_c_grpc__validators_new(ProtobufCGrpcValidatorFactory *const *factories, size_t n,
+				    bool server, const ProtobufCSvcDescriptor *service,
+				    ProtobufCGrpcMethodValidators **out);
+void protobuf_c_grpc__validators_free(ProtobufCGrpcMethodValidators *mv, size_t n_methods);
+/* 0 if `list` (may be NULL) accepts `message`; else -1, with the first failure,
+ * its status set. The message in `failure` is for the caller to free. */
+int protobuf_c_grpc__validators_run(ProtobufCGrpcValidator *const *list,
+				    const ProtobufCMessage *message,
+				    ProtobufCGrpcValidationFailure *failure);
+
 /* A set of the program's own observers only (a lone connection). */
 int protobuf_c_grpc__obs_init_plain(ProtobufCGrpcObservers *set,
 				     ProtobufCGrpcObserver *const *observers, size_t n_observers);
@@ -213,6 +231,9 @@ typedef struct ServerShared {
 struct ProtobufCGrpcServer {
 	ProtobufCAsyncSvc **services;
 	size_t n_services;
+	ProtobufCGrpcMethodValidators **validators;	/* by service, as `services`; entries may be NULL */
+	ProtobufCGrpcValidatorFactory **vfactories;	/* the options' (copied) */
+	size_t n_vfactories;
 	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
 
 	/* Set up by protobuf_c_grpc_server_new() when it is given an I/O

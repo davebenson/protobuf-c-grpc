@@ -71,7 +71,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
-	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c t/log.c t/trace.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
+	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c t/log.c t/trace.c t/validator.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
 	examples/greeter.proto examples/libuv-server.c \
 	examples/libuv-client.c examples/cloud-auth-client.c examples/smoke-test.sh examples/background-rpc.c \
@@ -101,6 +101,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-auth.c \
 	protobuf-c-grpc/protobuf-c-grpc-stats.c \
 	protobuf-c-grpc/protobuf-c-grpc-observers.c \
+	protobuf-c-grpc/protobuf-c-grpc-validator.c \
 	protobuf-c-grpc/protobuf-c-grpc-log.c \
 	protobuf-c-grpc/protobuf-c-validate.c \
 	protobuf-c-grpc/protobuf-c-grpc-error.c \
@@ -151,6 +152,7 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc-stats.h \
 	protobuf-c-grpc/protobuf-c-grpc-events.h \
 	protobuf-c-grpc/protobuf-c-grpc-log.h \
+	protobuf-c-grpc/protobuf-c-grpc-validator.h \
 	protobuf-c-grpc/protobuf-c-validate.h \
 	protobuf-c-grpc/protobuf-c-grpc-error.h \
 	protobuf-c-grpc/protobuf-c-grpc-streams.h \
@@ -795,6 +797,23 @@ t_test_trace_poll_SOURCES = t/trace.c t/loop-backend-poll.c
 nodist_t_test_trace_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_trace_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_trace_poll_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+endif
+# validators: the factories of a server's checks
+if BUILD_UV_TESTS
+check_PROGRAMS += t/test-validator-uv
+TESTS += t/test-validator-uv
+t_test_validator_uv_SOURCES = t/validator.c t/loop-backend-uv.c
+nodist_t_test_validator_uv_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_validator_uv_CPPFLAGS = $(AM_CPPFLAGS) $(LIBUV_CFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_validator_uv_LDADD = libprotobuf-c-grpc-uv.la libprotobuf-c-grpc.la $(LIBUV_LIBS) $(PROTOBUF_C_LIBS)
+endif
+if BUILD_POLL_TESTS
+check_PROGRAMS += t/test-validator-poll
+TESTS += t/test-validator-poll
+t_test_validator_poll_SOURCES = t/validator.c t/loop-backend-poll.c
+nodist_t_test_validator_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_validator_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_validator_poll_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 endif
 # Prometheus plugin and its endpoint
 if BUILD_UV_TESTS

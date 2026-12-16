@@ -35,6 +35,7 @@
 #include "protobuf-c-grpc-events.h"
 #include "protobuf-c-grpc-auth.h"
 #include "protobuf-c-grpc-compress.h"
+#include "protobuf-c-grpc-validator.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -329,6 +330,16 @@ struct ProtobufCGrpcServerOptions {
 	 *  last event has been delivered), to free one that was made for the call. */
 	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
 	void *tracer_data;
+	/**
+	 * Factories of validators (protobuf-c-grpc-validator.h), asked for each method
+	 * of each service as it is added: the requests of a method that a validator is
+	 * made for are checked after the caller is authenticated and before the handler
+	 * is called, and one that fails is answered with the validator's status. The
+	 * array is copied; the factories stay yours and must outlive the server. A
+	 * service added before this server was made (`services`) is covered too.
+	 */
+	ProtobufCGrpcValidatorFactory *const *validator_factories;
+	size_t n_validator_factories;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
