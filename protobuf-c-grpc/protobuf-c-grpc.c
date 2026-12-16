@@ -87,6 +87,7 @@ struct ClientService {
 					 * from here (it may change) */
 	ProtobufCGrpcConn *conn;	/* direct mode */
 	ClientService *next;
+	ProtobufCGrpcMethodValidators *validators;	/* channel mode: by method, or NULL */
 };
 
 /* ProtobufCGrpcConn::drain: winding a connection down */
@@ -137,7 +138,9 @@ struct Call {
 	/* method being invoked */
 	ProtobufCAsyncSvc *service;	/* server only */
 	const ProtobufCSvcMethodDescriptor *method;
-	ProtobufCGrpcValidator *const *vreq;	/* server: checks of the request messages, or NULL */
+	ProtobufCGrpcValidator *const *vreq;	/* checks of the messages the call receives (server) or
+						 * sends in a stream (client), or NULL */
+	ProtobufCGrpcValidator *const *vresp;	/* checks of the messages it sends (server) or receives (client) */
 	char *val_msg;			/* why a request failed them (malloc'd) */
 	unsigned method_index;
 	unsigned stream_flags;		/* PROTOBUF_C_METHOD_*_STREAMING */
@@ -761,19 +764,32 @@ count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor 
 	}
 }
 
-/* A message could not be taken (why: c->err_why). */
+/* A message could not be taken, or was refused by a validator: `text` is why. */
+static void
+call_message_error_text(Call *c, int status, ProtobufCGrpcLogLevel level, const char *text)
+{
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR, level)) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR, level);
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = text;
+		call_emit(c, &ev);
+	}
+}
+
+/* A message could not be taken (why: c->err_why, or the validator's words in
+ * c->val_msg: a request that a caller got wrong is a warning, not an error). */
 static void
 call_message_error(Call *c, int status)
 {
-	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR, PROTOBUF_C_GRPC_LOG_ERROR)) {
-		ProtobufCGrpcEvent ev;
-
-		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR,
-				PROTOBUF_C_GRPC_LOG_ERROR);
-		ev.status = (ProtobufCErrorCode) status;
-		ev.message = c->err_why != NULL ? c->err_why : "bad message";
-		call_emit(c, &ev);
-	}
+	if (c->val_msg != NULL)
+		call_message_error_text(c, status, c->is_server ? PROTOBUF_C_GRPC_LOG_WARN
+								: PROTOBUF_C_GRPC_LOG_ERROR,
+					c->val_msg);
+	else
+		call_message_error_text(c, status, PROTOBUF_C_GRPC_LOG_ERROR,
+					c->err_why != NULL ? c->err_why : "bad message");
 }
 
 /* A message of `len` bytes came for the call (`c->msg_len` of them on the wire). */
@@ -1741,6 +1757,22 @@ out:
 	free(trailers);
 }
 
+/* Does a response of the handler break the rules? If so the call is finished with the
+ * validator's status and words. */
+static bool
+server_response_refused(Call *c, const ProtobufCMessage *msg)
+{
+	ProtobufCGrpcValidationFailure f;
+
+	if (protobuf_c_grpc__validators_run(c->vresp, msg, &f) == 0)
+		return false;
+	call_message_error_text(c, f.status, PROTOBUF_C_GRPC_LOG_ERROR,
+				f.message != NULL ? f.message : "invalid response");
+	server_finish(c, f.status, f.message != NULL ? f.message : "invalid response");
+	free(f.message);
+	return true;
+}
+
 /* The outcome of a call with one response. Called, once, by what the handler
  * was given as its closure; the closure's reference goes with it. */
 void
@@ -1758,8 +1790,12 @@ protobuf_c_grpc__server_respond(Call *c, const ProtobufCMessage *msg,
 				text = error->message;
 			}
 			server_finish(c, code, text);
-		} else if (msg->descriptor != c->method->output ||
-			   call_queue_message(c, msg) != 0) {
+		} else if (msg->descriptor != c->method->output) {
+			server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
+				      "cannot send response");
+		} else if (c->vresp != NULL && server_response_refused(c, msg)) {
+			/* the handler's response broke the rules: the call fails (finished by that) */
+		} else if (call_queue_message(c, msg) != 0) {
 			server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
 				      "cannot send response");
 		} else {
@@ -1782,6 +1818,17 @@ protobuf_c_grpc__server_stream_message(Call *c, const ProtobufCMessage *msg,
 {
 	if (c->done || c->stream_gone || c->conn == NULL)
 		return;			/* nobody is listening */
+	if (c->vresp != NULL) {
+		bool refused;
+
+		c->refs++;			/* the finish may drop the call's other references */
+		refused = server_response_refused(c, msg);
+		if (refused)
+			server_tell_producer(c);	/* no more responses, as when sending fails */
+		call_unref(c);
+		if (refused)
+			return;
+	}
 	if (call_queue_message_flags(c, msg, write_flags) != 0) {
 		c->refs++;
 		server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
@@ -2459,6 +2506,8 @@ server_start_dispatch(Call *c, bool fin)
 			if (rv != 0) {
 				const char *why = c->val_msg != NULL ? c->val_msg : "bad request message";
 
+				if (c->val_msg != NULL)
+					call_message_error(c, rv);
 				server_finish(c, rv, why);
 				server_abort(c, rv, why);
 			}
@@ -2669,7 +2718,10 @@ server_on_headers_end(Call *c, bool fin)
 				c->method = &d->methods[j];
 				c->method_index = (unsigned) j;
 				if (srv->validators != NULL && srv->validators[i] != NULL)
+				{
 					c->vreq = srv->validators[i][j].req;
+					c->vresp = srv->validators[i][j].resp;
+				}
 				c->stream_flags = protobuf_c_svc_descriptor_method_flags(
 					d, (unsigned) j);
 				goto found;
@@ -2807,6 +2859,17 @@ client_on_message(Call *c, const uint8_t *data, size_t len)
 		return PROTOBUF_C_ERROR_INTERNAL;
 	}
 	call_note_received(c, len);
+	if (c->vresp != NULL) {
+		ProtobufCGrpcValidationFailure f;
+
+		if (protobuf_c_grpc__validators_run(c->vresp, msg, &f) != 0) {
+			/* the server's response broke the rules: the call fails, with the words */
+			free(c->val_msg);
+			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid response");
+			protobuf_c_message_free_unpacked(msg, NULL);
+			return f.status;
+		}
+	}
 	c->delivered = true;
 	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
 		/* the outcome waits for the status */
@@ -2857,6 +2920,19 @@ client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 	if (c->conn == NULL || c->stream_gone || c->out_finished || c->done ||
 	    c->cancelled)
 		return;			/* no longer wanted */
+	if (c->vreq != NULL) {
+		ProtobufCGrpcValidationFailure f;
+
+		if (protobuf_c_grpc__validators_run(c->vreq, msg, &f) != 0) {
+			/* the call ends with the validator's status; the writer is told by the
+			 * cancel, which keeps the text: the call owns it */
+			free(c->val_msg);
+			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid request");
+			call_message_error_text(c, f.status, PROTOBUF_C_GRPC_LOG_WARN, c->val_msg);
+			call_cancel_with(c, f.status, c->val_msg);
+			return;
+		}
+	}
 	/* a message left out in silence would look like a complete upload */
 	if (call_queue_message_flags(c, msg, write_flags) != 0)
 		call_cancel_with(c, PROTOBUF_C_ERROR_INTERNAL,
@@ -3262,6 +3338,21 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 				PROTOBUF_C_ERROR_INVALID_ARGUMENT, text);
 			return;
 		}
+	if (input != NULL && cs->validators != NULL && cs->validators[index].req != NULL) {
+		/* a request that breaks the rules does not go: it fails here, as a call that
+		 * cannot start does */
+		ProtobufCGrpcValidationFailure f;
+
+		if (protobuf_c_grpc__validators_run(cs->validators[index].req, input, &f) != 0) {
+			const char *text = f.message != NULL ? f.message : "invalid request";
+
+			count_instant_failure(obs, d, index, f.status, text);
+			protobuf_c_grpc__refuse_requests(data->requests);
+			protobuf_c_grpc__fail_unstarted(t, NULL, NULL, m, data, f.status, text);
+			free(f.message);
+			return;
+		}
+	}
 	if (conn == NULL && cs->client != NULL && m->name != NULL) {
 		/* the client is backing off after a failed connection attempt */
 		const ProtobufCGrpcConnOptions *o =
@@ -3309,6 +3400,10 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	call_count_start(c, obs, d, index, t->request_headers, t->n_request_headers);
 	c->method = m;
 	c->method_index = index;
+	if (cs->validators != NULL) {
+		c->vreq = cs->validators[index].req;
+		c->vresp = cs->validators[index].resp;
+	}
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
 	c->status_fn = t->status_fn;
 	c->status_data = t->status_data;
@@ -3611,7 +3706,17 @@ protobuf_c_grpc__client_service_new(ProtobufCGrpcClient *client,
 void
 protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service)
 {
+	ClientService *cs = (ClientService *) service;
+
+	protobuf_c_grpc__validators_free(cs->validators, service->descriptor->n_methods);
 	free(service);
+}
+
+void
+protobuf_c_grpc__client_service_set_validators(ProtobufCAsyncSvc *service,
+					       ProtobufCGrpcMethodValidators *mv)
+{
+	((ClientService *) service)->validators = mv;
 }
 
 int
@@ -4004,8 +4109,7 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 		if (rv != 0) {
 			const char *why = c->val_msg != NULL ? c->val_msg : "bad request message";
 
-			if (c->val_msg == NULL)
-				call_message_error(c, rv);
+			call_message_error(c, rv);
 			server_finish(c, rv, why);
 			server_abort(c, rv, why);
 		}
@@ -4015,7 +4119,7 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 		rv = call_feed(c, data, datalen, client_on_message);
 		if (rv != 0) {
 			call_message_error(c, rv);
-			client_complete(c, rv, "bad response message");
+			client_complete(c, rv, c->val_msg != NULL ? c->val_msg : "bad response message");
 			nghttp2_conn_shutdown_stream(ng, 0, stream_id, HTTP2_CANCEL);
 		}
 	}

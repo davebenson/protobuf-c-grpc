@@ -74,6 +74,8 @@ struct ProtobufCGrpcClient {
 	ProtobufCAsyncSvc **handles;
 	size_t n_handles;
 	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
+	ProtobufCGrpcValidatorFactory **vfactories;	/* the options' (copied) */
+	size_t n_vfactories;
 	bool shutting_down;
 
 	/* thread_safe clients: calls from other threads are posted to the
@@ -215,10 +217,20 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 			memcpy(c->compressors, o.compressors,
 			       o.n_compressors * sizeof *c->compressors);
 	}
+	if (o.n_validator_factories > 0 && o.validator_factories != NULL) {
+		c->vfactories = malloc(o.n_validator_factories * sizeof *c->vfactories);
+		if (c->vfactories != NULL) {
+			memcpy(c->vfactories, o.validator_factories,
+			       o.n_validator_factories * sizeof *c->vfactories);
+			c->n_vfactories = o.n_validator_factories;
+		}
+	}
 	if (c->host == NULL || c->server_name == NULL || c->scheme == NULL ||
 	    c->authority == NULL || c->user_agent == NULL ||
-	    (o.n_compressors > 0 && c->compressors == NULL)) {
+	    (o.n_compressors > 0 && c->compressors == NULL) ||
+	    (o.n_validator_factories > 0 && (o.validator_factories == NULL || c->vfactories == NULL))) {
 		/* io and secure_transport stay with the caller */
+		free(c->vfactories);
 		free(c->compressors);
 		free(c->user_agent);
 		free(c->host);
@@ -358,6 +370,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 		protobuf_c_grpc__client_service_free(c->handles[i]);
 	free(c->handles);
 	protobuf_c_grpc__obs_free(&c->obs);
+	free(c->vfactories);
 	free(c->host);
 	free(c->server_name);
 	free(c->authority);
@@ -619,6 +632,15 @@ protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
 	if (protobuf_c_grpc__obs_service_added(&c->obs, descriptor) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
 		return NULL;
+	}
+	{
+		ProtobufCGrpcMethodValidators *mv;
+
+		if (protobuf_c_grpc__validators_new(c->vfactories, c->n_vfactories, false, descriptor, &mv) != 0) {
+			protobuf_c_grpc__client_service_free(svc);
+			return NULL;
+		}
+		protobuf_c_grpc__client_service_set_validators(svc, mv);
 	}
 	h = realloc(c->handles, (c->n_handles + 1) * sizeof(*h));
 	if (h == NULL) {

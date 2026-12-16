@@ -46,7 +46,7 @@ WARN up, a JSON one with everything to a file or a collector.
 | `call_rejected` | a server turned a request away before it was a call of a method: a bad path or content type, an unknown service or method, an unknown encoding | `path`, `status`, `message` | WARN |
 | `stream_reset` | RST_STREAM sent or received | `remote`, `http2_error`, `message`, `stream_id` | DEBUG for the peer's CANCEL, else WARN |
 | `message_received`, `message_sent` | each message | `message_bytes` (as protobuf), `wire_bytes` | DEBUG |
-| `message_error` | a message could not be taken: too large, would not decompress, would not parse, an encoding that is not known | `status`, `message` (the reason) | ERROR |
+| `message_error` | a message could not be taken: too large, would not decompress, would not parse, an encoding that is not known; or a validator refused it (protobuf-c-grpc-validator.h) | `status`, `message` (the reason, or the validator's words) | ERROR (WARN for a request that a validator refused) |
 | `call_headers` | the response's headers (`"initial"`) or trailers (`"trailers"`) came, or are being sent; only for a traced call, or if an observer asks | `headers`, `message` | DEBUG |
 
 A call that an authenticator turns down begins and ends like any other, with

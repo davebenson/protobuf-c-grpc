@@ -21,6 +21,14 @@ typedef Validatetest__Checker__Rep Rep;
 /* ---- the service ---- */
 
 static int handler_calls;
+static char seen[512];			/* the names the handlers got, `,` after each */
+
+static void
+saw(const char *name)
+{
+	if (strlen(seen) + strlen(name) + 2 < sizeof seen)
+		strcat(strcat(seen, name), ",");
+}
 
 static void
 checker_check(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req,
@@ -31,6 +39,7 @@ checker_check(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req,
 
 	(void) s;
 	handler_calls++;
+	saw(req->name);
 	/* a name that is "empty" makes a response that breaks the rules of Rep */
 	snprintf(text, sizeof text, "%s", strcmp(req->name, "empty") == 0 ? "" : req->name);
 	rep.text = text;
@@ -44,7 +53,8 @@ checker_check_many(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req, P
 
 	(void) s;
 	handler_calls++;
-	rep.text = (char *) req->name;
+	saw(req->name);
+	rep.text = strcmp(req->name, "empty") == 0 ? "" : (char *) req->name;
 	protobuf_c_push_stream_message(responses, &rep.base);
 	protobuf_c_push_stream_end(responses);
 }
@@ -58,7 +68,7 @@ typedef struct {
 static void
 collect_message(ProtobufCPushStream *st, const ProtobufCMessage *m)
 {
-	(void) m;
+	saw(((const Req *) m)->name);
 	((Collector *) st->consumer_data)->n++;
 }
 
@@ -113,12 +123,12 @@ typedef struct {
 	char message[256];
 } Result;
 
-enum { N_CALLS = 4 };
+enum { N_CALLS = 10 };
 static Result res[N_CALLS];
 static TestLoop *loop;
-static ProtobufCGrpcServer *server;
-static ProtobufCGrpcClient *client;
-static ProtobufCAsyncSvc *svc;
+static ProtobufCGrpcServer *server, *server_b;	/* A checks requests, B responses */
+static ProtobufCGrpcClient *client, *client_xa, *client_xb;	/* X checks its own messages */
+static ProtobufCAsyncSvc *svc, *svc_xa, *svc_xb;
 static ProtobufCGrpcIoSystem *tio;
 static void *tick_timer;
 static int ticks, phase;
@@ -139,24 +149,51 @@ on_rep(const Rep *rep, const ProtobufCError *error, void *d)
 }
 
 static void
-check_call(Result *r, const char *name, int age)
+on_many(const ProtobufCMessage *m, const ProtobufCError *error, void *d)
+{
+	Result *r = d;
+
+	if (m != NULL) {
+		r->n_replies++;
+		return;
+	}
+	r->done = 1;
+	r->code = error != NULL ? (int) error->code : 0;
+	if (error != NULL && error->message != NULL)
+		snprintf(r->message, sizeof r->message, "%s", error->message);
+}
+
+static void
+check_many_call(ProtobufCAsyncSvc *where, Result *r, const char *name)
 {
 	ProtobufCGrpcClientCaller caller;
 	Req req = VALIDATETEST__CHECKER__REQ__INIT;
 
-	test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, where) == 0);
+	req.name = (char *) name;
+	validatetest__checker__checker__async_svc__check_many(&caller.service, &req,
+		test_responses(&validatetest__checker__rep__descriptor, on_many, r));
+}
+
+static void
+check_call(ProtobufCAsyncSvc *where, Result *r, const char *name, int age)
+{
+	ProtobufCGrpcClientCaller caller;
+	Req req = VALIDATETEST__CHECKER__REQ__INIT;
+
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, where) == 0);
 	req.name = (char *) name;
 	req.age = age;
 	validatetest__checker__checker__async_svc__check(&caller.service, &req, on_rep, r);
 }
 
 static void
-check_all_call(Result *r, const char *const *names)
+check_all_call(ProtobufCAsyncSvc *where, Result *r, const char *const *names)
 {
 	ProtobufCGrpcClientCaller caller;
 	TestUp *up = test_up(&validatetest__checker__req__descriptor);
 
-	test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, where) == 0);
 	validatetest__checker__checker__async_svc__check_all(&caller.service, up->stream, on_rep, r);
 	for (; *names != NULL; names++) {
 		Req m = VALIDATETEST__CHECKER__REQ__INIT;
@@ -186,7 +223,33 @@ check(void)
 	test_assert(res[2].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 	test_assert(contains(res[2].message, "name: must be at least 3 characters"));
 	test_assert(res[3].code == 0 && strcmp(res[3].message, "all") == 0);
-	test_assert(handler_calls == 3);	/* alice, and the two CheckAll calls: not the refused Check */
+	/* what the handlers got: "empty" three times (two to B, one to A), "alice" sometimes, never "al" */
+	{
+		const char *p;
+		int n_empty = 0;
+
+		for (p = seen; (p = strstr(p, "empty,")) != NULL; p += 6)
+			n_empty++;
+		test_assert(n_empty == 3);
+	}
+	/* the server's own response check: the handler answers "" (breaks Rep): INTERNAL, with the words;
+	 * a stream of responses too */
+	test_assert(res[4].code == PROTOBUF_C_ERROR_INTERNAL);
+	test_assert(contains(res[4].message, "text: must be at least 1 characters (string.min_len)"));
+	test_assert(res[5].code == PROTOBUF_C_ERROR_INTERNAL && res[5].n_replies == 0);
+	test_assert(contains(res[5].message, "text:"));
+	/* the client's own request check: nothing is sent, so no handler saw "al" */
+	test_assert(res[6].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	test_assert(contains(res[6].message, "name: must be at least 3 characters"));
+	/* ... also for a stream of requests: "alice" went, then the stream was stopped at "al" */
+	test_assert(res[7].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	test_assert(contains(res[7].message, "name: must be at least 3 characters"));
+	/* the client's check of responses: server A does not check them, and answers "" */
+	test_assert(res[8].code == PROTOBUF_C_ERROR_INTERNAL);
+	test_assert(contains(res[8].message, "text: must be at least 1 characters (string.min_len)"));
+	test_assert(res[9].code == 0 && res[9].n_replies == 1);		/* all valid: goes through */
+	/* no handler ever saw the name "al" or "x" */
+	test_assert(strstr(seen, ",al,") == NULL && strncmp(seen, "al,", 3) != 0);
 	puts("validate grpc: ok");
 }
 
@@ -208,7 +271,10 @@ tick(void *unused)
 		tio->timer_free(tio, tick_timer);
 		tio->destroy(tio);
 		protobuf_c_grpc_client_free(client);
+		protobuf_c_grpc_client_free(client_xa);
+		protobuf_c_grpc_client_free(client_xb);
 		protobuf_c_grpc_server_free(server);
+		protobuf_c_grpc_server_free(server_b);
 		return;
 	}
 	tio->timer_start(tio, tick_timer, 20);
@@ -256,8 +322,10 @@ main(void)
 	ProtobufCValidatorTable tables[1] = { { checker__validators, &checker__n_validators } };
 	ProtobufCGrpcValidateOptions vo = PROTOBUF_C_GRPC_VALIDATE_OPTIONS_INIT;
 	ProtobufCGrpcValidatorFactory *f, *factories[1];
+	ProtobufCGrpcValidatorFactory *fb, *fx, *factories_b[1], *factories_x[1];
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	unsigned port_b = test_free_port();
 	static const char *const refused[] = { "alice", "bob", "al", "carol", NULL };
 	static const char *const fine[] = { "alice", "bob", NULL };
 	unsigned port = test_free_port();
@@ -268,6 +336,13 @@ main(void)
 	f = protobuf_c_grpc_validate_factory_new(&vo);
 	test_assert(f != NULL);
 	factories[0] = f;
+	vo.where = PROTOBUF_C_GRPC_VALIDATE_SERVER_RESPONSES;		/* B: its own responses */
+	fb = protobuf_c_grpc_validate_factory_new(&vo);
+	vo.where = PROTOBUF_C_GRPC_VALIDATE_CLIENT_REQUESTS | PROTOBUF_C_GRPC_VALIDATE_CLIENT_RESPONSES;
+	fx = protobuf_c_grpc_validate_factory_new(&vo);			/* X: a client's both */
+	test_assert(fb != NULL && fx != NULL);
+	factories_b[0] = fb;
+	factories_x[0] = fx;
 	checker = (Validatetest__Checker__Checker_AsyncSvc) VALIDATETEST__CHECKER__CHECKER__ASYNC_SVC_INIT(checker_);
 	services[0] = &checker.base;
 	loop = test_loop_new();
@@ -285,18 +360,45 @@ main(void)
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
 	svc = protobuf_c_grpc_client_get_service(client, &validatetest__checker__checker__svc_descriptor);
+
+	/* server B, whose responses are checked, and the two clients that check their own messages */
+	so.validator_factories = factories_b;
+	so.io = test_loop_new_io(loop);
+	server_b = protobuf_c_grpc_server_new(&so);
+	test_assert(server_b != NULL);
+	test_assert(protobuf_c_grpc_server_listen(server_b, "127.0.0.1", port_b) == 0);
+	co.validator_factories = factories_x;
+	co.n_validator_factories = 1;
+	co.io = test_loop_new_io(loop);
+	client_xa = protobuf_c_grpc_client_new(&co);			/* to A */
+	test_assert(client_xa != NULL);
+	svc_xa = protobuf_c_grpc_client_get_service(client_xa, &validatetest__checker__checker__svc_descriptor);
+	co.port = port_b;
+	co.io = test_loop_new_io(loop);
+	client_xb = protobuf_c_grpc_client_new(&co);			/* to B */
+	test_assert(client_xb != NULL);
+	svc_xb = protobuf_c_grpc_client_get_service(client_xb, &validatetest__checker__checker__svc_descriptor);
+	test_assert(svc_xa != NULL && svc_xb != NULL);
 	tio = test_loop_new_io(loop);
 	tio->ref(tio);
 	tick_timer = tio->timer_new(tio, tick, NULL);
 	tio->timer_start(tio, tick_timer, 20);
 
-	check_call(&res[0], "alice", 30);
-	check_call(&res[1], "al", 500);
-	check_all_call(&res[2], refused);
-	check_all_call(&res[3], fine);
+	check_call(svc, &res[0], "alice", 30);
+	check_call(svc, &res[1], "al", 500);
+	check_all_call(svc, &res[2], refused);
+	check_all_call(svc, &res[3], fine);
+	check_call(svc_xb, &res[4], "empty", 1);	/* B refuses its own response */
+	check_many_call(svc_xb, &res[5], "empty");
+	check_call(svc_xb, &res[6], "al", 5);	/* X refuses the request: it is not sent */
+	check_all_call(svc_xb, &res[7], refused);
+	check_call(svc_xa, &res[8], "empty", 1);	/* A answers "": X refuses the response */
+	check_call(svc_xa, &res[9], "alice", 30);
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
 	test_assert(phase == 1);
 	protobuf_c_grpc_validate_factory_free(f);
+	protobuf_c_grpc_validate_factory_free(fb);
+	protobuf_c_grpc_validate_factory_free(fx);
 	return 0;
 }

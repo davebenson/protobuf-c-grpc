@@ -63,7 +63,9 @@ so.validator_factories = factories;  so.n_validator_factories = 1;   /* Protobuf
 
 A request that breaks a rule is answered `INVALID_ARGUMENT`, with `field: message (rule_id)` of the
 first few violations, after authentication and before the handler. By default only a server's requests
-are checked (`vo.where`).
+are checked; `vo.where` adds a server's responses (a failure is `INTERNAL`: the handler's bug), and a
+client's requests (the call fails at once, nothing is sent) and responses. For a client, give the factory
+in `ProtobufCGrpcClientOptions::validator_factories`. A refused message is also a `message_error` event.
 
 Plugin parameters (`--c-validate_out=skip_cel,...:dir`, comma separated):
 

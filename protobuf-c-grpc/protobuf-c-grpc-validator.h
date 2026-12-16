@@ -11,10 +11,21 @@
  * (libprotobuf-c-validate, validate/README.md), rules read from a file, a table.
  * A message type with no validator costs a test of a NULL pointer.
  *
- * A server checks the requests it receives, after the caller is authenticated and
- * before the handler sees them: a request that fails is answered with the
- * validator's status (INVALID_ARGUMENT, usually) and message, and the handler is not
- * called. (A stream of requests ends at the first that fails.)
+ * What is checked is up to the factory, which is told whether it is for a server or a
+ * client, and for which messages (REQUEST, RESPONSE):
+ *
+ *  - a server's requests, after the caller is authenticated and before the handler
+ *    sees them: a request that fails is answered with the validator's status and
+ *    message, and the handler is not called (a stream of requests ends at the first
+ *    that fails);
+ *  - a server's responses, before they are sent: a response that fails ends the call
+ *    with the validator's status (the handler's bug: INTERNAL, say);
+ *  - a client's requests, before they are sent: one that fails fails the call at once,
+ *    and a stream of requests is cancelled at the first;
+ *  - a client's responses: one that fails ends the call with the validator's status.
+ *
+ * A message that is refused is also a MESSAGE_ERROR event (protobuf-c-grpc-events.h) with
+ * the validator's words: WARN for a request that a caller got wrong, ERROR for a response.
  */
 #ifndef PROTOBUF_C_GRPC_VALIDATOR_H
 #define PROTOBUF_C_GRPC_VALIDATOR_H

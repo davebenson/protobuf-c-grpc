@@ -195,6 +195,9 @@ int protobuf_c_grpc__validators_new(ProtobufCGrpcValidatorFactory *const *factor
 				    bool server, const ProtobufCSvcDescriptor *service,
 				    ProtobufCGrpcMethodValidators **out);
 void protobuf_c_grpc__validators_free(ProtobufCGrpcMethodValidators *mv, size_t n_methods);
+/* A client's service handle takes over the validators made for it (NULL: none). */
+void protobuf_c_grpc__client_service_set_validators(ProtobufCAsyncSvc *service,
+						    ProtobufCGrpcMethodValidators *mv);
 /* 0 if `list` (may be NULL) accepts `message`; else -1, with the first failure,
  * its status set. The message in `failure` is for the caller to free. */
 int protobuf_c_grpc__validators_run(ProtobufCGrpcValidator *const *list,

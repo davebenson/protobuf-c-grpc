@@ -492,6 +492,16 @@ typedef struct ProtobufCGrpcClientOptions {
 	ProtobufCGrpcGetTracerFn get_optional_tracer;
 	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
 	void *tracer_data;
+	/**
+	 * Factories of validators (protobuf-c-grpc-validator.h), asked for each method of
+	 * each service that protobuf_c_grpc_client_get_service() returns: a request that a
+	 * validator refuses fails the call at once, without being sent (its closure or
+	 * stream gets the validator's status), and a response that one refuses ends the call
+	 * with the validator's status. The array is copied; the factories stay yours and
+	 * must outlive the client.
+	 */
+	ProtobufCGrpcValidatorFactory *const *validator_factories;
+	size_t n_validator_factories;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \

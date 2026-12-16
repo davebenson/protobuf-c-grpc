@@ -194,8 +194,10 @@ how people will first meet it.
   `INVALID_ARGUMENT` and `BadRequest` details.
   Phase 1 is done: `validate/` (`protoc-gen-c-validate`, standard rules as generated
   C, see `validate/README.md`). Conformance harness: 2173 of 2888 cases pass, the
-  rest are CEL, formats, WKT rules and groups (`conformance/README.md`). Left: string formats / `pattern` / Duration / Timestamp / Any / FieldMask rules,
-  and the server hook (a validator table per service, `INVALID_ARGUMENT`).
+  rest are CEL, formats, WKT rules and groups (`conformance/README.md`). The server and client hook is done
+  (`protobuf-c-grpc-validator.h`, `libprotobuf-c-grpc-validate`). Left: string formats /
+  `pattern` / Duration / Timestamp / Any / FieldMask rules, and a `BadRequest` detail
+  (waits for `grpc-status-details-bin`).
 
 ## Name resolution and balancing
 

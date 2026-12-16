@@ -68,6 +68,26 @@ make_validator(ProtobufCGrpcValidatorFactory *self, bool server, const ProtobufC
 
 static ProtobufCGrpcValidatorFactory factory = { make_validator };
 
+/* what an observer of message errors is told: a refused request is a warning of the server */
+static int n_msg_errors, n_warn;
+static char last_error[80];
+
+static void
+on_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	test_assert(ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR);
+	n_msg_errors++;
+	if (ev->level == PROTOBUF_C_GRPC_LOG_WARN)
+		n_warn++;
+	test_assert(ev->status == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	snprintf(last_error, sizeof last_error, "%s", ev->message);
+}
+
+static ProtobufCGrpcObserver observer = {
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR), 0, on_event, NULL, NULL,
+	PROTOBUF_C_GRPC_LOG_DEBUG };
+
 /* ---- the Greeter ---- */
 
 static int handler_calls, collected;
@@ -255,6 +275,9 @@ check(void)
 	test_assert(res[3].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 	test_assert(strcmp(res[3].message, "name is bad") == 0);
 	test_assert(res[4].code == 0 && strcmp(res[4].message, "collected") == 0);
+	/* the observer was told of the two refusals (the SayHello and the stream), as warnings */
+	test_assert(n_msg_errors == 2 && n_warn == 2);
+	test_assert(strcmp(last_error, "name is bad") == 0);
 	/* handlers: SayHello "ann", SayHelloMany, both Collects (not the refused SayHello) */
 	test_assert(handler_calls == 4);
 	test_assert(collected == 2 + 2);		/* "a", "b" before the bad one; "a", "b" of the good call */
@@ -306,6 +329,12 @@ main(void)
 	so.io = test_loop_new_io(loop);
 	so.validator_factories = factories;
 	so.n_validator_factories = 1;
+	{
+		static ProtobufCGrpcObserver *observers[1] = { &observer };
+
+		so.observers = observers;
+		so.n_observers = 1;
+	}
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
