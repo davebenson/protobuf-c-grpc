@@ -103,6 +103,15 @@ typedef struct ProtobufCGrpcConnOptions {
 	 * values; the rest are dropped. 0: 64 KiB.
 	 */
 	size_t max_request_header_bytes;
+
+	/**
+	 * Observers of the events (protobuf-c-grpc-events.h) of a connection that
+	 * has no server or client to say who observes it, which is a client
+	 * connection made here (a server's connections have the server's). The array
+	 * is copied; the observers stay yours, to free after the connection.
+	 */
+	ProtobufCGrpcObserver *const *observers;
+	size_t n_observers;
 } ProtobufCGrpcConnOptions;
 
 #define PROTOBUF_C_GRPC_CONN_OPTIONS_INIT \

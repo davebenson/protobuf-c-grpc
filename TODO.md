@@ -139,6 +139,15 @@ how people will first meet it.
 
 ## Observability
 
+- [x] Events, observers and a log (`protobuf-c-grpc-events.h`,
+  `protobuf-c-grpc-log.h`, `EVENTS.md`), with the statistics as observers.
+- [ ] Logging, more: a syslog/journald sink; a TLS handshake event (version,
+  cipher, ALPN, peer name); the peer's address in the events (the I/O systems
+  need to give it); a sampling or rate limit for the logs of busy servers;
+  request metadata (a request ID, `user-agent`, `:authority`) in `call_started`
+  and `call_ended`; a faster formatter (time and `snprintf` dominate: about 1.7 us
+  a line); logging from a handler with the call's context.
+
 - [ ] **Health**: a ready-made `grpc.health.v1.Health` (with `Watch`), and the
   client side, for [grpc_health_probe](https://github.com/grpc-ecosystem/grpc-health-probe)
   and Kubernetes.

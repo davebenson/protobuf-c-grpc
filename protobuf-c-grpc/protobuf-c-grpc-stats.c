@@ -491,10 +491,10 @@ default_new_client(ProtobufCGrpcStatsUpdaterFactory *f)
 }
 
 static StockFactory default_factory = {
-	{ "default", default_new_client, default_new_server }, false
+	{ "default", default_new_client, default_new_server, NULL }, false
 };
 static StockFactory default_timed_factory = {
-	{ "default-timed", default_new_client, default_new_server }, true
+	{ "default-timed", default_new_client, default_new_server, NULL }, true
 };
 
 ProtobufCGrpcStatsUpdaterFactory *
@@ -721,10 +721,10 @@ small_new_client(ProtobufCGrpcStatsUpdaterFactory *f)
 }
 
 static StockFactory small_factory = {
-	{ "small", small_new_client, small_new_server }, false
+	{ "small", small_new_client, small_new_server, NULL }, false
 };
 static StockFactory small_timed_factory = {
-	{ "small-timed", small_new_client, small_new_server }, true
+	{ "small-timed", small_new_client, small_new_server, NULL }, true
 };
 
 ProtobufCGrpcStatsUpdaterFactory *
@@ -746,7 +746,7 @@ protobuf_c_grpc_server_get_stats(ProtobufCGrpcServer *server)
 {
 	if (server == NULL)
 		return NULL;
-	return server->stats->base.get_stats(&server->stats->base);
+	return server->obs.stats->get_stats(server->obs.stats);
 }
 
 void
@@ -754,7 +754,7 @@ protobuf_c_grpc_server_free_stats(ProtobufCGrpcServer *server,
 				   ProtobufCGrpcStats *stats)
 {
 	if (server != NULL && stats != NULL)
-		server->stats->base.free_stats(&server->stats->base, stats);
+		server->obs.stats->free_stats(server->obs.stats, stats);
 }
 
 /* ---- text ---- */

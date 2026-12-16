@@ -73,7 +73,7 @@ struct ProtobufCGrpcClient {
 
 	ProtobufCAsyncSvc **handles;
 	size_t n_handles;
-	ProtobufCGrpcClientStatsUpdater *stats;
+	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
 	bool shutting_down;
 
 	/* thread_safe clients: calls from other threads are posted to the
@@ -93,10 +93,10 @@ struct ProtobufCGrpcClient {
 	bool accepting;			/* 0 once client_free() has begun */
 };
 
-ProtobufCGrpcStatsUpdater *
-protobuf_c_grpc__client_stats_updater(ProtobufCGrpcClient *client)
+ProtobufCGrpcObservers *
+protobuf_c_grpc__client_obs(ProtobufCGrpcClient *client)
 {
-	return &client->stats->base;
+	return &client->obs;
 }
 
 ProtobufCGrpcStats *
@@ -104,7 +104,7 @@ protobuf_c_grpc_client_get_stats(ProtobufCGrpcClient *client)
 {
 	if (client == NULL)
 		return NULL;
-	return client->stats->base.get_stats(&client->stats->base);
+	return client->obs.stats->get_stats(client->obs.stats);
 }
 
 void
@@ -112,7 +112,7 @@ protobuf_c_grpc_client_free_stats(ProtobufCGrpcClient *client,
 				   ProtobufCGrpcStats *stats)
 {
 	if (client != NULL && stats != NULL)
-		client->stats->base.free_stats(&client->stats->base, stats);
+		client->obs.stats->free_stats(client->obs.stats, stats);
 }
 
 const ProtobufCGrpcConnOptions *
@@ -138,7 +138,6 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 {
 	ProtobufCGrpcClientOptions o;
 	ProtobufCGrpcClient *c;
-	ProtobufCGrpcStatsUpdaterFactory *factory;
 	char text[300];
 
 	if (options == NULL ||
@@ -162,24 +161,20 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 		return NULL;
 	}
 	c->thread_safe = o.thread_safe != 0;
-	factory = o.stats_factory != NULL ? o.stats_factory
-					  : protobuf_c_grpc_stats_factory_default();
-	if (factory->new_client_target != NULL) {
+	{
 		/* the target of gRPC's naming: dns:///host:port, or unix:path */
 		const char *unix_path = protobuf_c_grpc_io_unix_path(o.host);
-		char target[400];
 
 		if (unix_path != NULL)
-			snprintf(target, sizeof target, "unix:%s", unix_path);
+			snprintf(text, sizeof text, "unix:%s", unix_path);
 		else if (strchr(o.host, ':') != NULL)	/* an IPv6 literal */
-			snprintf(target, sizeof target, "dns:///[%s]:%u", o.host, o.port);
+			snprintf(text, sizeof text, "dns:///[%s]:%u", o.host, o.port);
 		else
-			snprintf(target, sizeof target, "dns:///%s:%u", o.host, o.port);
-		c->stats = factory->new_client_target(factory, target);
-	} else {
-		c->stats = factory->new_client(factory);
+			snprintf(text, sizeof text, "dns:///%s:%u", o.host, o.port);
 	}
-	if (c->stats == NULL) {
+	if (protobuf_c_grpc__obs_init(&c->obs, false, o.stats_factory, o.stats_factories,
+				      o.n_stats_factories, o.observers, o.n_observers,
+				      text) != 0) {
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);
 		free(c);
@@ -227,8 +222,7 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 		free(c->server_name);
 		free(c->scheme);
 		free(c->authority);
-		if (c->stats->base.destroy != NULL)
-			c->stats->base.destroy(&c->stats->base);
+		protobuf_c_grpc__obs_free(&c->obs);
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);
 		free(c);
@@ -360,8 +354,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 	for (i = 0; i < c->n_handles; i++)
 		protobuf_c_grpc__client_service_free(c->handles[i]);
 	free(c->handles);
-	if (c->stats->base.destroy != NULL)
-		c->stats->base.destroy(&c->stats->base);
+	protobuf_c_grpc__obs_free(&c->obs);
 	free(c->host);
 	free(c->server_name);
 	free(c->authority);
@@ -421,8 +414,14 @@ client_attempt_failed(ProtobufCGrpcClient *c)
 	if (conn != NULL)
 		protobuf_c_grpc__failure_copy(&c->last_failure,
 					       protobuf_c_grpc__conn_failure(conn));
-	if (!c->shutting_down)
-		c->stats->connect_failed(c->stats);
+	if (!c->shutting_down && OBS_WANTS(&c->obs, PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED)) {
+		ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED,
+						   PROTOBUF_C_GRPC_LOG_WARN);
+
+		ev.message = c->last_failure.has_tls || c->last_failure.has_io
+			? c->last_failure.text : "connection failed";
+		protobuf_c_grpc__obs_emit(&c->obs, &ev, NULL);
+	}
 	c->conn = NULL;
 	if (!c->shutting_down)
 		client_enter_backoff(c);
@@ -481,7 +480,6 @@ client_pump_closed(void *arg, bool established)
 {
 	ProtobufCGrpcClient *c = arg;
 	(void) established;
-	c->stats->connection_closed(c->stats);
 	c->pending_closes--;
 	client_finalize_if_done(c);
 }
@@ -552,7 +550,7 @@ client_connected(void *arg, void *stream, int error)
 	memset(&c->last_failure, 0, sizeof c->last_failure);
 	protobuf_c_grpc__conn_set_goaway(c->conn, client_goaway, c);
 	c->pending_closes++;
-	c->stats->connection_opened(c->stats);
+	protobuf_c_grpc__conn_opened(c->conn);
 	c->state = C_READY;
 }
 
@@ -567,6 +565,7 @@ client_start_connect(ProtobufCGrpcClient *c)
 	if (conn == NULL)
 		return -1;
 	protobuf_c_grpc__conn_set_ids(conn, &c->calls);
+	protobuf_c_grpc__conn_set_obs(conn, &c->obs);
 	protobuf_c_grpc__conn_set_accept_state(conn, &c->accept);	/* kept from one to the next */
 	if (c->io->connect(c->io, c->host, c->port, client_connected, c,
 			   &c->connect_handle) != 0) {
@@ -614,7 +613,7 @@ protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
 						   c->options.default_timeout_ms);
 	if (svc == NULL)
 		return NULL;
-	if (c->stats->base.service_added(&c->stats->base, descriptor) != 0) {
+	if (protobuf_c_grpc__obs_service_added(&c->obs, descriptor) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
 		return NULL;
 	}

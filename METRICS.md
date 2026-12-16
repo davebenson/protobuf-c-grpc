@@ -57,6 +57,9 @@ service and all its connections.
 
 ## Stats updaters
 
+(Updaters are observers of events now, and a server or client can have several
+(`stats_factories`): see [EVENTS.md](EVENTS.md).)
+
 The counting is done by a plugin, defined in `protobuf-c-grpc-stats.h`, a
 *stats updater* that the server or client makes with the `stats_factory` of its
 options and then tells what happens: `method_start` (which returns a cookie

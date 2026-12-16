@@ -431,7 +431,6 @@ server_conn_closed(void *arg, bool established)
 {
 	ProtobufCGrpcServer *server = arg;
 	(void) established;
-	server->stats->connection_closed(server->stats);
 	server->n_conns--;
 	server_maybe_finish(server);
 }
@@ -499,7 +498,7 @@ server_accepted(void *data, void *stream)
 	p->dirty_list = &server->dirty;
 	protobuf_c_grpc__conn_set_wake(conn, server_conn_wake, p);
 	protobuf_c_grpc__pump_mark(p);		/* our SETTINGS */
-	server->stats->connection_opened(server->stats);
+	protobuf_c_grpc__conn_opened(conn);
 }
 
 /* ------------------------------------------------------------------ */
@@ -513,8 +512,7 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 	free(server->reflection);
 	free(server->server_header);
 	free(server->compressors);
-	if (server->stats != NULL && server->stats->base.destroy != NULL)
-		server->stats->base.destroy(&server->stats->base);
+	protobuf_c_grpc__obs_free(&server->obs);
 }
 
 ProtobufCGrpcServer *
@@ -522,7 +520,6 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 {
 	ProtobufCGrpcServerOptions o;
 	ProtobufCGrpcServer *server;
-	ProtobufCGrpcStatsUpdaterFactory *factory;
 	size_t i;
 
 	memset(&o, 0, sizeof o);
@@ -537,10 +534,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	server = calloc(1, sizeof(*server));
 	if (server == NULL)
 		return NULL;
-	factory = o.stats_factory != NULL ? o.stats_factory
-					  : protobuf_c_grpc_stats_factory_default();
-	server->stats = factory->new_server(factory);
-	if (server->stats == NULL) {
+	if (protobuf_c_grpc__obs_init(&server->obs, true, o.stats_factory, o.stats_factories,
+				      o.n_stats_factories, o.observers, o.n_observers, NULL) != 0) {
 		free(server);
 		return NULL;
 	}

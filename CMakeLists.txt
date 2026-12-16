@@ -221,6 +221,8 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-file.c
   protobuf-c-grpc/protobuf-c-grpc-auth.c
   protobuf-c-grpc/protobuf-c-grpc-stats.c
+  protobuf-c-grpc/protobuf-c-grpc-observers.c
+  protobuf-c-grpc/protobuf-c-grpc-log.c
   protobuf-c-grpc/protobuf-c-grpc-idmap.c
   protobuf-c-grpc/protobuf-c-grpc-reflection.c
   ${REFLECTION_PBC}
@@ -261,6 +263,8 @@ install(FILES
   protobuf-c-grpc/protobuf-c-grpc-file.h
   protobuf-c-grpc/protobuf-c-grpc-auth.h
   protobuf-c-grpc/protobuf-c-grpc-stats.h
+  protobuf-c-grpc/protobuf-c-grpc-events.h
+  protobuf-c-grpc/protobuf-c-grpc-log.h
   protobuf-c-grpc/grpc-reflection.pb-c.h
   protobuf-c-grpc/grpc-reflection.svc.pb-c.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
@@ -1226,6 +1230,16 @@ if(BUILD_TESTS)
       add_test(NAME otlp-${backend} COMMAND test-otlp-${backend})
       set_tests_properties(otlp-${backend} PROPERTIES TIMEOUT 60)
     endif()
+
+    add_executable(test-log-${backend} t/log.c
+      t/loop-backend-${backend}.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+    target_include_directories(test-log-${backend} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t
+      ${CMAKE_CURRENT_BINARY_DIR}/examples)
+    target_link_libraries(test-log-${backend} protobuf-c-grpc-${lib})
+    add_test(NAME log-${backend} COMMAND test-log-${backend})
+    set_tests_properties(log-${backend} PROPERTIES TIMEOUT 60)
 
     add_executable(test-client-${backend} t/client.c
       t/loop-backend-${backend}.c

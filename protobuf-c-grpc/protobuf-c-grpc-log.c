@@ -1,0 +1,300 @@
+/*
+ * The log sink: an observer that writes the events that it is asked for as lines
+ * of text or JSON.
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "protobuf-c-grpc-log.h"
+#include "protobuf-c-grpc.h"
+
+/* ---- formatting ---- */
+
+typedef struct {
+	char *p;
+	size_t cap, n;		/* n counts what was wanted, even past cap */
+} Out;
+
+static void
+out_put(Out *o, const char *s, size_t len)
+{
+	if (o->n < o->cap) {
+		size_t room = o->cap - 1 - o->n < len ? (o->cap > o->n + 1 ? o->cap - 1 - o->n : 0) : len;
+
+		if (room > 0)
+			memcpy(o->p + o->n, s, room);
+	}
+	o->n += len;
+}
+
+static void
+out_str(Out *o, const char *s)
+{
+	out_put(o, s, strlen(s));
+}
+
+static void
+out_printf(Out *o, const char *fmt, ...)
+{
+	char tmp[128];
+	va_list ap;
+	int n;
+
+	va_start(ap, fmt);
+	n = vsnprintf(tmp, sizeof tmp, fmt, ap);
+	va_end(ap);
+	if (n > 0)
+		out_put(o, tmp, (size_t) n < sizeof tmp ? (size_t) n : sizeof tmp - 1);
+}
+
+/* a string in double quotes, with JSON's escapes (which are also fine in text) */
+static void
+out_quoted(Out *o, const char *s)
+{
+	out_put(o, "\"", 1);
+	for (; *s != 0; s++) {
+		unsigned char c = (unsigned char) *s;
+
+		if (c == '"' || c == '\\') {
+			char e[2] = { '\\', (char) c };
+
+			out_put(o, e, 2);
+		} else if (c == '\n') {
+			out_str(o, "\\n");
+		} else if (c == '\r') {
+			out_str(o, "\\r");
+		} else if (c == '\t') {
+			out_str(o, "\\t");
+		} else if (c < 0x20) {
+			out_printf(o, "\\u%04x", c);
+		} else {
+			out_put(o, s, 1);
+		}
+	}
+	out_put(o, "\"", 1);
+}
+
+static void
+out_time(Out *o)
+{
+	struct timespec ts;
+	struct tm tm;
+	char buf[40];
+
+	clock_gettime(CLOCK_REALTIME, &ts);
+	gmtime_r(&ts.tv_sec, &tm);
+	strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &tm);
+	out_str(o, buf);
+	out_printf(o, ".%03ldZ", ts.tv_nsec / 1000000);
+}
+
+/* one field: text `key=value`, JSON `"key":value`; `quote` for a string value */
+typedef struct {
+	Out *o;
+	int json;
+	int first;
+} Fields;
+
+static void
+field_key(Fields *f, const char *key)
+{
+	if (f->json) {
+		out_put(f->o, f->first ? "" : ",", f->first ? 0 : 1);
+		out_printf(f->o, "\"%s\":", key);
+	} else {
+		out_put(f->o, " ", 1);
+		out_str(f->o, key);
+		out_put(f->o, "=", 1);
+	}
+	f->first = 0;
+}
+
+static void
+field_str(Fields *f, const char *key, const char *value)
+{
+	field_key(f, key);
+	/* text: quote only what would not read back as one word */
+	if (f->json || value[strcspn(value, " \t\"=\\")] != 0 || value[0] == 0)
+		out_quoted(f->o, value);
+	else
+		out_str(f->o, value);
+}
+
+static void
+field_u64(Fields *f, const char *key, uint64_t v)
+{
+	field_key(f, key);
+	out_printf(f->o, "%llu", (unsigned long long) v);
+}
+
+static void
+field_dur(Fields *f, uint64_t ns)
+{
+	if (f->json) {
+		field_u64(f, "duration_ns", ns);
+		return;
+	}
+	field_key(f, "dur");
+	if (ns >= 1000000000u)
+		out_printf(f->o, "%.3fs", (double) ns / 1e9);
+	else if (ns >= 1000000u)
+		out_printf(f->o, "%.3fms", (double) ns / 1e6);
+	else
+		out_printf(f->o, "%.1fus", (double) ns / 1e3);
+}
+
+static size_t
+format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *buf, size_t size)
+{
+	Out o = { buf, size, 0 };
+	Fields f = { &o, format == PROTOBUF_C_GRPC_LOG_JSON, 1 };
+	const char *kind = protobuf_c_grpc_event_kind_name(ev->kind);
+	const char *level = protobuf_c_grpc_log_level_name(ev->level);
+
+	if (f.json) {
+		out_str(&o, "{\"time\":\"");
+		out_time(&o);
+		out_printf(&o, "\",\"level\":\"%s\",\"event\":\"%s\"", level, kind);
+		f.first = 0;
+	} else {
+		out_time(&o);
+		out_printf(&o, " %s %s", level, kind);
+	}
+	field_str(&f, "side", ev->is_server ? "server" : "client");
+	if (ev->conn_id != 0)
+		field_u64(&f, "conn", ev->conn_id);
+	if (ev->stream_id >= 0)
+		field_u64(&f, "stream", (uint64_t) ev->stream_id);
+	if (ev->service != NULL) {
+		char name[300];
+		const char *m = ev->method_index < ev->service->n_methods
+			? ev->service->methods[ev->method_index].name : NULL;
+
+		snprintf(name, sizeof name, "%s/%s",
+			 ev->service->name != NULL ? ev->service->name : "?", m != NULL ? m : "?");
+		field_str(&f, "method", name);
+	}
+	if (ev->path != NULL)
+		field_str(&f, "path", ev->path);
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED ||
+	    ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_REJECTED ||
+	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR)
+		field_str(&f, "status", protobuf_c_grpc_status_name(ev->status));
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_GOAWAY || ev->kind == PROTOBUF_C_GRPC_EVENT_STREAM_RESET) {
+		field_str(&f, "by", ev->remote ? "peer" : "local");
+		if (ev->kind == PROTOBUF_C_GRPC_EVENT_STREAM_RESET || ev->remote)
+			field_u64(&f, "h2err", ev->http2_error);
+	}
+	if (ev->peer != NULL)
+		field_str(&f, "peer", ev->peer);
+	if (ev->duration_ns != 0)
+		field_dur(&f, ev->duration_ns);
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED || ev->kind == PROTOBUF_C_GRPC_EVENT_CONN_CLOSED) {
+		if (ev->kind == PROTOBUF_C_GRPC_EVENT_CONN_CLOSED)
+			field_u64(&f, "calls", ev->n_calls);
+		else {
+			field_u64(&f, "msgs_in", ev->n_messages_in);
+			field_u64(&f, "msgs_out", ev->n_messages_out);
+		}
+		field_u64(&f, "bytes_in", ev->bytes_in);
+		field_u64(&f, "bytes_out", ev->bytes_out);
+	}
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED || ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT) {
+		field_u64(&f, "size", ev->message_bytes);
+		field_u64(&f, "wire", ev->wire_bytes);
+	}
+	if (ev->message != NULL && ev->message[0] != 0)
+		field_str(&f, f.json ? "message" : "msg", ev->message);
+	out_str(&o, f.json ? "}\n" : "\n");
+	if (o.cap > 0)
+		o.p[o.n < o.cap ? o.n : o.cap - 1] = 0;
+	return o.n;
+}
+
+size_t
+protobuf_c_grpc_event_format(const ProtobufCGrpcEvent *event, ProtobufCGrpcLogFormat format,
+			     char *buf, size_t size)
+{
+	return format_event(event, format, buf, size);
+}
+
+/* ---- the observer ---- */
+
+typedef struct {
+	ProtobufCGrpcObserver base;		/* must be first */
+	FILE *file;
+	void (*write)(void *, const char *, size_t);
+	void *data;
+	ProtobufCGrpcLogFormat format;
+	ProtobufCGrpcLogLevel min_level;
+	int flush;
+} Log;
+
+static void
+log_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	Log *l = (Log *) self;
+	char small[1024], *buf = small;
+	size_t n;
+
+	if (ev->level < l->min_level)
+		return;
+	n = format_event(ev, l->format, small, sizeof small);
+	if (n >= sizeof small) {		/* a long line: again, with room */
+		buf = malloc(n + 1);
+		if (buf == NULL)
+			return;
+		format_event(ev, l->format, buf, n + 1);
+	}
+	if (l->write != NULL) {
+		l->write(l->data, buf, n);
+	} else {
+		fwrite(buf, 1, n, l->file);
+		if (l->flush)
+			fflush(l->file);
+	}
+	if (buf != small)
+		free(buf);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_log_observer_new(const ProtobufCGrpcLogOptions *options)
+{
+	Log *l = calloc(1, sizeof(*l));
+	uint32_t kinds;
+
+	if (l == NULL)
+		return NULL;
+	if (options != NULL) {
+		l->file = options->file;
+		l->write = options->write;
+		l->data = options->data;
+		l->format = options->format;
+		l->min_level = options->min_level;
+		l->flush = options->flush;
+	} else {
+		l->min_level = PROTOBUF_C_GRPC_LOG_INFO;
+		l->flush = 1;
+	}
+	if (l->file == NULL)
+		l->file = stderr;
+	kinds = options != NULL && options->kinds != 0 ? options->kinds : PROTOBUF_C_GRPC_EVENT_ALL;
+	/* what is never as high as `min_level` is not asked for (it would be built to be dropped) */
+	if (l->min_level > PROTOBUF_C_GRPC_LOG_DEBUG)
+		kinds &= ~(PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED) |
+			   PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT) |
+			   PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED));
+	l->base.interest = kinds;
+	l->base.wants_duration = (kinds & PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED)) != 0;
+	l->base.event = log_event;
+	return &l->base;
+}
+
+void
+protobuf_c_grpc_log_observer_free(ProtobufCGrpcObserver *observer)
+{
+	free(observer);
+}

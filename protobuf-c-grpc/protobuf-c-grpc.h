@@ -32,6 +32,7 @@
 
 #include "protobuf-c-grpc-io.h"
 #include "protobuf-c-grpc-stats.h"
+#include "protobuf-c-grpc-events.h"
 #include "protobuf-c-grpc-auth.h"
 #include "protobuf-c-grpc-compress.h"
 
@@ -203,7 +204,8 @@ struct ProtobufCGrpcServerOptions {
 	 * Optional: what counts the server's calls and connections (see
 	 * protobuf-c-grpc-stats.h). NULL means
 	 * protobuf_c_grpc_stats_factory_default(). The factory is only used
-	 * by protobuf_c_grpc_server_new() and stays yours.
+	 * by protobuf_c_grpc_server_new() and stays yours. (To count with several
+	 * updaters, give `stats_factories` instead.)
 	 */
 	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
 	/**
@@ -292,6 +294,22 @@ struct ProtobufCGrpcServerOptions {
 	 * values; the rest are dropped. 0: 64 KiB.
 	 */
 	size_t max_request_header_bytes;
+	/**
+	 * Several updaters of statistics, instead of the one of `stats_factory` (which
+	 * is then not used): each factory makes an updater, and every updater is told
+	 * of everything. The first is the one that protobuf_c_grpc_server_get_stats()
+	 * answers for. At most PROTOBUF_C_GRPC_MAX_OBSERVERS, with `observers`
+	 * together. The factories stay yours, as `stats_factory` does.
+	 */
+	ProtobufCGrpcStatsUpdaterFactory *const *stats_factories;
+	size_t n_stats_factories;
+	/**
+	 * Observers of events (protobuf-c-grpc-events.h): connections, calls,
+	 * errors. The array is copied and the observers stay yours: they must outlive
+	 * the server, and you free them after it.
+	 */
+	ProtobufCGrpcObserver *const *observers;
+	size_t n_observers;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
@@ -433,6 +451,12 @@ typedef struct ProtobufCGrpcClientOptions {
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
+	/** As for the server's: several updaters of statistics (the first answers for
+	 *  protobuf_c_grpc_client_get_stats()), and observers of events. */
+	ProtobufCGrpcStatsUpdaterFactory *const *stats_factories;
+	size_t n_stats_factories;
+	ProtobufCGrpcObserver *const *observers;
+	size_t n_observers;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \

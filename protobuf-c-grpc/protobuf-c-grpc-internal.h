@@ -33,6 +33,12 @@ protobuf_c_grpc__copy_options(void *dst, size_t dst_size, const void *src,
 
 /* The identity of the TLS peer, once the handshake is done (NULL: none). */
 void protobuf_c_grpc__conn_set_peer(ProtobufCGrpcConn *conn, const char *peer);
+/* The observers that the events of a connection (and its calls) go to; a
+ * server's connections have it from their server. */
+typedef struct ProtobufCGrpcObservers ProtobufCGrpcObservers;
+void protobuf_c_grpc__conn_set_obs(ProtobufCGrpcConn *conn, ProtobufCGrpcObservers *obs);
+/* The connection is up: CONN_OPENED (it says CONN_CLOSED when it is freed). */
+void protobuf_c_grpc__conn_opened(ProtobufCGrpcConn *conn);
 /* Why a connection failed, for the calls that end with it: the TLS failure
  * and/or the I/O failure, copied with their strings, and the message those
  * calls are given. The first of each kind that is set is kept. */
@@ -131,6 +137,55 @@ ConnPump *protobuf_c_grpc__pump_new(
 void protobuf_c_grpc__pump_flush(ConnPump *pump);
 void protobuf_c_grpc__pump_close(ConnPump *pump);
 
+/* ---- observers (events, and statistics, which are observers) ---- */
+
+#define MAX_OBSERVERS PROTOBUF_C_GRPC_MAX_OBSERVERS
+
+/* The observers of a server, client or lone connection, and which of them want
+ * which kinds of events, worked out once. */
+struct ProtobufCGrpcObservers {
+	uint32_t interest;		/* the kinds that any observer wants */
+	int wants_duration;
+	unsigned n;
+	ProtobufCGrpcObserver *obs[MAX_OBSERVERS];
+	unsigned char owned[MAX_OBSERVERS];	/* made here: destroyed with the set */
+	unsigned char kind_n[PROTOBUF_C_GRPC_EVENT_N_KINDS];
+	unsigned char kind_idx[PROTOBUF_C_GRPC_EVENT_N_KINDS][MAX_OBSERVERS];
+	uint64_t next_conn_id;
+	ProtobufCGrpcStatsUpdater *stats;	/* the first updater, which answers get_stats(); or NULL */
+};
+
+/* Is some observer interested in events of this kind? (The test at every
+ * event site: with none, nothing is built.) */
+#define OBS_WANTS(set, kind) \
+	((set) != NULL && ((set)->interest & PROTOBUF_C_GRPC_EVENT_BIT(kind)))
+
+/* For a server (is_server) or a client: an updater from each factory (`factories`,
+ * else `factory`, else the default), then the program's `observers`.
+ * `client_target` is told to factories that want it. Returns 0, or -1 (too many,
+ * or out of memory; nothing is kept). */
+int protobuf_c_grpc__obs_init(ProtobufCGrpcObservers *set, bool is_server,
+			       ProtobufCGrpcStatsUpdaterFactory *factory,
+			       ProtobufCGrpcStatsUpdaterFactory *const *factories,
+			       size_t n_factories,
+			       ProtobufCGrpcObserver *const *observers, size_t n_observers,
+			       const char *client_target);
+/* Destroys the observers that were made by obs_init (the updaters). */
+void protobuf_c_grpc__obs_free(ProtobufCGrpcObservers *set);
+/* A set of the program's own observers only (a lone connection). */
+int protobuf_c_grpc__obs_init_plain(ProtobufCGrpcObservers *set,
+				     ProtobufCGrpcObserver *const *observers, size_t n_observers);
+int protobuf_c_grpc__obs_service_added(ProtobufCGrpcObservers *set,
+					const ProtobufCSvcDescriptor *service);
+/* Tell the observers of `ev->kind`; `states` is the call's array, or NULL. */
+void protobuf_c_grpc__obs_emit(ProtobufCGrpcObservers *set, ProtobufCGrpcEvent *ev,
+				void **states);
+/* The level that go-grpc-middleware gives to a call that ends with `status`. */
+ProtobufCGrpcLogLevel protobuf_c_grpc__status_level(ProtobufCErrorCode status);
+
+#define EVENT_INIT(k, lvl) \
+	{ .struct_size = sizeof(ProtobufCGrpcEvent), .kind = (k), .level = (lvl), .stream_id = -1 }
+
 /* ---- servers ---- */
 
 struct Call;	/* one RPC; defined in protobuf-c-grpc.c */
@@ -147,7 +202,7 @@ typedef struct ServerShared {
 struct ProtobufCGrpcServer {
 	ProtobufCAsyncSvc **services;
 	size_t n_services;
-	ProtobufCGrpcServerStatsUpdater *stats;
+	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
 
 	/* Set up by protobuf_c_grpc_server_new() when it is given an I/O
 	 * system; NULL io means a plain registry for the sans-I/O API. */
@@ -355,9 +410,8 @@ void protobuf_c_grpc__refuse_requests(ProtobufCPushStream *requests);
 int64_t protobuf_c_grpc__conn_calls_timeout_ns(const ProtobufCGrpcConn *conn);
 void protobuf_c_grpc__conn_expire_calls(ProtobufCGrpcConn *conn);
 
-/* the client's stats updater (the base of it) */
-ProtobufCGrpcStatsUpdater *protobuf_c_grpc__client_stats_updater(
-	ProtobufCGrpcClient *client);
+/* the client's observers */
+ProtobufCGrpcObservers *protobuf_c_grpc__client_obs(ProtobufCGrpcClient *client);
 
 /* protobuf-c-grpc.c: a client service handle bound to a client */
 ProtobufCAsyncSvc *protobuf_c_grpc__client_service_new(

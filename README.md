@@ -283,6 +283,20 @@ OTLP/gRPC: `protobuf_c_grpc_otlp_exporter_new()`.)
 
 See [METRICS.md](METRICS.md).
 
+## Logging and events
+
+A server, client or connection reports what happens to its connections and
+calls (opened, closed, GOAWAY, keepalive, calls started and ended with their
+status and sizes, rejected requests, stream resets, bad messages, protocol
+errors) as *events* to *observers*; the statistics are observers, and a log is
+one. With no observer for a kind of event, an event site costs a bit test.
+
+    ProtobufCGrpcLogOptions lo = PROTOBUF_C_GRPC_LOG_OPTIONS_INIT;      /* text, INFO and up */
+    ProtobufCGrpcObserver *log = protobuf_c_grpc_log_observer_new(&lo);  /* to stderr */
+    so.observers = &log;  so.n_observers = 1;
+
+See [EVENTS.md](EVENTS.md).
+
 ## Calls, errors and streaming
 
 The interfaces are this package's (`protobuf-c-grpc-streams.h`, `protobuf-c-grpc-svc.h`, `protobuf-c-grpc-error.h`).

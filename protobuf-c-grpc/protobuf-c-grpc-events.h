@@ -1,0 +1,190 @@
+/*
+ * Events and observers: how a server, a client or a connection tells a program
+ * what happens to its connections and calls, for logs, metrics and anything
+ * else that wants to know.
+ *
+ * An *observer* names the kinds of events it wants (`interest`), and the
+ * library builds and delivers an event only if some observer wants its kind: a
+ * program that has no observers for it pays one test of a bit per event site.
+ * The statistics (protobuf-c-grpc-stats.h) are observers too: a server or client
+ * makes one from each of the `stats_factories` of its options (or the default
+ * factory), and puts them in front of the `observers` of the options, which are
+ * yours (a log sink, protobuf-c-grpc-log.h, is one).
+ *
+ * Events are delivered on the loop thread, as the things happen, and must not
+ * call back into the server, client or connection that delivers them. The
+ * event and its strings are valid only during the call.
+ */
+#ifndef PROTOBUF_C_GRPC_EVENTS_H
+#define PROTOBUF_C_GRPC_EVENTS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "protobuf-c-grpc-error.h"
+#include "protobuf-c-grpc-svc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The most observers (stats and yours together) of a server, client or connection. */
+#define PROTOBUF_C_GRPC_MAX_OBSERVERS 8
+
+/** What happened. The bit of a kind, in `interest`, is PROTOBUF_C_GRPC_EVENT_BIT(kind). */
+typedef enum ProtobufCGrpcEventKind {
+	/** A connection was made (the TCP connection; TLS may still be under way).
+	 *  `conn_id`; `is_server` says which end. Not for connections of the
+	 *  sans-I/O API, which the program makes itself. */
+	PROTOBUF_C_GRPC_EVENT_CONN_OPENED,
+	/** A connection is over: `duration_ns`, `bytes_in` and `bytes_out` (what
+	 *  was read and written, framing and all), `n_calls` (made on it), and
+	 *  `message` (why, if it failed: the I/O or TLS error). `peer`, the TLS
+	 *  identity of the peer, if there was one. */
+	PROTOBUF_C_GRPC_EVENT_CONN_CLOSED,
+	/** A client's attempt to connect failed or timed out: `message` says why.
+	 *  No `conn_id`. */
+	PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED,
+	/** GOAWAY: `remote` (the peer sent it, or we did), `http2_error`, and
+	 *  `message`, the HTTP/2 name of the code. */
+	PROTOBUF_C_GRPC_EVENT_GOAWAY,
+	/** Keepalive: a PING was sent (`message` "ping") or went unanswered, and the
+	 *  connection is being closed ("timeout"). */
+	PROTOBUF_C_GRPC_EVENT_KEEPALIVE,
+	/** A server connection starts to wind down because it is idle or too old:
+	 *  `message` is "idle" or "age". */
+	PROTOBUF_C_GRPC_EVENT_DRAIN,
+	/** An HTTP/2 error that ends the connection (a protocol violation, a flood,
+	 *  a bad frame): `message` is nghttp2's text. */
+	PROTOBUF_C_GRPC_EVENT_PROTOCOL_ERROR,
+	/** A call begins: on a server, when its method is known; on a client, when
+	 *  it is invoked. `service`, `method_index`, `stream_id` (-1 until the client
+	 *  has one). Every call that begins ends, with CALL_ENDED. `state`: this
+	 *  observer's pointer for the call (see ProtobufCGrpcEvent). */
+	PROTOBUF_C_GRPC_EVENT_CALL_STARTED,
+	/** A call is over: `status`, `message` (the status message), `duration_ns`
+	 *  (if some observer asked for durations: `wants_duration`), and the totals
+	 *  of the call: `n_messages_in`/`_out` and `bytes_in`/`bytes_out` (the bytes of
+	 *  its messages as they travelled: compressed if they were, without the 5 of
+	 *  framing). */
+	PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
+	/** A request that a server turned away before it was a call of a method:
+	 *  a bad path or content type, an unknown service or method, an encoding it
+	 *  does not read. `path`, `status`, `message`. (A call that an authenticator
+	 *  turns down begins and ends as any other, with its status.) */
+	PROTOBUF_C_GRPC_EVENT_CALL_REJECTED,
+	/** An HTTP/2 stream was reset: `remote` (the peer's RST_STREAM, or ours),
+	 *  `http2_error`, `message` its name; for the call's `stream_id`. */
+	PROTOBUF_C_GRPC_EVENT_STREAM_RESET,
+	/** A call received a message (a request on a server, a response on a client):
+	 *  `message_bytes` (as protobuf, after decompression), `wire_bytes`. */
+	PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED,
+	/** A call sent a message: `message_bytes` (before compression), `wire_bytes`. */
+	PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT,
+	/** A message could not be taken: too large, would not decompress, would not
+	 *  parse, in an encoding that is not known. `status` and `message` are what
+	 *  the call fails with. */
+	PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR,
+
+	PROTOBUF_C_GRPC_EVENT_N_KINDS
+} ProtobufCGrpcEventKind;
+
+#define PROTOBUF_C_GRPC_EVENT_BIT(kind) ((uint32_t) 1 << (kind))
+/** All kinds. */
+#define PROTOBUF_C_GRPC_EVENT_ALL \
+	(PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_N_KINDS) - 1)
+/** All but the events of each message, which are many. */
+#define PROTOBUF_C_GRPC_EVENT_ALL_BUT_MESSAGES \
+	(PROTOBUF_C_GRPC_EVENT_ALL & \
+	 ~(PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED) | \
+	   PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT)))
+
+/** How much an event matters, for filtering logs. */
+typedef enum ProtobufCGrpcLogLevel {
+	PROTOBUF_C_GRPC_LOG_DEBUG,	/**< each message; a PING; a reset by the peer */
+	PROTOBUF_C_GRPC_LOG_INFO,	/**< connections, calls that end well */
+	PROTOBUF_C_GRPC_LOG_WARN,	/**< calls that end badly, a GOAWAY, a rejected request */
+	PROTOBUF_C_GRPC_LOG_ERROR	/**< protocol errors, internal failures, a dead peer */
+} ProtobufCGrpcLogLevel;
+
+/** The lower case name of a kind ("conn_opened"), or "?". */
+const char *protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind);
+/** The upper case name of a level ("INFO"). */
+const char *protobuf_c_grpc_log_level_name(ProtobufCGrpcLogLevel level);
+
+/**
+ * An event. Only the members that the kind says are filled in; the others are 0
+ * or NULL (`stream_id` is -1 when there is none).
+ */
+typedef struct ProtobufCGrpcEvent {
+	/** sizeof(ProtobufCGrpcEvent) as the library has it. */
+	size_t struct_size;
+	ProtobufCGrpcEventKind kind;
+	ProtobufCGrpcLogLevel level;
+	/** The end of the connection that the event is of. */
+	int is_server;
+	/** Tells connections apart in a log (a number counted per server or
+	 *  client, from 1); 0 if there is none. */
+	uint64_t conn_id;
+	int64_t stream_id;
+	/** The TLS identity of the peer (a certificate's name), if known. */
+	const char *peer;
+	/** The method of a call: `service->methods[method_index]`. */
+	const ProtobufCSvcDescriptor *service;
+	unsigned method_index;
+	/** The path of a request that was turned away. */
+	const char *path;
+	ProtobufCErrorCode status;
+	/** Text: the status message, the reason, the error. May be NULL. */
+	const char *message;
+	/** An HTTP/2 error code (GOAWAY, STREAM_RESET), and whether the peer sent it. */
+	uint32_t http2_error;
+	int remote;
+	uint64_t duration_ns;
+	uint64_t n_calls;
+	uint64_t n_messages_in, n_messages_out;
+	uint64_t bytes_in, bytes_out;
+	size_t message_bytes, wire_bytes;
+	/**
+	 * For the events of a call (CALL_STARTED, MESSAGE_*, CALL_ENDED, MESSAGE_ERROR,
+	 * STREAM_RESET): a pointer to a pointer of this observer's, which lives as long
+	 * as the call and starts out NULL. It is how the statistics keep their cookie
+	 * of a call. NULL for the other events.
+	 */
+	void **state;
+} ProtobufCGrpcEvent;
+
+typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;
+
+/**
+ * Something that is told of events. Fill in `interest` and `event` (and the
+ * rest if you need it) before giving the observer to a server, client or
+ * connection; it must not change afterwards.
+ */
+struct ProtobufCGrpcObserver {
+	/** The kinds wanted: bits of PROTOBUF_C_GRPC_EVENT_BIT(). Events of the
+	 *  other kinds are not built. */
+	uint32_t interest;
+	/** Set if CALL_ENDED (and CONN_CLOSED) are to say how long it took: the
+	 *  library reads the clock at the start of a call only if some observer
+	 *  says so. */
+	int wants_duration;
+	/** An event of a kind in `interest`. */
+	void (*event)(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *event);
+	/**
+	 * Optional: a service is registered with the server, or the client hands out
+	 * a handle for it. Returns 0, or -1 if out of memory (the server then refuses
+	 * the service, the client the handle).
+	 */
+	int (*service_added)(ProtobufCGrpcObserver *self, const ProtobufCSvcDescriptor *service);
+	/** Optional: called when the server or client that owns the observer is
+	 *  freed. Observers that the program gives in `observers` are not owned: the
+	 *  program frees them, after the server or client. */
+	void (*destroy)(ProtobufCGrpcObserver *self);
+};
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PROTOBUF_C_GRPC_EVENTS_H */

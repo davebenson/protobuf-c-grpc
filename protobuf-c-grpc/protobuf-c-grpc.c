@@ -59,6 +59,12 @@ struct ProtobufCGrpcConn {
 	/* told when something was queued for the peer (see ng_out) */
 	void (*wake)(void *);
 	void *wake_data;
+	/* observers of the events of the connection and its calls */
+	ProtobufCGrpcObservers *obs;	/* the server's or client's, or own_obs, or NULL */
+	ProtobufCGrpcObservers own_obs;	/* of a lone client connection, from its options */
+	uint64_t id;			/* in the events; 0 until needed */
+	bool opened;			/* CONN_OPENED has been told: CONN_CLOSED will be */
+	uint64_t bytes_in, bytes_out, n_calls;
 };
 
 struct ClientService {
@@ -151,9 +157,13 @@ struct Call {
 	bool stream_gone;		/* nghttp2 stream closed */
 	bool remote_ended;		/* peer finished sending */
 	int done;			/* final status determined */
-	ProtobufCGrpcStatsUpdater *su;	/* counts the call; NULL: not counted */
-	void *su_cookie;		/* what method_start returned */
-	uint64_t su_start_ns;		/* when it began, if the updater times calls */
+	ProtobufCGrpcObservers *obs;	/* hears of the call; NULL: no observer wants to */
+	void *obs_state[MAX_OBSERVERS];	/* each observer's pointer for the call */
+	uint64_t start_ns;		/* when it began, if an observer wants durations */
+	const ProtobufCSvcDescriptor *desc;	/* of its service, for the events */
+	uint32_t n_msgs_in, n_msgs_out;
+	uint64_t wire_in, wire_out;	/* bytes of messages, as they travelled */
+	const char *err_why;		/* why call_feed() failed (a literal), for the event */
 
 	/* server side */
 	char *path;
@@ -559,48 +569,161 @@ static void conn_note_streams(ProtobufCGrpcConn *conn);
 /* ------------------------------------------------------------------ */
 /* call lifetime */
 
-/* The call is counted by `su` (if not NULL) from now on. */
-static void
-call_count_start(Call *c, ProtobufCGrpcStatsUpdater *su,
-		 const ProtobufCSvcDescriptor *d, unsigned method_index)
+#define EV_BIT PROTOBUF_C_GRPC_EVENT_BIT
+/* the kinds that make a call worth attaching the observers to */
+#define CALL_EVENT_KINDS \
+	(EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) | EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) | \
+	 EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED) | EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT) | \
+	 EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR) | EV_BIT(PROTOBUF_C_GRPC_EVENT_STREAM_RESET))
+
+static uint64_t
+conn_id_of(ProtobufCGrpcConn *conn)
 {
-	c->su = su;
-	if (su != NULL) {
-		c->su_cookie = su->method_start(su, d, method_index);
-		if (su->method_finished_duration != NULL)
-			c->su_start_ns = now_ns();
+	if (conn == NULL)
+		return 0;
+	if (conn->id == 0 && conn->obs != NULL)
+		conn->id = ++conn->obs->next_conn_id;
+	return conn->id;
+}
+
+static void
+conn_event_init(ProtobufCGrpcConn *conn, ProtobufCGrpcEvent *ev,
+		ProtobufCGrpcEventKind kind, ProtobufCGrpcLogLevel level)
+{
+	*ev = (ProtobufCGrpcEvent) EVENT_INIT(kind, level);
+	if (conn != NULL) {
+		ev->is_server = conn->is_server;
+		ev->conn_id = conn_id_of(conn);
+		ev->peer = conn->peer;
 	}
 }
 
-/* A call that fails before there is a Call to count it with. */
+/* An event of a connection with a text and nothing else. */
 static void
-count_instant_failure(ProtobufCGrpcStatsUpdater *su,
-		      const ProtobufCSvcDescriptor *d, unsigned method_index)
+conn_note(ProtobufCGrpcConn *conn, ProtobufCGrpcEventKind kind,
+	  ProtobufCGrpcLogLevel level, const char *message)
 {
-	void *cookie;
+	if (OBS_WANTS(conn->obs, kind)) {
+		ProtobufCGrpcEvent ev;
 
-	if (su == NULL)
+		conn_event_init(conn, &ev, kind, level);
+		ev.message = message;
+		protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+	}
+}
+
+static void
+call_event_init(Call *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind kind,
+		ProtobufCGrpcLogLevel level)
+{
+	conn_event_init(c->conn, ev, kind, level);
+	ev->is_server = c->is_server;
+	ev->stream_id = c->stream_id;
+	ev->service = c->desc;
+	ev->method_index = c->method_index;
+}
+
+/* The observers hear of the call from now on, if any wants to. */
+static void
+call_count_start(Call *c, ProtobufCGrpcObservers *obs,
+		 const ProtobufCSvcDescriptor *d, unsigned method_index)
+{
+	if (obs == NULL || !(obs->interest & CALL_EVENT_KINDS))
 		return;
-	cookie = su->method_start(su, d, method_index);
-	su->method_end(su, cookie, PROTOBUF_C_ERROR_UNAVAILABLE);
-	if (su->method_finished_duration != NULL)
-		su->method_finished_duration(su, cookie,
-					     PROTOBUF_C_ERROR_UNAVAILABLE, 0);
+	c->obs = obs;
+	c->desc = d;
+	c->method_index = method_index;
+	if (obs->wants_duration)
+		c->start_ns = now_ns();
+	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED)) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_STARTED,
+				PROTOBUF_C_GRPC_LOG_DEBUG);
+		protobuf_c_grpc__obs_emit(obs, &ev, c->obs_state);
+	}
+}
+
+/* A call that fails before there is a Call to tell the observers of it with:
+ * it begins and ends at once. */
+static void
+count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor *d,
+		      unsigned method_index, int status, const char *message)
+{
+	void *states[MAX_OBSERVERS];
+	ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED,
+					   PROTOBUF_C_GRPC_LOG_DEBUG);
+
+	if (obs == NULL || !(obs->interest & CALL_EVENT_KINDS))
+		return;
+	memset(states, 0, sizeof states);
+	ev.service = d;
+	ev.method_index = method_index;
+	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED))
+		protobuf_c_grpc__obs_emit(obs, &ev, states);
+	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED)) {
+		ev.kind = PROTOBUF_C_GRPC_EVENT_CALL_ENDED;
+		ev.level = protobuf_c_grpc__status_level((ProtobufCErrorCode) status);
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = message;
+		protobuf_c_grpc__obs_emit(obs, &ev, states);
+	}
+}
+
+/* A message could not be taken (why: c->err_why). */
+static void
+call_message_error(Call *c, int status)
+{
+	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR))) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR,
+				PROTOBUF_C_GRPC_LOG_ERROR);
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = c->err_why != NULL ? c->err_why : "bad message";
+		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+	}
+}
+
+/* A message of `len` bytes came for the call (`c->msg_len` of them on the wire). */
+static void
+call_note_received(Call *c, size_t len)
+{
+	size_t wire = c->msg_compressed ? c->msg_len : len;
+
+	c->n_msgs_in++;
+	c->wire_in += wire;
+	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED))) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED,
+				PROTOBUF_C_GRPC_LOG_DEBUG);
+		ev.message_bytes = len;
+		ev.wire_bytes = wire;
+		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+	}
 }
 
 /* The call's final status is determined: say so, once. */
 static void
-call_mark_done(Call *c, int status)
+call_mark_done(Call *c, int status, const char *message)
 {
 	c->done = 1;
 	if (c->is_server)
 		server_call_ended(c, status);
-	if (c->su != NULL) {
-		c->su->method_end(c->su, c->su_cookie, status);
-		if (c->su->method_finished_duration != NULL)
-			c->su->method_finished_duration(
-				c->su, c->su_cookie, status,
-				now_ns() - c->su_start_ns);
+	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED))) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
+				protobuf_c_grpc__status_level((ProtobufCErrorCode) status));
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = message;
+		ev.duration_ns = c->start_ns != 0 ? now_ns() - c->start_ns : 0;
+		ev.n_messages_in = c->n_msgs_in;
+		ev.n_messages_out = c->n_msgs_out;
+		ev.bytes_in = c->wire_in;
+		ev.bytes_out = c->wire_out;
+		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
 	}
 }
 
@@ -636,6 +759,7 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 	c->refs = 1;			/* the nghttp2 stream's reference */
 	c->grpc_status = -1;
 	c->stream_id = -1;
+	conn->n_calls++;
 	c->next = conn->calls;
 	if (conn->calls != NULL)
 		conn->calls->prev = c;
@@ -1033,10 +1157,16 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 	wire_size = zipped != NULL ? zsize : size;
 	free(packed);
 	free(zipped);
-	if (c->su != NULL) {
-		c->su->method_output(c->su, c->su_cookie);
-		if (c->su->method_output_size != NULL)
-			c->su->method_output_size(c->su, c->su_cookie, size, wire_size);
+	c->n_msgs_out++;
+	c->wire_out += wire_size;
+	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT))) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT,
+				PROTOBUF_C_GRPC_LOG_DEBUG);
+		ev.message_bytes = size;
+		ev.wire_bytes = wire_size;
+		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
 	}
 	if (c->stream_id >= 0)		/* else not submitted yet: it is sent then */
 		nghttp2_conn_resume_stream(ng_out(c->conn), c->stream_id);
@@ -1158,24 +1288,34 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 			if (c->fhdr_got < FRAME_HEADER_LEN)
 				break;
 			c->fhdr_got = 0;
-			if (c->fhdr[0] > 1)
+			if (c->fhdr[0] > 1) {
+				c->err_why = "bad compressed-flag byte in a message's framing";
 				return PROTOBUF_C_ERROR_INTERNAL;
+			}
 			c->msg_compressed = c->fhdr[0] == 1;
-			if (c->msg_compressed && c->in_comp == NULL)
+			if (c->msg_compressed && c->in_comp == NULL) {
 				/* no `grpc-encoding`, or one we do not have */
+				c->err_why = c->bad_encoding
+					? "message in an encoding that is not known"
+					: "compressed message with no grpc-encoding";
 				return c->bad_encoding ? PROTOBUF_C_ERROR_UNIMPLEMENTED
 						       : PROTOBUF_C_ERROR_INTERNAL;
+			}
 			c->msg_len = ((size_t) c->fhdr[1] << 24) |
 				     ((size_t) c->fhdr[2] << 16) |
 				     ((size_t) c->fhdr[3] << 8) | c->fhdr[4];
-			if (c->msg_len > c->conn->max_message_size)
+			if (c->msg_len > c->conn->max_message_size) {
+				c->err_why = "message larger than max_message_size";
 				return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+			}
 			c->msg_got = 0;
 			c->in_msg = true;
 			free(c->msg);
 			c->msg = malloc(c->msg_len ? c->msg_len : 1);
-			if (c->msg == NULL)
+			if (c->msg == NULL) {
+				c->err_why = "out of memory for a message";
 				return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+			}
 		}
 		{
 			size_t n = c->msg_len - c->msg_got;
@@ -1199,10 +1339,14 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 							    &plain, &plain_len);
 				free(c->msg);
 				c->msg = NULL;
-				if (rv == PROTOBUF_C_GRPC_COMPRESS_TOO_LARGE)
+				if (rv == PROTOBUF_C_GRPC_COMPRESS_TOO_LARGE) {
+					c->err_why = "decompressed message larger than max_message_size";
 					return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
-				if (rv != 0)
+				}
+				if (rv != 0) {
+					c->err_why = "message did not decompress";
 					return PROTOBUF_C_ERROR_INTERNAL;
+				}
 				rv = fn(c, plain, plain_len);
 				free(plain);
 			} else {
@@ -1347,8 +1491,13 @@ server_http_error(Call *c, int http_status)
 
 	if (c->done || c->conn == NULL)
 		return;
-	call_mark_done(c, PROTOBUF_C_ERROR_UNKNOWN);
 	snprintf(code, sizeof code, "%d", http_status);
+	{
+		char why[40];
+
+		snprintf(why, sizeof why, "not gRPC: HTTP %d", http_status);
+		call_mark_done(c, PROTOBUF_C_ERROR_UNKNOWN, why);
+	}
 	nva[0] = nv_lit(":status", code);
 	nnva = 1;
 	if (c->conn->options.server_header != NULL)
@@ -1429,7 +1578,7 @@ server_finish(Call *c, int status, const char *message)
 
 	if (c->done || c->conn == NULL)
 		return;
-	call_mark_done(c, status);
+	call_mark_done(c, status, message);
 	/* the headers the handler set go with this, if nothing has gone out yet
 	 * (then it is all one HEADERS frame, "Trailers-Only"), and its trailers */
 	trailers_only = !c->replied;
@@ -2028,14 +2177,11 @@ server_on_message(Call *c, const uint8_t *data, size_t len)
 	if (c->done)
 		return 0;
 	msg = protobuf_c_message_unpack(c->method->input, NULL, len, data);
-	if (msg == NULL)
+	if (msg == NULL) {
+		c->err_why = "request message does not parse";
 		return PROTOBUF_C_ERROR_INTERNAL;	/* request parse failure */
-	if (c->su != NULL) {
-		c->su->method_input(c->su, c->su_cookie);
-		if (c->su->method_input_size != NULL)
-			c->su->method_input_size(c->su, c->su_cookie, len,
-						 c->msg_compressed ? c->msg_len : len);
 	}
+	call_note_received(c, len);
 	if (c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) {
 		if (c->requests != NULL) {
 			c->refs++;
@@ -2275,6 +2421,29 @@ server_auth_begin(Call *c, ProtobufCGrpcServerAuth *auth, bool fin)
 }
 
 /* Request headers are complete: validate and look up the method. */
+/* A request that is turned away before it is a call of a method: the observers
+ * are told (a call that is counted tells them itself), and it is answered. */
+static void
+server_reject(Call *c, int status, const char *message, bool http)
+{
+	ProtobufCGrpcObservers *obs = c->conn != NULL ? c->conn->obs : NULL;
+
+	if (OBS_WANTS(obs, PROTOBUF_C_GRPC_EVENT_CALL_REJECTED)) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_REJECTED,
+				PROTOBUF_C_GRPC_LOG_WARN);
+		ev.path = c->path;
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = message;
+		protobuf_c_grpc__obs_emit(obs, &ev, NULL);
+	}
+	if (http)
+		server_http_error(c, c->http_error);
+	else
+		server_finish(c, status, message);
+}
+
 static void
 server_on_headers_end(Call *c, bool fin)
 {
@@ -2287,22 +2456,25 @@ server_on_headers_end(Call *c, bool fin)
 	if (!c->saw_content_type && c->http_error == 0)
 		c->http_error = 415;
 	if (c->http_error != 0) {
-		server_http_error(c, c->http_error);
+		char why[40];
+
+		snprintf(why, sizeof why, "not gRPC: HTTP %d", c->http_error);
+		server_reject(c, PROTOBUF_C_ERROR_UNKNOWN, why, true);
 		return;
 	}
 	if (c->bad_encoding) {
-		server_finish(c, PROTOBUF_C_ERROR_UNIMPLEMENTED,
-			      "unsupported grpc-encoding");
+		server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED,
+			      "unsupported grpc-encoding", false);
 		return;
 	}
 	if (p == NULL || p[0] != '/') {
-		server_finish(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "bad path");
+		server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "bad path", false);
 		return;
 	}
 	p++;
 	slash = strrchr(p, '/');
 	if (slash == NULL) {
-		server_finish(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "bad path");
+		server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "bad path", false);
 		return;
 	}
 	for (i = 0; srv != NULL && i < srv->n_services; i++) {
@@ -2314,7 +2486,7 @@ server_on_headers_end(Call *c, bool fin)
 			if (d->methods[j].name != NULL &&
 			    strcmp(d->methods[j].name, slash + 1) == 0) {
 				c->service = srv->services[i];
-				call_count_start(c, &srv->stats->base, d,
+				call_count_start(c, &srv->obs, d,
 						 (unsigned) j);
 				c->method = &d->methods[j];
 				c->method_index = (unsigned) j;
@@ -2323,10 +2495,10 @@ server_on_headers_end(Call *c, bool fin)
 				goto found;
 			}
 		}
-		server_finish(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "unknown method");
+		server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "unknown method", false);
 		return;
 	}
-	server_finish(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "unknown service");
+	server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "unknown service", false);
 	return;
 
 found:
@@ -2395,7 +2567,7 @@ client_complete_fail(Call *c, int status, const char *message,
 	error.message = message;
 	if (why != NULL)	/* the data is the connection's: no destroy */
 		protobuf_c_grpc__error_add_failure(&error, why);
-	call_mark_done(c, status);
+	call_mark_done(c, status, message);
 	call_report_done_error(c, status, message, &error);
 	c->refs++;		/* `message` may be the call's */
 	call_drained(c);
@@ -2445,17 +2617,16 @@ client_on_message(Call *c, const uint8_t *data, size_t len)
 	if (c->done || c->cancelled)
 		return 0;
 	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING) &&
-	    c->delivered)
+	    c->delivered) {
+		c->err_why = "a second response to a call that has one";
 		return PROTOBUF_C_ERROR_INTERNAL;
-	msg = protobuf_c_message_unpack(c->method->output, NULL, len, data);
-	if (msg == NULL)
-		return PROTOBUF_C_ERROR_INTERNAL;
-	if (c->su != NULL) {
-		c->su->method_input(c->su, c->su_cookie);
-		if (c->su->method_input_size != NULL)
-			c->su->method_input_size(c->su, c->su_cookie, len,
-						 c->msg_compressed ? c->msg_len : len);
 	}
+	msg = protobuf_c_message_unpack(c->method->output, NULL, len, data);
+	if (msg == NULL) {
+		c->err_why = "response message does not parse";
+		return PROTOBUF_C_ERROR_INTERNAL;
+	}
+	call_note_received(c, len);
 	c->delivered = true;
 	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
 		/* the outcome waits for the status */
@@ -2892,8 +3063,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	char *path;
 	size_t plen;
 	int64_t sid;
-	ProtobufCGrpcStatsUpdater *su = cs->client
-		? protobuf_c_grpc__client_stats_updater(cs->client) : NULL;
+	ProtobufCGrpcObservers *obs = cs->client
+		? protobuf_c_grpc__client_obs(cs->client) : conn != NULL ? conn->obs : NULL;
 	size_t hi;
 
 	for (hi = 0; hi < t->n_request_headers; hi++)
@@ -2903,7 +3074,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			snprintf(text, sizeof text, "invalid request header \"%.60s\"",
 				 t->request_headers[hi].name != NULL
 				 ? t->request_headers[hi].name : "(null)");
-			count_instant_failure(su, d, index);
+			count_instant_failure(obs, d, index,
+					      PROTOBUF_C_ERROR_INVALID_ARGUMENT, text);
 			protobuf_c_grpc__refuse_requests(data->requests);
 			protobuf_c_grpc__fail_unstarted(
 				t, NULL, NULL, m, data,
@@ -2918,19 +3090,20 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			protobuf_c_grpc__client_last_failure(cs->client);
 		char text[700];
 
-		count_instant_failure(su, d, index);
-		protobuf_c_grpc__refuse_requests(data->requests);
 		if (why != NULL && (why->has_tls || why->has_io))
 			snprintf(text, sizeof text, "%s (backing off)", why->text);
 		else
 			snprintf(text, sizeof text, "connection failed; backing off");
+		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE, text);
+		protobuf_c_grpc__refuse_requests(data->requests);
 		protobuf_c_grpc__fail_unstarted_why(
 			t, o->on_call_done, o->user_data, m, data,
 			PROTOBUF_C_ERROR_UNAVAILABLE, text, why);
 		return;
 	}
 	if (conn == NULL || conn->ng == NULL || m->name == NULL || d->name == NULL) {
-		count_instant_failure(su, d, index);
+		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE,
+				      "no connection");
 		protobuf_c_grpc__refuse_requests(data->requests);
 		protobuf_c_grpc__fail_unstarted(
 			t, NULL, NULL, m, data,
@@ -2941,7 +3114,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	path = malloc(plen);
 	c = call_new(conn, 0);
 	if (path == NULL || c == NULL) {
-		count_instant_failure(su, d, index);
+		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+				      "out of memory");
 		free(path);
 		if (c != NULL)
 			call_unref(c);
@@ -2952,7 +3126,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		return;
 	}
 	snprintf(path, plen, "/%s/%s", d->name, m->name);
-	call_count_start(c, su, d, index);
+	call_count_start(c, obs, d, index);
 	c->method = m;
 	c->method_index = index;
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
@@ -2969,7 +3143,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			t->request_headers, t->n_request_headers, &nomem);
 		if (nomem) {
 			free(path);
-			call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED);
+			call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 			call_unref(c);
 			protobuf_c_grpc__refuse_requests(data->requests);
 			protobuf_c_grpc__fail_unstarted(
@@ -2988,7 +3162,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		if (t->call_id == 0 && t->begin_call != NULL)
 			protobuf_c_grpc__tell_begin(t, c->call_id, m);
 		/* already counted as started: count its end */
-		call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED);
+		call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "call ID in use");
 		free(path);
 		call_unref(c);
 		protobuf_c_grpc__refuse_requests(data->requests);
@@ -3643,6 +3817,7 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 			return 0;
 		rv = call_feed(c, data, datalen, server_on_message);
 		if (rv != 0) {
+			call_message_error(c, rv);
 			server_finish(c, rv, "bad request message");
 			server_abort(c, rv, "bad request message");
 		}
@@ -3651,6 +3826,7 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 	} else {
 		rv = call_feed(c, data, datalen, client_on_message);
 		if (rv != 0) {
+			call_message_error(c, rv);
 			client_complete(c, rv, "bad response message");
 			nghttp2_conn_shutdown_stream(ng, 0, stream_id, HTTP2_CANCEL);
 		}
@@ -3684,10 +3860,25 @@ stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 	if (c == NULL)
 		return 0;
 	c->stream_gone = true;
+	if ((flags & (NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_LOCAL |
+		      NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_REMOTE)) != 0 &&
+	    c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_STREAM_RESET))) {
+		ProtobufCGrpcEvent ev;
+		int remote = (flags & NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_REMOTE) != 0;
+
+		/* the peer cancelling is routine; anything else is not */
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_STREAM_RESET,
+				remote && (error_code == 0 || error_code == HTTP2_CANCEL)
+				? PROTOBUF_C_GRPC_LOG_DEBUG : PROTOBUF_C_GRPC_LOG_WARN);
+		ev.remote = remote;
+		ev.http2_error = error_code;
+		ev.message = nghttp2_http2_strerror(error_code);
+		protobuf_c_grpc__obs_emit(c->obs, &ev, c->obs_state);
+	}
 	if (c->is_server) {
 		if (!c->done) {
 			server_note_cancelled(c);
-			call_mark_done(c, PROTOBUF_C_ERROR_CANCELLED);
+			call_mark_done(c, PROTOBUF_C_ERROR_CANCELLED, "stream closed");
 			call_report_done(c, PROTOBUF_C_ERROR_CANCELLED, "stream closed");
 		}
 		server_abort(c, PROTOBUF_C_ERROR_CANCELLED, "stream closed");
@@ -3811,14 +4002,20 @@ conn_own_handle_expiry(ProtobufCGrpcConn *conn, uint64_t now)
 	const ProtobufCGrpcConnOptions *o = &conn->options;
 
 	if (conn->ping_sent_ns != 0) {
-		if (conn_ping_timeout_at(conn) <= now)
+		if (conn_ping_timeout_at(conn) <= now) {
+			conn_note(conn, PROTOBUF_C_GRPC_EVENT_KEEPALIVE,
+				  PROTOBUF_C_GRPC_LOG_ERROR, "timeout");
 			return -1;		/* nobody there */
+		}
 	} else if (conn_wants_ping(conn) &&
 		   ms_after(conn->last_recv_ns, o->keepalive_time_ms) <= now) {
 		nghttp2_ping_data data = { { 'k', 'e', 'e', 'p', 0, 0, 0, 0 } };
 
-		if (nghttp2_conn_submit_ping(ng_out(conn), &data) == 0)
+		if (nghttp2_conn_submit_ping(ng_out(conn), &data) == 0) {
 			conn->ping_sent_ns = now;
+			conn_note(conn, PROTOBUF_C_GRPC_EVENT_KEEPALIVE,
+				  PROTOBUF_C_GRPC_LOG_DEBUG, "ping");
+		}
 	}
 	if (conn->is_server && conn->drain == DRAIN_NONE &&
 	    ((o->max_connection_age_ms != 0 &&
@@ -3826,19 +4023,43 @@ conn_own_handle_expiry(ProtobufCGrpcConn *conn, uint64_t now)
 	     (o->max_connection_idle_ms != 0 && conn->idle_since_ns != 0 &&
 	      ms_after(conn->idle_since_ns,
 		       o->max_connection_idle_ms) <= now))) {
+		const char *why = o->max_connection_age_ms != 0 &&
+			ms_after(conn->created_ns, o->max_connection_age_ms) <= now
+			? "age" : "idle";
+
 		nghttp2_conn_submit_shutdown_notice(ng_out(conn));
 		conn->drain = DRAIN_NOTICE;
 		conn->drain_at_ns = add_sat(now, DRAIN_NOTICE_NS);
+		conn_note(conn, PROTOBUF_C_GRPC_EVENT_DRAIN, PROTOBUF_C_GRPC_LOG_INFO, why);
+		if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
+			ProtobufCGrpcEvent ev;
+
+			conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_GOAWAY,
+					PROTOBUF_C_GRPC_LOG_INFO);
+			ev.message = "shutdown notice";
+			protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+		}
 	}
 	if (conn->is_server && o->max_connection_age_ms != 0 &&
 	    o->max_connection_age_grace_ms != 0 && conn->drain != DRAIN_NONE &&
 	    ms_after(ms_after(conn->created_ns, o->max_connection_age_ms),
-		     o->max_connection_age_grace_ms) <= now)
+		     o->max_connection_age_grace_ms) <= now) {
+		conn_note(conn, PROTOBUF_C_GRPC_EVENT_DRAIN, PROTOBUF_C_GRPC_LOG_WARN,
+			  "age grace period over: closing with calls under way");
 		return -1;
+	}
 	if (conn->drain_at_ns != 0 && conn->drain_at_ns <= now) {
 		conn->drain_at_ns = 0;
 		if (conn->drain == DRAIN_NOTICE) {
 			nghttp2_conn_shutdown(ng_out(conn));
+			if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
+				ProtobufCGrpcEvent ev;
+
+				conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_GOAWAY,
+						PROTOBUF_C_GRPC_LOG_INFO);
+				ev.message = "shutdown";
+				protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+			}
 			conn->drain = DRAIN_CALLS;
 			conn_note_streams(conn);
 		} else if (conn->drain == DRAIN_LINGER) {
@@ -3864,8 +4085,18 @@ shutdown_cb(nghttp2_conn *ng, int64_t last_stream_id, uint32_t error_code,
 	    void *conn_ud)
 {
 	ProtobufCGrpcConn *conn = conn_ud;
-	(void) ng; (void) last_stream_id; (void) error_code;
+	(void) ng; (void) last_stream_id;
 
+	if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
+		ProtobufCGrpcEvent ev;
+
+		conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_GOAWAY,
+				error_code == 0 ? PROTOBUF_C_GRPC_LOG_INFO : PROTOBUF_C_GRPC_LOG_WARN);
+		ev.remote = 1;
+		ev.http2_error = error_code;
+		ev.message = nghttp2_http2_strerror(error_code);
+		protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+	}
 	/* a client's connection takes no more calls: finish and close */
 	if (!conn->is_server && conn->drain == DRAIN_NONE) {
 		conn->drain = DRAIN_CALLS;
@@ -3926,6 +4157,18 @@ conn_new(ProtobufCGrpcServer *server, const ProtobufCGrpcConnOptions *options, b
 	}
 	conn->is_server = is_server;
 	conn->server = server;
+	if (server != NULL) {
+		conn->obs = &server->obs;
+	} else if (conn->options.n_observers > 0) {
+		if (protobuf_c_grpc__obs_init_plain(&conn->own_obs, conn->options.observers,
+						    conn->options.n_observers) != 0) {
+			free(conn);
+			return NULL;
+		}
+		conn->obs = &conn->own_obs;
+	}
+	conn->options.observers = NULL;	/* the set has them; the array may go away */
+	conn->options.n_observers = 0;
 	conn->accept = &conn->own_accept;
 	conn->ids = &conn->own_ids;
 	conn->max_message_size = conn->options.max_message_size
@@ -4027,7 +4270,7 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 		if (c->is_server) {
 			if (!c->done) {
 				server_note_cancelled(c);
-				call_mark_done(c, PROTOBUF_C_ERROR_CANCELLED);
+				call_mark_done(c, PROTOBUF_C_ERROR_CANCELLED, "connection closed");
 				call_report_done(c, PROTOBUF_C_ERROR_CANCELLED,
 						 "connection closed");
 			}
@@ -4048,6 +4291,19 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 		if (stream_ref)
 			call_unref(c);	/* the stream's reference */
 	}
+	if (conn->opened && OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_CONN_CLOSED)) {
+		ProtobufCGrpcEvent ev;
+		int failed = conn->failure.has_tls || conn->failure.has_io;
+
+		conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_CONN_CLOSED,
+				failed ? PROTOBUF_C_GRPC_LOG_WARN : PROTOBUF_C_GRPC_LOG_INFO);
+		ev.message = failed ? conn->failure.text : NULL;
+		ev.duration_ns = now_ns() - conn->created_ns;
+		ev.bytes_in = conn->bytes_in;
+		ev.bytes_out = conn->bytes_out;
+		ev.n_calls = conn->n_calls;
+		protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+	}
 	for (cs = conn->client_services; cs != NULL; cs = next) {
 		next = cs->next;
 		free(cs);
@@ -4065,16 +4321,26 @@ int
 protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, const uint8_t *data, size_t len)
 {
 	uint64_t now = now_ns();
+	int rv;
 
 	if (len > 0)
 		conn->last_recv_ns = now;
-	return nghttp2_conn_read(conn->ng, data, len, now);
+	conn->bytes_in += len;
+	rv = nghttp2_conn_read(conn->ng, data, len, now);
+	if (rv < 0)
+		conn_note(conn, PROTOBUF_C_GRPC_EVENT_PROTOCOL_ERROR,
+			  PROTOBUF_C_GRPC_LOG_ERROR, nghttp2_strerror(rv));
+	return rv;
 }
 
 ssize_t
 protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, uint8_t *buf, size_t len)
 {
-	return nghttp2_conn_write(conn->ng, buf, len, now_ns());
+	ssize_t n = nghttp2_conn_write(conn->ng, buf, len, now_ns());
+
+	if (n > 0)
+		conn->bytes_out += (uint64_t) n;
+	return n;
 }
 
 /* Earliest call deadline, or 0 if no live call has one. */
@@ -4199,6 +4465,25 @@ protobuf_c_grpc__conn_expire_calls(ProtobufCGrpcConn *conn)
 }
 
 void
+protobuf_c_grpc__conn_set_obs(ProtobufCGrpcConn *conn, ProtobufCGrpcObservers *obs)
+{
+	conn->obs = obs;
+}
+
+void
+protobuf_c_grpc__conn_opened(ProtobufCGrpcConn *conn)
+{
+	conn->opened = true;
+	if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_CONN_OPENED)) {
+		ProtobufCGrpcEvent ev;
+
+		conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_CONN_OPENED,
+				PROTOBUF_C_GRPC_LOG_INFO);
+		protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+	}
+}
+
+void
 protobuf_c_grpc__conn_set_peer(ProtobufCGrpcConn *conn, const char *peer)
 {
 	free(conn->peer);
@@ -4239,8 +4524,7 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 	if (n == NULL)
 		return -1;
 	server->services = n;
-	if (server->stats->base.service_added(&server->stats->base,
-					      service->descriptor) != 0)
+	if (protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0)
 		return -1;
 	n[server->n_services++] = service;
 	return 0;
