@@ -376,6 +376,32 @@ t_test_protocol_SOURCES = t/protocol.c t/loopback.pb-c.c t/loopback.svc.pb-c.c
 nodist_t_test_protocol_SOURCES = t/loopback.pb-c.h t/loopback.svc.pb-c.h
 t_test_protocol_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS) $(NGHTTP2V2_LIBS)
 
+# fuzz harnesses of the two ends of a connection: here, replaying their corpus
+# (see fuzz/README.md for libFuzzer, which the CMake build does with WITH_FUZZ)
+check_PROGRAMS += fuzz/replay-server-conn fuzz/replay-client-conn fuzz/gen-seeds
+TESTS += fuzz/replay-server-conn fuzz/replay-client-conn
+fuzz_replay_server_conn_SOURCES = fuzz/replay-main.c fuzz/fuzz-server-conn.c t/loopback.pb-c.c t/loopback.svc.pb-c.c
+nodist_fuzz_replay_server_conn_SOURCES = t/loopback.pb-c.h t/loopback.svc.pb-c.h
+fuzz_replay_server_conn_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir) -I$(builddir)/t -DFUZZ_CORPUS_DIR=\"$(srcdir)/fuzz/corpus/server\"
+fuzz_replay_server_conn_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS) $(NGHTTP2V2_LIBS)
+fuzz_replay_client_conn_SOURCES = fuzz/replay-main.c fuzz/fuzz-client-conn.c t/loopback.pb-c.c t/loopback.svc.pb-c.c
+nodist_fuzz_replay_client_conn_SOURCES = t/loopback.pb-c.h t/loopback.svc.pb-c.h
+fuzz_replay_client_conn_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir) -I$(builddir)/t -DFUZZ_CORPUS_DIR=\"$(srcdir)/fuzz/corpus/client\"
+fuzz_replay_client_conn_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS) $(NGHTTP2V2_LIBS)
+fuzz_gen_seeds_SOURCES = fuzz/gen-seeds.c t/loopback.pb-c.c t/loopback.svc.pb-c.c
+nodist_fuzz_gen_seeds_SOURCES = t/loopback.pb-c.h t/loopback.svc.pb-c.h
+fuzz_gen_seeds_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir) -I$(builddir)/t
+fuzz_gen_seeds_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS) $(NGHTTP2V2_LIBS)
+if WITH_ZLIB
+fuzz_replay_server_conn_CPPFLAGS += -DFUZZ_ZLIB=1
+fuzz_replay_server_conn_LDADD += libprotobuf-c-grpc-zlib.la
+fuzz_replay_client_conn_CPPFLAGS += -DFUZZ_ZLIB=1
+fuzz_replay_client_conn_LDADD += libprotobuf-c-grpc-zlib.la
+fuzz_gen_seeds_CPPFLAGS += -DFUZZ_ZLIB=1
+fuzz_gen_seeds_LDADD += libprotobuf-c-grpc-zlib.la
+endif
+EXTRA_DIST += fuzz/fuzz-common.h fuzz/README.md fuzz/corpus
+
 check_PROGRAMS += t/test-idmap
 TESTS += t/test-idmap
 t_test_idmap_SOURCES = t/idmap.c

@@ -840,6 +840,42 @@ if(BUILD_TESTS)
   add_test(NAME protocol COMMAND test-protocol)
   set_tests_properties(protocol PROPERTIES TIMEOUT 60)
 
+  # Fuzzing the two ends of a connection (see fuzz/README.md). The harnesses
+  # are built twice: with a driver that replays the files of fuzz/corpus (a
+  # test, with any compiler), and, with -DWITH_FUZZ=ON and clang, with libFuzzer
+  # (configure with CMAKE_C_FLAGS="-fsanitize=fuzzer-no-link,address,undefined"
+  # so that the library is instrumented too).
+  option(WITH_FUZZ "Build the libFuzzer harnesses of the connections (needs clang)" OFF)
+  set(FUZZ_GEN ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.pb-c.c
+      ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.svc.pb-c.c)
+  function(fuzz_target name)
+    target_include_directories(${name} PRIVATE
+      ${CMAKE_CURRENT_BINARY_DIR}/t ${CMAKE_CURRENT_BINARY_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${name} protobuf-c-grpc)
+    if(TARGET protobuf-c-grpc-zlib)
+      target_compile_definitions(${name} PRIVATE FUZZ_ZLIB)
+      target_link_libraries(${name} protobuf-c-grpc-zlib)
+    endif()
+  endfunction()
+  add_executable(fuzz-gen-seeds fuzz/gen-seeds.c ${FUZZ_GEN})
+  fuzz_target(fuzz-gen-seeds)
+  foreach(kind server client)
+    add_executable(fuzz-replay-${kind}-conn fuzz/replay-main.c
+      fuzz/fuzz-${kind}-conn.c ${FUZZ_GEN})
+    fuzz_target(fuzz-replay-${kind}-conn)
+    target_compile_definitions(fuzz-replay-${kind}-conn PRIVATE
+      FUZZ_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${kind}")
+    add_test(NAME fuzz-corpus-${kind} COMMAND fuzz-replay-${kind}-conn)
+    set_tests_properties(fuzz-corpus-${kind} PROPERTIES TIMEOUT 60)
+    if(WITH_FUZZ)
+      add_executable(fuzz-${kind}-conn fuzz/fuzz-${kind}-conn.c ${FUZZ_GEN})
+      fuzz_target(fuzz-${kind}-conn)
+      target_compile_options(fuzz-${kind}-conn PRIVATE -fsanitize=fuzzer-no-link)
+      target_link_options(fuzz-${kind}-conn PRIVATE -fsanitize=fuzzer)
+    endif()
+  endforeach()
+
   add_executable(test-pipe t/pipe.c
     ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.svc.pb-c.c)
   target_include_directories(test-pipe PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

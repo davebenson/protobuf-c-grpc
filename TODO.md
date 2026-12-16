@@ -9,6 +9,22 @@ Not repeated here: the other languages for the stress test are in
 under **To improve** in [GUIDES_FOR_C.md](GUIDES_FOR_C.md). A box is checked
 when it is done.
 
+## Fuzzing
+
+`fuzz/README.md` says what is fuzzed (the server and client ends of a
+connection, by libFuzzer, with a corpus recorded from real traffic).
+
+- [ ] A clock that the harness sets, so that timers (keepalive, deadlines,
+  idle and age limits) are reached; `conn_handle_expiry()` reads the real clock.
+- [ ] Harnesses for the rest of the byte-level parsers: the proto text parser
+  and the JSON parser/printer (`registry/`, `json/`), the HTTP/1 adapter
+  (`http1/`), the gRPC-Web and base64 `-bin` header paths.
+- [ ] Run them in CI for a few minutes on each push (with Linux ASan and LSan),
+  and keep a longer run going elsewhere.
+- [ ] Structure-aware mutation (valid HTTP/2 frames with mutated fields,
+  using nghttp2 to build them) to get past the HPACK and flow-control
+  checks sooner.
+
 ## Compression
 
 Done: the algorithms are ranked (the order of `compressors`); each end sends in
