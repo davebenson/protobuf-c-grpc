@@ -3,6 +3,11 @@
  * See protobuf-c-grpc.h for the public API.
  */
 #include <stdbool.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +30,13 @@
 typedef struct Call Call;
 typedef struct ClientService ClientService;
 
+/* The address of the other end of a server connection, and as text. */
+typedef struct {
+	struct sockaddr_storage addr;
+	socklen_t len;			/* 0: not known */
+	char text[64];
+} PeerAddress;
+
 struct ProtobufCGrpcConn {
 	nghttp2_conn *ng;
 	bool is_server;
@@ -34,6 +46,7 @@ struct ProtobufCGrpcConn {
 	char *scheme;
 	size_t max_message_size;
 	char *peer;			/* TLS peer identity, or NULL */
+	PeerAddress remote;		/* server: where it came from (len 0: not known) */
 	char *accept_enc;		/* `grpc-accept-encoding` to send, or NULL */
 	/* client: which of options.compressors the server accepts, by index, from
 	 * its last response that listed any (known: it has had one); a client
@@ -262,6 +275,7 @@ struct ProtobufCGrpcServerCall {
 	const void *key;		/* what _current_call() finds it by */
 	struct ProtobufCGrpcServerCall *reg_next, *reg_prev;	/* while in_handler */
 	char *principal;
+	PeerAddress remote;		/* the connection's, copied: the call may outlive it */
 	char *rq_buf;			/* the request headers point into this */
 	ProtobufCGrpcHeader *rq;
 	size_t n_rq;
@@ -1893,6 +1907,40 @@ protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *m)
 	server_call_unref(m);
 }
 
+bool
+protobuf_c_grpc_server_call_peer_address(const ProtobufCGrpcServerCall *call,
+					 struct sockaddr_storage *addr, socklen_t *len)
+{
+	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	bool ok = false;
+
+	if (m == NULL)
+		return false;
+	pthread_mutex_lock(&m->mu);
+	if (server_call_usable(m) && m->remote.len > 0 && addr != NULL && len != NULL) {
+		memcpy(addr, &m->remote.addr, m->remote.len);
+		*len = m->remote.len;
+		ok = true;
+	}
+	pthread_mutex_unlock(&m->mu);
+	return ok;
+}
+
+const char *
+protobuf_c_grpc_server_call_peer_address_string(const ProtobufCGrpcServerCall *call)
+{
+	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	const char *p = NULL;
+
+	if (m == NULL)
+		return NULL;
+	pthread_mutex_lock(&m->mu);
+	if (server_call_usable(m) && m->remote.text[0] != 0)
+		p = m->remote.text;
+	pthread_mutex_unlock(&m->mu);
+	return p;
+}
+
 const char *
 protobuf_c_grpc_server_call_principal(const ProtobufCGrpcServerCall *call)
 {
@@ -2136,6 +2184,7 @@ server_call_new(Call *c, ServerShared *shared)
 		m->home = shared->home;
 	if (c->principal != NULL && (m->principal = xstrdup(c->principal)) == NULL)
 		goto fail;
+	m->remote = c->conn->remote;
 	if (c->rq_n > 0) {
 		const char *p = c->rq_buf;
 		size_t i;
@@ -4600,6 +4649,65 @@ protobuf_c_grpc__conn_opened(ProtobufCGrpcConn *conn)
 				PROTOBUF_C_GRPC_LOG_INFO);
 		protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
 	}
+}
+
+/* "192.0.2.1:5555", "[2001:db8::1]:5555" (an IPv4 address in IPv6 form is shown as IPv4),
+ * "unix:/path" or "unix" */
+static void
+format_peer_address(PeerAddress *p)
+{
+	const struct sockaddr *sa = (const struct sockaddr *) &p->addr;
+	char host[48], port[8];
+
+	p->text[0] = 0;
+	if (p->len == 0)
+		return;
+	if (sa->sa_family == AF_UNIX) {
+		const struct sockaddr_un *un = (const struct sockaddr_un *) sa;
+		size_t off = offsetof(struct sockaddr_un, sun_path);
+
+		if (p->len > off && un->sun_path[0] != 0)
+			snprintf(p->text, sizeof p->text, "unix:%.*s", (int) (p->len - off), un->sun_path);
+		else
+			snprintf(p->text, sizeof p->text, "unix");
+		return;
+	}
+	if (sa->sa_family == AF_INET6) {
+		const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *) sa;
+
+		if (IN6_IS_ADDR_V4MAPPED(&a6->sin6_addr)) {
+			struct sockaddr_in a4;
+
+			memset(&a4, 0, sizeof a4);
+			a4.sin_family = AF_INET;
+			a4.sin_port = a6->sin6_port;
+			memcpy(&a4.sin_addr, &a6->sin6_addr.s6_addr[12], 4);
+			if (getnameinfo((struct sockaddr *) &a4, sizeof a4, host, sizeof host, port,
+					sizeof port, NI_NUMERICHOST | NI_NUMERICSERV) == 0)
+				snprintf(p->text, sizeof p->text, "%s:%s", host, port);
+			return;
+		}
+	}
+	if ((sa->sa_family == AF_INET || sa->sa_family == AF_INET6) &&
+	    getnameinfo(sa, p->len, host, sizeof host, port, sizeof port,
+			NI_NUMERICHOST | NI_NUMERICSERV) == 0) {
+		if (sa->sa_family == AF_INET6)
+			snprintf(p->text, sizeof p->text, "[%s]:%s", host, port);
+		else
+			snprintf(p->text, sizeof p->text, "%s:%s", host, port);
+	}
+}
+
+void
+protobuf_c_grpc__conn_set_remote(ProtobufCGrpcConn *conn, const struct sockaddr_storage *addr,
+				 socklen_t len)
+{
+	memset(&conn->remote, 0, sizeof conn->remote);
+	if (addr == NULL || len == 0 || len > sizeof conn->remote.addr)
+		return;
+	memcpy(&conn->remote.addr, addr, len);
+	conn->remote.len = len;
+	format_peer_address(&conn->remote);
 }
 
 void

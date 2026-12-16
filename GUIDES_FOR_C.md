@@ -536,6 +536,12 @@ from it:
   and gets them before the handler is invoked; it can turn the call away. The
   handler sees all of them, and the identity the authenticator gave the call with
   `protobuf_c_grpc_server_call_principal(call)`.
+* **Where it came from:** `protobuf_c_grpc_server_call_peer_address(call, &addr, &len)`
+  gives the `sockaddr` of the connection the call arrived on, and
+  `protobuf_c_grpc_server_call_peer_address_string(call)` the same as text
+  (`192.0.2.1:5555`, `[2001:db8::1]:5555`, `unix`). Behind a proxy it is the
+  proxy's address. An I/O system made by someone else reports none until it
+  implements `stream_peer_address`; all the bundled ones do.
 * **When you may ask:** inside the handler, or at any time after taking a
   reference (below). Elsewhere the functions return NULL, and nothing happens.
   Any thread, while the handler runs: the call is found by the request's

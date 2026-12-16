@@ -450,6 +450,14 @@ stream_closed_task(void *arg)
 		closed(data);
 }
 
+static int
+epoll_stream_peer_address(ProtobufCGrpcIoSystem *io, void *stream,
+		      struct sockaddr_storage *addr, socklen_t *len)
+{
+	(void) io;
+	return protobuf_c_grpc_io_fd_peer_address(((Stream *) stream)->e.fd, addr, len);
+}
+
 static void
 epoll_stream_close(ProtobufCGrpcIoSystem *io, void *stream)
 {
@@ -1193,6 +1201,7 @@ protobuf_c_grpc_io_system_new_epoll(const ProtobufCGrpcEpollOptions *options)
 	io->base.stream_start = epoll_stream_start;
 	io->base.stream_write = epoll_stream_write;
 	io->base.stream_close = epoll_stream_close;
+	io->base.stream_peer_address = epoll_stream_peer_address;
 	io->base.timer_new = epoll_timer_new;
 	io->base.timer_start = epoll_timer_start;
 	io->base.timer_stop = epoll_timer_stop;

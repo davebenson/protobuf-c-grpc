@@ -808,6 +808,27 @@ const char *protobuf_c_grpc_server_call_principal(
 	const ProtobufCGrpcServerCall *call);
 
 /**
+ * The address the call's connection came from: stores it in `*addr` and its
+ * length in `*len` and returns true. False if it is not known (the I/O system
+ * does not tell: see ProtobufCGrpcIoSystem::stream_peer_address), or the caller
+ * is neither in the handler nor holds a reference. A Unix-domain peer has the
+ * family AF_UNIX and usually no path. It is the address of the socket the
+ * server accepted: behind a proxy or load balancer that is the proxy's, not the
+ * client's. Valid for the call's life, copied into `*addr`.
+ */
+bool protobuf_c_grpc_server_call_peer_address(
+	const ProtobufCGrpcServerCall *call, struct sockaddr_storage *addr,
+	socklen_t *len);
+
+/**
+ * The same, as text: "192.0.2.1:5555", "[2001:db8::1]:5555" (an IPv4 client of
+ * a server that listens on "::" shows as IPv4), "unix:/path" or "unix". NULL
+ * if it is not known. Valid as long as the call is.
+ */
+const char *protobuf_c_grpc_server_call_peer_address_string(
+	const ProtobufCGrpcServerCall *call);
+
+/**
  * The headers of the request, in the order they came, duplicates and all, with
  * their names in lower case: all of them but the pseudo-headers (`:path` and
  * the like). Their number is stored in `*n` (not NULL). NULL (and 0) if there is

@@ -135,6 +135,27 @@ uv_stream_write_(ProtobufCGrpcIoSystem *io, void *stream, const uint8_t *data,
 	return 0;
 }
 
+static int
+uv_stream_peer_address_(ProtobufCGrpcIoSystem *io, void *stream,
+			struct sockaddr_storage *addr, socklen_t *len)
+{
+	UvStream *s = stream;
+	int n = (int) sizeof *addr;
+
+	(void) io;
+	memset(addr, 0, sizeof *addr);
+	if (((uv_handle_t *) s)->type == UV_TCP) {
+		if (uv_tcp_getpeername(&s->tcp, (struct sockaddr *) addr, &n) != 0)
+			return -1;
+		*len = (socklen_t) n;
+		return 0;
+	}
+	/* a Unix-domain peer: the family, and no path */
+	((struct sockaddr *) addr)->sa_family = AF_UNIX;
+	*len = (socklen_t) sizeof(sa_family_t);
+	return 0;
+}
+
 static void
 uv_stream_close_(ProtobufCGrpcIoSystem *io, void *stream)
 {
@@ -652,6 +673,7 @@ protobuf_c_grpc_io_system_new_uv(const ProtobufCGrpcUvOptions *options)
 	io->base.stream_start = uv_stream_start_;
 	io->base.stream_write = uv_stream_write_;
 	io->base.stream_close = uv_stream_close_;
+	io->base.stream_peer_address = uv_stream_peer_address_;
 	io->base.timer_new = uv_timer_new_;
 	io->base.timer_start = uv_timer_start_;
 	io->base.timer_stop = uv_timer_stop_;

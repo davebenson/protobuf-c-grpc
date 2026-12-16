@@ -33,6 +33,9 @@ protobuf_c_grpc__copy_options(void *dst, size_t dst_size, const void *src,
 
 /* The identity of the TLS peer, once the handshake is done (NULL: none). */
 void protobuf_c_grpc__conn_set_peer(ProtobufCGrpcConn *conn, const char *peer);
+/* Where a server connection came from (NULL or len 0: not known); copied. */
+void protobuf_c_grpc__conn_set_remote(ProtobufCGrpcConn *conn, const struct sockaddr_storage *addr,
+				      socklen_t len);
 /* The observers that the events of a connection (and its calls) go to; a
  * server's connections have it from their server. */
 typedef struct ProtobufCGrpcObservers ProtobufCGrpcObservers;

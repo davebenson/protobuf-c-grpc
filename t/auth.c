@@ -6,9 +6,12 @@
  * credentials that answer only after the call's deadline.
  */
 #include "t/test-assert.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
@@ -54,6 +57,26 @@ later(unsigned ms, void (*fn)(void *), void *arg)
 /* ---- the service: answers with the caller's principal ---- */
 
 static int handler_calls;
+static int hello_calls, peer_ok;	/* say_hello calls, and those that knew a 127.0.0.1 peer */
+
+/* the call's peer address: the loopback client, as text and as a sockaddr */
+static void
+check_peer(ProtobufCGrpcServerCall *call)
+{
+	struct sockaddr_storage addr;
+	socklen_t len = 0;
+	const char *text = protobuf_c_grpc_server_call_peer_address_string(call);
+	const struct sockaddr_in *in = (const struct sockaddr_in *) &addr;
+
+	hello_calls++;
+	if (text == NULL || strncmp(text, "127.0.0.1:", 10) != 0)
+		return;
+	if (!protobuf_c_grpc_server_call_peer_address(call, &addr, &len) ||
+	    addr.ss_family != AF_INET || len != sizeof *in || in->sin_port == 0 ||
+	    in->sin_addr.s_addr != htonl(INADDR_LOOPBACK))
+		return;
+	peer_ok++;
+}
 
 static const char *
 principal_or_dash(ProtobufCGrpcServerCall *call)
@@ -71,6 +94,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	char text[128];
 	(void) s;
 	handler_calls++;
+	check_peer(protobuf_c_grpc_current_call(&req->base));
 	snprintf(text, sizeof text, "Hello, %s as %s", req->name,
 		 principal_or_dash(protobuf_c_grpc_current_call(&req->base)));
 	reply.message = text;
@@ -556,6 +580,7 @@ main(void)
 	}
 	/* rejected calls never reached a handler */
 	test_assert(handler_calls == 5);
+	test_assert(hello_calls > 0 && peer_ok == hello_calls);
 	test_assert(test_loop_close(loop) == 0);
 	printf("auth (%s): ok\n", test_backend_name());
 	return 0;

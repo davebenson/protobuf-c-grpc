@@ -328,6 +328,14 @@ stream_closed_task(void *arg)
 		closed(data);
 }
 
+static int
+disp_stream_peer_address(ProtobufCGrpcIoSystem *io, void *stream,
+		      struct sockaddr_storage *addr, socklen_t *len)
+{
+	(void) io;
+	return protobuf_c_grpc_io_fd_peer_address(((Stream *) stream)->e.fd, addr, len);
+}
+
 static void
 disp_stream_close(ProtobufCGrpcIoSystem *io, void *stream)
 {
@@ -819,6 +827,7 @@ protobuf_c_grpc_io_system_new_dispatch(const ProtobufCGrpcDispatchOptions *optio
 	io->base.stream_start = disp_stream_start;
 	io->base.stream_write = disp_stream_write;
 	io->base.stream_close = disp_stream_close;
+	io->base.stream_peer_address = disp_stream_peer_address;
 	io->base.timer_new = disp_timer_new;
 	io->base.timer_start = disp_timer_start;
 	io->base.timer_stop = disp_timer_stop;

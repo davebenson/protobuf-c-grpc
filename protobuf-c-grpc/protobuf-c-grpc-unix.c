@@ -102,3 +102,15 @@ protobuf_c_grpc_io_freeaddrinfo(struct addrinfo *ai)
 	else
 		freeaddrinfo(ai);
 }
+
+int
+protobuf_c_grpc_io_fd_peer_address(int fd, struct sockaddr_storage *addr, socklen_t *len)
+{
+	socklen_t n = sizeof *addr;
+
+	memset(addr, 0, sizeof *addr);
+	if (fd < 0 || getpeername(fd, (struct sockaddr *) addr, &n) != 0)
+		return -1;
+	*len = n;
+	return 0;
+}

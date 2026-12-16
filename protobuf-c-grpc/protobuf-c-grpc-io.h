@@ -328,7 +328,23 @@ struct ProtobufCGrpcIoSystem {
 	void (*describe_error)(ProtobufCGrpcIoSystem *io, int error,
 			       ProtobufCGrpcIoFailure *out, char *buf,
 			       size_t size);
+	/**
+	 * Optional (NULL: servers do not know their callers' addresses). The
+	 * address of the other end of an accepted `stream`: store it in `*addr`
+	 * and its length in `*len`, and return 0; -1 if it is not known. A
+	 * Unix-domain peer has the family AF_UNIX and, usually, no path. Called
+	 * from the loop's thread, from the `accepted` callback, before
+	 * `stream_start`. Added after the members above: an implementation
+	 * that predates it must have this zeroed. For a socket, an adapter
+	 * calls protobuf_c_grpc_io_fd_peer_address().
+	 */
+	int (*stream_peer_address)(ProtobufCGrpcIoSystem *io, void *stream,
+				   struct sockaddr_storage *addr, socklen_t *len);
 };
+
+/** getpeername() of a connected socket `fd`, for ::stream_peer_address. 0 or -1. */
+int protobuf_c_grpc_io_fd_peer_address(int fd, struct sockaddr_storage *addr,
+					socklen_t *len);
 
 /**
  * Call `fn(data)` once from the loop's thread at the next iteration hook, as

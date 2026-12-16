@@ -568,6 +568,14 @@ uring_stream_write(ProtobufCGrpcIoSystem *io, void *stream,
 	return stream_start_send(s);
 }
 
+static int
+uring_stream_peer_address(ProtobufCGrpcIoSystem *io, void *stream,
+		      struct sockaddr_storage *addr, socklen_t *len)
+{
+	(void) io;
+	return protobuf_c_grpc_io_fd_peer_address(((Stream *) stream)->fd, addr, len);
+}
+
 static void
 uring_stream_close(ProtobufCGrpcIoSystem *io, void *stream)
 {
@@ -1365,6 +1373,7 @@ protobuf_c_grpc_io_system_new_uring(const ProtobufCGrpcUringOptions *options)
 	io->base.stream_start = uring_stream_start;
 	io->base.stream_write = uring_stream_write;
 	io->base.stream_close = uring_stream_close;
+	io->base.stream_peer_address = uring_stream_peer_address;
 	io->base.timer_new = uring_timer_new;
 	io->base.timer_start = uring_timer_start;
 	io->base.timer_stop = uring_timer_stop;

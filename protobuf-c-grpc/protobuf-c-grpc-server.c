@@ -481,6 +481,13 @@ server_accepted(void *data, void *stream)
 		io->stream_close(io, stream);
 		return;
 	}
+	if (io->stream_peer_address != NULL) {
+		struct sockaddr_storage addr;
+		socklen_t len = 0;
+
+		if (io->stream_peer_address(io, stream, &addr, &len) == 0)
+			protobuf_c_grpc__conn_set_remote(conn, &addr, len);
+	}
 	p = protobuf_c_grpc__pump_new(io, stream, conn, tls, server_conn_closing,
 				       server_conn_closed, server);
 	if (p == NULL) {
