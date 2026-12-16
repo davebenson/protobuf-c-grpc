@@ -146,12 +146,14 @@ how people will first meet it.
   client keep, for [grpcdebug](https://github.com/grpc-ecosystem/grpcdebug) and
   [go-grpc-channelz](https://github.com/rantav/go-grpc-channelz).
 - [x] **Prometheus** (`protobuf-c-grpc-prometheus.h`, `METRICS.md`): counters per
-  method and status code and a latency histogram, in go-grpc-prometheus' names,
+  method and status code, a latency histogram, message sizes (and the bytes on
+  the wire, for compression), in go-grpc-prometheus' names where it has them,
   for servers and clients, with an HTTP `/metrics` endpoint.
 - [ ] Prometheus, more: the names and labels of OpenTelemetry's gRPC metrics
-  (`rpc.server.duration`, ...); message sizes (bytes, and a histogram per
-  message); TLS and Basic auth for the endpoint; keep-alive connections and
-  gzip in the endpoint; in-flight gauges; exemplars (trace ids, with Tracing).
+  (`rpc.server.duration`, ...); TLS and Basic auth for the endpoint; keep-alive
+  connections and gzip in the endpoint; in-flight gauges; exemplars (trace ids,
+  with Tracing); the message sizes in the stock snapshots too (the stats
+  updater has the hooks; `ProtobufCGrpcStats` has no bytes yet).
 - [ ] **Tracing**: carry `traceparent` (W3C) and `grpc-trace-bin` through the
   metadata (headers are there now), a helper to continue a trace in a handler and
   in the calls it makes, and an OTLP/gRPC exporter as an example client (a real

@@ -737,6 +737,10 @@ t_test_prometheus_uv_SOURCES = t/prometheus.c t/loop-backend-uv.c
 nodist_t_test_prometheus_uv_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_prometheus_uv_CPPFLAGS = $(AM_CPPFLAGS) $(LIBUV_CFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_prometheus_uv_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc-uv.la libprotobuf-c-grpc.la $(LIBUV_LIBS) $(PROTOBUF_C_LIBS)
+if WITH_ZLIB
+t_test_prometheus_uv_CPPFLAGS += -DPROM_TEST_ZLIB=1
+t_test_prometheus_uv_LDADD += libprotobuf-c-grpc-zlib.la
+endif
 endif
 if BUILD_POLL_TESTS
 check_PROGRAMS += t/test-prometheus-poll
@@ -745,6 +749,10 @@ t_test_prometheus_poll_SOURCES = t/prometheus.c t/loop-backend-poll.c
 nodist_t_test_prometheus_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_prometheus_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_prometheus_poll_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+if WITH_ZLIB
+t_test_prometheus_poll_CPPFLAGS += -DPROM_TEST_ZLIB=1
+t_test_prometheus_poll_LDADD += libprotobuf-c-grpc-zlib.la
+endif
 endif
 if BUILD_GLIB_TESTS
 check_PROGRAMS += t/test-stats-glib

@@ -973,7 +973,7 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 	uint8_t *p;
 
 	uint8_t *packed = NULL, *zipped = NULL;
-	size_t zsize = 0;
+	size_t zsize = 0, wire_size;
 
 	if (c->conn == NULL || c->out_finished)
 		return -1;
@@ -1030,10 +1030,14 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 			protobuf_c_message_pack(msg, p + FRAME_HEADER_LEN);
 		c->pend_len += FRAME_HEADER_LEN + size;
 	}
+	wire_size = zipped != NULL ? zsize : size;
 	free(packed);
 	free(zipped);
-	if (c->su != NULL)
+	if (c->su != NULL) {
 		c->su->method_output(c->su, c->su_cookie);
+		if (c->su->method_output_size != NULL)
+			c->su->method_output_size(c->su, c->su_cookie, size, wire_size);
+	}
 	if (c->stream_id >= 0)		/* else not submitted yet: it is sent then */
 		nghttp2_conn_resume_stream(ng_out(c->conn), c->stream_id);
 	return 0;
@@ -2026,8 +2030,12 @@ server_on_message(Call *c, const uint8_t *data, size_t len)
 	msg = protobuf_c_message_unpack(c->method->input, NULL, len, data);
 	if (msg == NULL)
 		return PROTOBUF_C_ERROR_INTERNAL;	/* request parse failure */
-	if (c->su != NULL)
+	if (c->su != NULL) {
 		c->su->method_input(c->su, c->su_cookie);
+		if (c->su->method_input_size != NULL)
+			c->su->method_input_size(c->su, c->su_cookie, len,
+						 c->msg_compressed ? c->msg_len : len);
+	}
 	if (c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) {
 		if (c->requests != NULL) {
 			c->refs++;
@@ -2442,8 +2450,12 @@ client_on_message(Call *c, const uint8_t *data, size_t len)
 	msg = protobuf_c_message_unpack(c->method->output, NULL, len, data);
 	if (msg == NULL)
 		return PROTOBUF_C_ERROR_INTERNAL;
-	if (c->su != NULL)
+	if (c->su != NULL) {
 		c->su->method_input(c->su, c->su_cookie);
+		if (c->su->method_input_size != NULL)
+			c->su->method_input_size(c->su, c->su_cookie, len,
+						 c->msg_compressed ? c->msg_len : len);
+	}
 	c->delivered = true;
 	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
 		/* the outcome waits for the status */

@@ -181,6 +181,21 @@ struct ProtobufCGrpcStatsUpdater {
 	void (*method_finished_duration)(ProtobufCGrpcStatsUpdater *self,
 					 void *method, ProtobufCErrorCode status,
 					 uint64_t duration_ns);
+	/**
+	 * Optional: the sizes of the message that `method_input` has just been
+	 * told of (this is called right after it): `bytes` is the message as
+	 * protobuf, after any decompression, and `wire_bytes` what came for it
+	 * in the stream (the compressed size if it was compressed, else the same
+	 * number). Neither counts the 5 bytes of gRPC framing. NULL: not called.
+	 * (Added after the members above: an updater that predates it must have
+	 * it zeroed, as calloc() does.)
+	 */
+	void (*method_input_size)(ProtobufCGrpcStatsUpdater *self, void *method,
+				  size_t bytes, size_t wire_bytes);
+	/** Optional: as `method_input_size`, for the message that `method_output`
+	 *  has just been told of: what the call sent. */
+	void (*method_output_size)(ProtobufCGrpcStatsUpdater *self, void *method,
+				   size_t bytes, size_t wire_bytes);
 };
 
 /** The updater of a server. */

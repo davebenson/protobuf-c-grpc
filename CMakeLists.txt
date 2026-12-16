@@ -1184,6 +1184,10 @@ if(BUILD_TESTS)
       ${CMAKE_CURRENT_BINARY_DIR}/examples)
     target_link_libraries(test-prometheus-${backend} protobuf-c-grpc-prometheus
       protobuf-c-grpc-${lib})
+    if(TARGET protobuf-c-grpc-zlib)
+      target_compile_definitions(test-prometheus-${backend} PRIVATE PROM_TEST_ZLIB)
+      target_link_libraries(test-prometheus-${backend} protobuf-c-grpc-zlib)
+    endif()
     add_test(NAME prometheus-${backend} COMMAND test-prometheus-${backend})
     set_tests_properties(prometheus-${backend} PROPERTIES TIMEOUT 60)
 

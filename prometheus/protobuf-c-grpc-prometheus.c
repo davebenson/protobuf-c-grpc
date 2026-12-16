@@ -26,6 +26,9 @@ typedef struct Method {
 	Counter started, msg_in, msg_out, count, sum_ns;
 	Counter codes[N_CODES];
 	Counter *buckets;		/* n_bounds + 1: the last is +Inf */
+	/* message sizes: [0] received, [1] sent */
+	Counter *size_buckets[2];	/* n_size_bounds + 1 each */
+	Counter size_count[2], size_sum[2], wire_sum[2];
 	/* what the wrapped updater gave for this method (a stock updater's cookie
 	 * is the same for every call of a method) */
 	_Atomic(void *) inner_cookie;
@@ -49,11 +52,15 @@ struct ProtobufCGrpcPrometheus {
 	pthread_mutex_t mu;		/* the lists of services */
 	double *bounds;
 	size_t n_bounds;
+	double *size_bounds;
+	size_t n_size_bounds;
 	Role role[2];
 };
 
 static const double default_bounds[] = {
 	0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 };
+static const double default_size_bounds[] = {
+	64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304 };
 
 /* ---- the registry ---- */
 
@@ -93,13 +100,19 @@ entry_find_or_add(ProtobufCGrpcPrometheus *p, Role *role,
 		m->desc = &svc->methods[i];
 		m->type = method_type(m->desc);
 		m->buckets = calloc(p->n_bounds + 1, sizeof(Counter));
-		if (m->buckets == NULL) {
-			while (i-- > 0)
+		m->size_buckets[0] = calloc(2 * (p->n_size_bounds + 1), sizeof(Counter));
+		if (m->buckets == NULL || m->size_buckets[0] == NULL) {
+			free(m->buckets);
+			free(m->size_buckets[0]);
+			while (i-- > 0) {
 				free(e->methods[i].buckets);
+				free(e->methods[i].size_buckets[0]);
+			}
 			free(e->methods);
 			free(e);
 			return NULL;
 		}
+		m->size_buckets[1] = m->size_buckets[0] + p->n_size_bounds + 1;
 	}
 	if (role->tail != NULL)
 		role->tail->next = e;
@@ -109,32 +122,51 @@ entry_find_or_add(ProtobufCGrpcPrometheus *p, Role *role,
 	return e;
 }
 
+/* A copy of bounds that ascend, or NULL */
+static double *
+copy_bounds(const double *b, size_t n)
+{
+	double *copy;
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (!isfinite(b[i]) || (i > 0 && !(b[i] > b[i - 1])))
+			return NULL;
+	copy = malloc((n ? n : 1) * sizeof(double));
+	if (copy != NULL)
+		memcpy(copy, b, n * sizeof(double));
+	return copy;
+}
+
 ProtobufCGrpcPrometheus *
 protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 {
 	ProtobufCGrpcPrometheus *p = calloc(1, sizeof(*p));
-	const double *b = default_bounds;
-	size_t n = sizeof default_bounds / sizeof default_bounds[0], i;
+	const double *b = default_bounds, *sb = default_size_bounds;
+	size_t n = sizeof default_bounds / sizeof default_bounds[0];
+	size_t sn = sizeof default_size_bounds / sizeof default_size_bounds[0];
 
 	if (p == NULL)
 		return NULL;
 	if (options != NULL && (options->buckets != NULL || options->n_buckets > 0)) {
 		b = options->buckets;
 		n = options->n_buckets;
-		for (i = 0; i < n; i++)
-			if (!isfinite(b[i]) || (i > 0 && !(b[i] > b[i - 1]))) {
-				free(p);
-				return NULL;
-			}
 	}
-	p->bounds = malloc((n ? n : 1) * sizeof(double));
-	if (p->bounds == NULL || pthread_mutex_init(&p->mu, NULL) != 0) {
+	if (options != NULL && (options->size_buckets != NULL || options->n_size_buckets > 0)) {
+		sb = options->size_buckets;
+		sn = options->n_size_buckets;
+	}
+	p->bounds = copy_bounds(b, n);
+	p->size_bounds = copy_bounds(sb, sn);
+	if (p->bounds == NULL || p->size_bounds == NULL ||
+	    pthread_mutex_init(&p->mu, NULL) != 0) {
 		free(p->bounds);
+		free(p->size_bounds);
 		free(p);
 		return NULL;
 	}
-	memcpy(p->bounds, b, n * sizeof(double));
 	p->n_bounds = n;
+	p->n_size_bounds = sn;
 	return p;
 }
 
@@ -152,8 +184,10 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 			ServiceEntry *next = e->next;
 			unsigned i;
 
-			for (i = 0; i < e->svc->n_methods; i++)
+			for (i = 0; i < e->svc->n_methods; i++) {
 				free(e->methods[i].buckets);
+				free(e->methods[i].size_buckets[0]);	/* both */
+			}
 			free(e->methods);
 			free(e);
 			e = next;
@@ -161,6 +195,7 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 	}
 	pthread_mutex_destroy(&p->mu);
 	free(p->bounds);
+	free(p->size_bounds);
 	free(p);
 }
 
@@ -282,6 +317,46 @@ pu_duration(ProtobufCGrpcStatsUpdater *self, void *cookie,
 		c->inner->method_finished_duration(c->inner, inner_cookie(m), status, ns);
 }
 
+static void
+observe_size(Common *c, Method *m, int dir, size_t bytes, size_t wire)
+{
+	size_t i;
+
+	for (i = 0; i < c->prom->n_size_bounds; i++)
+		if ((double) bytes <= c->prom->size_bounds[i])
+			break;
+	atomic_fetch_add_explicit(&m->size_buckets[dir][i], 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&m->size_count[dir], 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&m->size_sum[dir], bytes, memory_order_relaxed);
+	atomic_fetch_add_explicit(&m->wire_sum[dir], wire, memory_order_relaxed);
+}
+
+static void
+pu_input_size(ProtobufCGrpcStatsUpdater *self, void *cookie, size_t bytes, size_t wire)
+{
+	Common *c = COMMON(self);
+	Method *m = cookie;
+
+	if (m == NULL)
+		return;
+	observe_size(c, m, 0, bytes, wire);
+	if (c->inner->method_input_size != NULL)
+		c->inner->method_input_size(c->inner, inner_cookie(m), bytes, wire);
+}
+
+static void
+pu_output_size(ProtobufCGrpcStatsUpdater *self, void *cookie, size_t bytes, size_t wire)
+{
+	Common *c = COMMON(self);
+	Method *m = cookie;
+
+	if (m == NULL)
+		return;
+	observe_size(c, m, 1, bytes, wire);
+	if (c->inner->method_output_size != NULL)
+		c->inner->method_output_size(c->inner, inner_cookie(m), bytes, wire);
+}
+
 static int
 pu_service_added(ProtobufCGrpcStatsUpdater *self, const ProtobufCSvcDescriptor *svc)
 {
@@ -384,6 +459,8 @@ fill_base(ProtobufCGrpcStatsUpdater *b)
 	b->free_stats = pu_free_stats;
 	b->destroy = pu_destroy;
 	b->method_finished_duration = pu_duration;
+	b->method_input_size = pu_input_size;
+	b->method_output_size = pu_output_size;
 }
 
 static ProtobufCGrpcServerStatsUpdater *
@@ -550,53 +627,97 @@ family(Buf *b, const char *name, const char *type, const char *help)
 	buf_printf(b, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, type);
 }
 
+/* the samples of one method of a histogram: cumulative buckets, +Inf, sum, count */
+static void
+emit_histogram(Buf *b, const char *name, const double *bounds, size_t n_bounds,
+	       const Counter *buckets, uint64_t count, double sum,
+	       const ProtobufCSvcDescriptor *svc, const Method *m)
+{
+	uint64_t cum = 0;
+	size_t k;
+
+	for (k = 0; k <= n_bounds; k++) {
+		cum += load(&buckets[k]);
+		sample_head(b, name, "_bucket", svc, m);
+		if (k < n_bounds)
+			buf_printf(b, ",le=\"%g\"} %llu\n", bounds[k], (unsigned long long) cum);
+		else
+			buf_printf(b, ",le=\"+Inf\"} %llu\n", (unsigned long long) cum);
+	}
+	sample_head(b, name, "_sum", svc, m);
+	buf_printf(b, "} %.9g\n", sum);
+	sample_head(b, name, "_count", svc, m);
+	buf_printf(b, "} %llu\n", (unsigned long long) count);
+}
+
+/* what is said of each method, in this order */
+typedef enum {
+	F_STARTED, F_HANDLED, F_MSG_RECEIVED, F_MSG_SENT, F_SECONDS,
+	F_RECEIVED_BYTES, F_SENT_BYTES, F_RECEIVED_WIRE, F_SENT_WIRE, N_FAMILIES
+} FamilyId;
+
+static const char *const family_suffix[N_FAMILIES] = {
+	"started_total", "handled_total", "msg_received_total", "msg_sent_total",
+	"handling_seconds", "msg_received_bytes", "msg_sent_bytes",
+	"msg_received_wire_bytes_total", "msg_sent_wire_bytes_total"
+};
+
 static void
 render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 {
 	Role *role = &p->role[which];
 	const char *who = which == ROLE_SERVER ? "server" : "client";
-	char name[96], help[160];
+	const char *in_what = which == ROLE_SERVER ? "requests" : "responses";
+	const char *out_what = which == ROLE_SERVER ? "responses" : "requests";
+	char name[96], help[200];
 	ServiceEntry *e;
 	unsigned i;
-	int pass;
+	int f;
 
 	if (role->head == NULL && load(&role->opened) == 0 &&
 	    load(&role->closed) == 0 && load(&role->connect_failed) == 0)
 		return;
-	for (pass = 0; pass < 5; pass++) {
-		const char *what = pass == 0 ? "started_total" : pass == 1 ? "handled_total"
-			: pass == 2 ? "msg_received_total" : pass == 3 ? "msg_sent_total"
-			: "handling_seconds";
+	for (f = 0; role->head != NULL && f < N_FAMILIES; f++) {
+		int hist = f == F_SECONDS || f == F_RECEIVED_BYTES || f == F_SENT_BYTES;
 
-		if (role->head == NULL)
-			break;
-		snprintf(name, sizeof name, "grpc_%s_%s", who, what);
-		if (pass == 0)
+		snprintf(name, sizeof name, "grpc_%s_%s", who, family_suffix[f]);
+		switch (f) {
+		case F_STARTED:
 			snprintf(help, sizeof help, "Total number of RPCs started on the %s.", who);
-		else if (pass == 1)
+			break;
+		case F_HANDLED:
 			snprintf(help, sizeof help, "Total number of RPCs completed on the %s, regardless of success or failure.", who);
-		else if (pass == 2)
-			snprintf(help, sizeof help, "Total number of messages received on the %s%s.", who,
-				 which == ROLE_SERVER ? " (requests)" : " (responses)");
-		else if (pass == 3)
-			snprintf(help, sizeof help, "Total number of messages sent by the %s%s.", who,
-				 which == ROLE_SERVER ? " (responses)" : " (requests)");
-		else
+			break;
+		case F_MSG_RECEIVED:
+			snprintf(help, sizeof help, "Total number of messages received on the %s (%s).", who, in_what);
+			break;
+		case F_MSG_SENT:
+			snprintf(help, sizeof help, "Total number of messages sent by the %s (%s).", who, out_what);
+			break;
+		case F_SECONDS:
 			snprintf(help, sizeof help, "Histogram of response latency (seconds) of RPCs on the %s.", who);
-		family(b, name, pass == 4 ? "histogram" : "counter", help);
+			break;
+		case F_RECEIVED_BYTES:
+			snprintf(help, sizeof help, "Histogram of the sizes in bytes of the messages received by the %s (%s), as protobuf, after decompression.", who, in_what);
+			break;
+		case F_SENT_BYTES:
+			snprintf(help, sizeof help, "Histogram of the sizes in bytes of the messages sent by the %s (%s), as protobuf, before compression.", who, out_what);
+			break;
+		case F_RECEIVED_WIRE:
+			snprintf(help, sizeof help, "Total bytes of messages received by the %s (%s) as they came: compressed if they were, without the 5 bytes of framing.", who, in_what);
+			break;
+		default:
+			snprintf(help, sizeof help, "Total bytes of messages sent by the %s (%s) as they went: compressed if they were, without the 5 bytes of framing.", who, out_what);
+			break;
+		}
+		family(b, name, hist ? "histogram" : "counter", help);
 		for (e = role->head; e != NULL; e = e->next) {
 			for (i = 0; i < e->svc->n_methods; i++) {
 				Method *m = &e->methods[i];
 				unsigned code;
-				size_t k;
-				uint64_t cum = 0;
 
-				if (pass == 0 || pass == 2 || pass == 3) {
-					sample_head(b, name, "", e->svc, m);
-					buf_printf(b, "} %llu\n", (unsigned long long)
-						   load(pass == 0 ? &m->started
-							: pass == 2 ? &m->msg_in : &m->msg_out));
-				} else if (pass == 1) {
+				switch (f) {
+				case F_HANDLED:
 					for (code = 0; code < N_CODES; code++) {
 						uint64_t v = load(&m->codes[code]);
 
@@ -607,21 +728,32 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 							   protobuf_c_grpc_status_name((ProtobufCErrorCode) code),
 							   (unsigned long long) v);
 					}
-				} else {
-					for (k = 0; k <= p->n_bounds; k++) {
-						cum += load(&m->buckets[k]);
-						sample_head(b, name, "_bucket", e->svc, m);
-						if (k < p->n_bounds)
-							buf_printf(b, ",le=\"%g\"} %llu\n", p->bounds[k],
-								   (unsigned long long) cum);
-						else
-							buf_printf(b, ",le=\"+Inf\"} %llu\n",
-								   (unsigned long long) cum);
-					}
-					sample_head(b, name, "_sum", e->svc, m);
-					buf_printf(b, "} %.9g\n", (double) load(&m->sum_ns) / 1e9);
-					sample_head(b, name, "_count", e->svc, m);
-					buf_printf(b, "} %llu\n", (unsigned long long) load(&m->count));
+					break;
+				case F_SECONDS:
+					emit_histogram(b, name, p->bounds, p->n_bounds, m->buckets,
+						       load(&m->count), (double) load(&m->sum_ns) / 1e9,
+						       e->svc, m);
+					break;
+				case F_RECEIVED_BYTES:
+				case F_SENT_BYTES: {
+					int dir = f == F_SENT_BYTES;
+
+					emit_histogram(b, name, p->size_bounds, p->n_size_bounds,
+						       m->size_buckets[dir], load(&m->size_count[dir]),
+						       (double) load(&m->size_sum[dir]), e->svc, m);
+					break;
+				}
+				default: {
+					const Counter *c = f == F_STARTED ? &m->started
+						: f == F_MSG_RECEIVED ? &m->msg_in
+						: f == F_MSG_SENT ? &m->msg_out
+						: f == F_RECEIVED_WIRE ? &m->wire_sum[0]
+						: &m->wire_sum[1];
+
+					sample_head(b, name, "", e->svc, m);
+					buf_printf(b, "} %llu\n", (unsigned long long) load(c));
+					break;
+				}
 				}
 			}
 		}

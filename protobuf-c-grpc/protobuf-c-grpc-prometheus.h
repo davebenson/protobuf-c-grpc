@@ -46,6 +46,14 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 	 */
 	const double *buckets;
 	size_t n_buckets;
+	/**
+	 * The upper bounds, in bytes, of the buckets of the histograms of message
+	 * sizes (`grpc_*_msg_received_bytes`, `grpc_*_msg_sent_bytes`), ascending;
+	 * `+Inf` is added. NULL (and 0): 64, 256, 1024, 4096, 16384, 65536,
+	 * 262144, 1048576, 4194304.
+	 */
+	const double *size_buckets;
+	size_t n_size_buckets;
 } ProtobufCGrpcPrometheusOptions;
 
 #define PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT \
@@ -76,6 +84,10 @@ ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_prometheus_factory(
  *   grpc_{server,client}_handled_total{...,grpc_code}   (codes with calls, and OK)
  *   grpc_{server,client}_msg_received_total, grpc_{server,client}_msg_sent_total
  *   grpc_{server,client}_handling_seconds_{bucket,sum,count}   (histogram)
+ *   grpc_{server,client}_msg_{received,sent}_bytes_{bucket,sum,count}   (histograms of
+ *       message sizes: the protobuf, after decompression)
+ *   grpc_{server,client}_msg_{received,sent}_wire_bytes_total   (what came or went
+ *       in the stream: smaller if compressed; without the 5 bytes of framing)
  *
  * and grpc_server_connections_{opened,closed}_total,
  * grpc_client_connections_{opened,closed}_total and

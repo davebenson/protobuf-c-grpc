@@ -11,6 +11,9 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-prometheus.h"
+#ifdef PROM_TEST_ZLIB
+#include "protobuf-c-grpc/protobuf-c-grpc-zlib.h"
+#endif
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -155,7 +158,13 @@ issue_calls(ProtobufCAsyncSvc *svc)
 	example__greeter__async_svc__say_hello(svc, &req, on_reply, NULL);
 	req.name = "fail";
 	example__greeter__async_svc__say_hello(svc, &req, on_reply, NULL);
-	req.name = "bob";
+	/* a long name that compresses: 1500 'b's, in the request and each reply */
+	{
+		static char big[1501];
+
+		memset(big, 'b', 1500);
+		req.name = big;
+	}
 	req.count = 3;
 	example__greeter__async_svc__say_hello_many(svc, &req,
 		test_responses(&example__hello_reply__descriptor, on_stream, NULL));
@@ -173,8 +182,8 @@ issue_calls(ProtobufCAsyncSvc *svc)
 /* ---- a raw HTTP client on the loop ---- */
 
 typedef struct {
-	char text[16384];
-	size_t n;
+	char *text;			/* grows */
+	size_t n, cap;
 	ProtobufCGrpcIoSystem *io;
 	void *stream;
 	const char *request;
@@ -187,7 +196,11 @@ http_received(void *data, const uint8_t *bytes, size_t len)
 {
 	Http *h = data;
 
-	test_assert(h->n + len < sizeof h->text);
+	if (h->n + len + 1 > h->cap) {
+		h->cap = (h->n + len + 1) * 2;
+		h->text = realloc(h->text, h->cap);
+		test_assert(h->text != NULL);
+	}
 	memcpy(h->text + h->n, bytes, len);
 	h->n += len;
 	h->text[h->n] = 0;
@@ -198,8 +211,9 @@ http_closed(void *data)
 {
 	Http *h = data;
 	void (*done)(const char *) = h->done;
-	char *text = strdup(h->text);
+	char *text = strdup(h->text != NULL ? h->text : "");
 
+	free(h->text);
 	free(h);
 	done(text);
 	free(text);
@@ -287,6 +301,16 @@ got_metrics(const char *r)
 
 #define GS "grpc_service=\"example.Greeter\""
 
+/* the number after the line that starts with `prefix` */
+static double
+value_of(const char *text, const char *prefix)
+{
+	const char *p = strstr(text, prefix);
+
+	test_assert(p != NULL);
+	return strtod(p + strlen(prefix), NULL);
+}
+
 static void
 check_text(void)
 {
@@ -313,6 +337,32 @@ check_text(void)
 	HAS(t, "grpc_server_handling_seconds_sum{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} ");
 	HAS(t, "le=\"0.005\"");
 	HAS(t, "le=\"10\"");
+	/* message sizes: SayHello got "ann", "ann", "fail": 5 + 5 + 6 bytes, and
+	 * answered two of them with 5 + 5; Collect got two of 3 (name "x"); the
+	 * stream method had a request of 1505 (1500 'b's, count 3) and sent 3 of
+	 * 1503 */
+	HAS(t, "# TYPE grpc_server_msg_received_bytes histogram");
+	HAS(t, "grpc_server_msg_received_bytes_sum{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 16\n");
+	HAS(t, "grpc_server_msg_received_bytes_count{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 3\n");
+	HAS(t, "grpc_server_msg_received_bytes_bucket{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\",le=\"64\"} 3\n");
+	HAS(t, "grpc_server_msg_received_bytes_sum{grpc_type=\"client_stream\"," GS ",grpc_method=\"Collect\"} 6\n");
+	HAS(t, "grpc_server_msg_received_bytes_sum{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} 1505\n");
+	HAS(t, "grpc_server_msg_sent_bytes_sum{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 10\n");
+	HAS(t, "grpc_server_msg_sent_bytes_sum{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} 4509\n");
+	/* the short messages were not compressed: the wire is the message */
+	HAS(t, "grpc_server_msg_received_wire_bytes_total{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 16\n");
+#ifdef PROM_TEST_ZLIB
+	/* the long ones were, both ways, so much fewer bytes went on the wire */
+	test_assert(value_of(t, "grpc_server_msg_received_wire_bytes_total{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} ") < 200);
+	test_assert(value_of(t, "grpc_server_msg_sent_wire_bytes_total{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} ") < 600);
+	test_assert(value_of(t, "grpc_client_msg_sent_wire_bytes_total{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} ") < 200);
+#else
+	HAS(t, "grpc_server_msg_received_wire_bytes_total{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} 1505\n");
+	HAS(t, "grpc_server_msg_sent_wire_bytes_total{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} 4509\n");
+#endif
+	/* the client sees the same from the other side */
+	HAS(t, "grpc_client_msg_sent_bytes_sum{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 16\n");
+	HAS(t, "grpc_client_msg_received_bytes_sum{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} 4509\n");
 	/* connections */
 	HAS(t, "grpc_server_connections_opened_total 1\n");
 	/* the client */
@@ -376,7 +426,15 @@ main(void)
 	po.buckets = backwards;
 	po.n_buckets = 2;
 	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	po.buckets = NULL;
+	po.n_buckets = 0;
+	po.size_buckets = backwards;
+	po.n_size_buckets = 2;
+	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	po.size_buckets = NULL;
+	po.n_size_buckets = 0;
 	po.buckets = mine;
+	po.n_buckets = 2;
 	{
 		ProtobufCGrpcPrometheus *p2 = protobuf_c_grpc_prometheus_new(&po);
 		char *t;
@@ -395,6 +453,17 @@ main(void)
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+#ifdef PROM_TEST_ZLIB
+	{
+		static const ProtobufCGrpcCompressor *const list[] = { &protobuf_c_grpc_zlib_gzip };
+
+		so.compressors = list;
+		so.n_compressors = 1;
+		co.compressors = list;
+		co.n_compressors = 1;
+		co.compression = PROTOBUF_C_GRPC_COMPRESSION_FORCE;
+	}
+#endif
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);

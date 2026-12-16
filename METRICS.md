@@ -61,7 +61,9 @@ The counting is done by a plugin, defined in `protobuf-c-grpc-stats.h`, a
 *stats updater* that the server or client makes with the `stats_factory` of its
 options and then tells what happens: `method_start` (which returns a cookie
 for the other calls), `method_input`, `method_output`, `method_end`,
-`service_added`, `get_stats` and, for the two kinds of updater, which are
+`service_added`, `get_stats` and, optionally, the size of each message
+(`method_input_size`, `method_output_size`: the message's bytes, and its bytes on
+the wire if it was compressed) and, for the two kinds of updater, which are
 different structs so that neither carries what only the other needs, the
 connection events (`connection_opened`, `connection_closed`, and for a client
 `connect_failed`). They only increment counters. Without a `stats_factory`
@@ -117,13 +119,18 @@ each method of the services they have (the labels are `grpc_type` (`unary`,
 | `_handled_total{grpc_code}` | calls ended, by status (`OK` always, the others once they have happened) |
 | `_msg_received_total`, `_msg_sent_total` | messages (a server receives requests, a client responses) |
 | `_handling_seconds` | a histogram of the duration of calls, with `_bucket{le}`, `_sum` and `_count` |
+| `_msg_received_bytes`, `_msg_sent_bytes` | histograms of the sizes of messages, as protobuf (after decompression, or before compression); `_sum` is the total bytes |
+| `_msg_received_wire_bytes_total`, `_msg_sent_wire_bytes_total` | the bytes of those messages as they travelled: smaller where compression helped, so `1 - wire / sum` is its saving. Without the 5 bytes of gRPC framing |
 
 and, per server or client, `_connections_opened_total` and
 `_connections_closed_total`, and for a client `grpc_client_connect_failures_total`.
 The durations are measured as for the timed snapshots above (a server's from
 the moment the method is found; a client's from the invocation). The buckets
-are Prometheus' defaults (5 ms to 10 s); `ProtobufCGrpcPrometheusOptions`
-sets others.
+are Prometheus' defaults (5 ms to 10 s) and those of the sizes are 64 B to
+4 MiB, in steps of 4; `ProtobufCGrpcPrometheusOptions` sets others. Each
+method has three histograms and a dozen counters for a server, as many for a
+client: with many methods, that is a lot of series, which Prometheus' relabeling
+can drop (`metric_relabel_configs`) where they are not wanted.
 
 The registry may be shared by several servers and clients, which add up, and
 must outlive them. The snapshots (`protobuf_c_grpc_server_get_stats()`) go on
