@@ -38,7 +38,7 @@ supported.
 The libraries build against *installed* copies of these, so this package can
 be released and packaged separately from protobuf-c itself.
 
-It builds up to twelve libraries, each with its own pkg-config file and headers, so
+It builds a number of libraries (those below that are not built into the core one), each with its own pkg-config file and headers, so
 distributions can split it into separate packages:
 
 | library                     | needs            | provides |
@@ -61,6 +61,8 @@ distributions can split it into separate packages:
 | `protobuf-c-grpc-zlib`     | zlib             | message compression: `gzip` and `deflate` |
 | `protobuf-c-grpc-zstd`     | libzstd          | message compression: `zstd` |
 | `protobuf-c-grpc-snappy`   | libsnappy        | message compression: `snappy` (raw blocks) |
+| `protobuf-c-grpc-prometheus` | none           | Prometheus metrics (`protobuf-c-grpc-prometheus.h`): counters per method and status, latency and message-size histograms and a `GET /metrics` endpoint, in go-grpc-prometheus' names or gRPC's own OpenTelemetry names (gRFC A66); see [METRICS.md](METRICS.md) |
+| `protobuf-c-grpc-otlp`     | protobuf-c 1.5.3 or newer | an OTLP/gRPC metrics exporter (`protobuf-c-grpc-otlp.h`): pushes the A66 metrics of a Prometheus registry to an OpenTelemetry Collector; see [METRICS.md](METRICS.md) |
 
 Adapters are built when their dependencies are found; `--without-<name>` (or
 `-DWITH_<NAME>=OFF`) skips one.
