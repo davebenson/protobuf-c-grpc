@@ -1,7 +1,14 @@
 # Metrics
 
-Servers and clients count their calls and connections, and hand out a snapshot
-on request.
+A server or client counts its calls and connections, and hands out a snapshot
+on request, if it is asked to: statistics are opt-in (they cost a little for
+every call, and a program that does not read them should not pay), by giving the
+`stats_factory` of the options:
+
+    so.stats_factory = protobuf_c_grpc_stats_factory_default();   /* a client's options too */
+
+Without one, nothing is counted and `protobuf_c_grpc_server_get_stats()` returns
+NULL.
 
 ## Printing a snapshot
 
@@ -69,8 +76,8 @@ for the other calls), `method_input`, `method_output`, `method_end`,
 the wire if it was compressed) and, for the two kinds of updater, which are
 different structs so that neither carries what only the other needs, the
 connection events (`connection_opened`, `connection_closed`, and for a client
-`connect_failed`). They only increment counters. Without a `stats_factory`
-you get `protobuf_c_grpc_stats_factory_default()`, which keeps totals and a
+`connect_failed`). They only increment counters. Of the factories that come with
+the library, `protobuf_c_grpc_stats_factory_default()` keeps totals and a
 breakdown per method; `protobuf_c_grpc_stats_factory_small()` keeps the
 totals only (`n_methods` is then 0), a few numbers instead of a table. Write a
 factory of your own to feed a metrics system as things happen. A factory may

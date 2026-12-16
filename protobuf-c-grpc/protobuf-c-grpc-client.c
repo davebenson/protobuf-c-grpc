@@ -102,7 +102,7 @@ protobuf_c_grpc__client_obs(ProtobufCGrpcClient *client)
 ProtobufCGrpcStats *
 protobuf_c_grpc_client_get_stats(ProtobufCGrpcClient *client)
 {
-	if (client == NULL)
+	if (client == NULL || client->obs.stats == NULL)
 		return NULL;
 	return client->obs.stats->get_stats(client->obs.stats);
 }
@@ -111,7 +111,7 @@ void
 protobuf_c_grpc_client_free_stats(ProtobufCGrpcClient *client,
 				   ProtobufCGrpcStats *stats)
 {
-	if (client != NULL && stats != NULL)
+	if (client != NULL && client->obs.stats != NULL && stats != NULL)
 		client->obs.stats->free_stats(client->obs.stats, stats);
 }
 

@@ -149,6 +149,7 @@ struct ProtobufCGrpcObservers {
 	unsigned n;
 	ProtobufCGrpcObserver *obs[MAX_OBSERVERS];
 	unsigned char owned[MAX_OBSERVERS];	/* made here: destroyed with the set */
+	unsigned char kind_min_level[PROTOBUF_C_GRPC_EVENT_N_KINDS];	/* of those that want it */
 	unsigned char kind_n[PROTOBUF_C_GRPC_EVENT_N_KINDS];
 	unsigned char kind_idx[PROTOBUF_C_GRPC_EVENT_N_KINDS][MAX_OBSERVERS];
 	uint64_t next_conn_id;
@@ -159,6 +160,10 @@ struct ProtobufCGrpcObservers {
  * event site: with none, nothing is built.) */
 #define OBS_WANTS(set, kind) \
 	((set) != NULL && ((set)->interest & PROTOBUF_C_GRPC_EVENT_BIT(kind)))
+/* ... and wants an event of this level (for the kinds whose level is known
+ * before the event is built) */
+#define OBS_WANTS_AT(set, kind, level) \
+	(OBS_WANTS(set, kind) && (unsigned) (level) >= (set)->kind_min_level[kind])
 
 /* For a server (is_server) or a client: an updater from each factory (`factories`,
  * else `factory`, else the default), then the program's `observers`.

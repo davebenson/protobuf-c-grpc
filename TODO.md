@@ -140,7 +140,8 @@ how people will first meet it.
 ## Observability
 
 - [x] Events, observers and a log (`protobuf-c-grpc-events.h`,
-  `protobuf-c-grpc-log.h`, `EVENTS.md`), with the statistics as observers.
+  `protobuf-c-grpc-log.h`, `EVENTS.md`), with the statistics as observers, and
+  opt-in (no `stats_factory`: nothing is counted).
 - [ ] Logging, more: a syslog/journald sink; a TLS handshake event (version,
   cipher, ALPN, peer name); the peer's address in the events (the I/O systems
   need to give it); a sampling or rate limit for the logs of busy servers;

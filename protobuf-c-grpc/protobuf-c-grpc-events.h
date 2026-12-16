@@ -7,8 +7,8 @@
  * library builds and delivers an event only if some observer wants its kind: a
  * program that has no observers for it pays one test of a bit per event site.
  * The statistics (protobuf-c-grpc-stats.h) are observers too: a server or client
- * makes one from each of the `stats_factories` of its options (or the default
- * factory), and puts them in front of the `observers` of the options, which are
+ * makes one from each of the `stats_factories` (or `stats_factory`) of its options,
+ * if it has any, and puts them in front of the `observers` of the options, which are
  * yours (a log sink, protobuf-c-grpc-log.h, is one).
  *
  * Events are delivered on the loop thread, as the things happen, and must not
@@ -181,6 +181,14 @@ struct ProtobufCGrpcObserver {
 	 *  freed. Observers that the program gives in `observers` are not owned: the
 	 *  program frees them, after the server or client. */
 	void (*destroy)(ProtobufCGrpcObserver *self);
+	/**
+	 * The lowest level that it wants (DEBUG, which is 0, wants all): events
+	 * below it are not delivered, and, if no observer wants an event's level,
+	 * not built. A log of warnings and errors on a busy server costs nothing
+	 * for the calls that go well. (Added after the members above: leave it 0
+	 * to want everything.)
+	 */
+	ProtobufCGrpcLogLevel min_level;
 };
 
 #ifdef __cplusplus

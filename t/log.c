@@ -165,6 +165,21 @@ record(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 
 static ProtobufCGrpcObserver recorder = { PROTOBUF_C_GRPC_EVENT_ALL, 1, record, NULL, NULL };
 
+/* an observer of warnings and worse: it must never hear of anything less */
+static int n_warn_events, n_below_warn;
+
+static void
+warn_only_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	if (ev->level < PROTOBUF_C_GRPC_LOG_WARN)
+		n_below_warn++;
+	n_warn_events++;
+}
+
+static ProtobufCGrpcObserver warn_only = { PROTOBUF_C_GRPC_EVENT_ALL, 0, warn_only_event, NULL, NULL,
+					   PROTOBUF_C_GRPC_LOG_WARN };
+
 /* the nth event of a kind, from a side (-1: either) */
 static const Rec *
 nth(ProtobufCGrpcEventKind kind, int side, int n)
@@ -489,6 +504,7 @@ tick(void *unused)
 		if (r == NULL || n_done < 1)
 			break;
 		test_assert(r->level == PROTOBUF_C_GRPC_LOG_WARN && r->message[0] != 0 && r->conn_id == 0);
+		test_assert(protobuf_c_grpc_client_get_stats(client3) == NULL);	/* opt-in */
 		puts("log: connect failed ok");
 		phase = 6;
 		tio->timer_free(tio, tick_timer);
@@ -550,12 +566,33 @@ test_limits_and_format(void)
 	so.observers = many;
 	so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS + 1;
 	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
-	so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS - 1;		/* and the default stats make the 8th */
+	so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS;		/* statistics are opt-in: all eight are ours */
 	{
 		ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(&so);
 
 		test_assert(s != NULL);
+		/* and without a stats factory there are none to ask */
+		test_assert(protobuf_c_grpc_server_get_stats(s) == NULL);
+		protobuf_c_grpc_server_free_stats(s, NULL);
 		protobuf_c_grpc_server_free(s);
+	}
+	/* a stats factory takes one of the places */
+	{
+		ProtobufCGrpcStatsUpdaterFactory *f = protobuf_c_grpc_stats_factory_small();
+
+		so.stats_factory = f;
+		test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+		so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS - 1;
+		{
+			ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(&so);
+			ProtobufCGrpcStats *st;
+
+			test_assert(s != NULL);
+			st = protobuf_c_grpc_server_get_stats(s);
+			test_assert(st != NULL);
+			protobuf_c_grpc_server_free_stats(s, st);
+			protobuf_c_grpc_server_free(s);
+		}
 	}
 	/* formatting: the length that it needs, as snprintf; JSON escapes */
 	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
@@ -578,7 +615,7 @@ main(void)
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	ProtobufCGrpcLogOptions lo = PROTOBUF_C_GRPC_LOG_OPTIONS_INIT;
-	ProtobufCGrpcObserver *server_obs[3], *client_obs[1];
+	ProtobufCGrpcObserver *server_obs[4], *client_obs[1];
 	ProtobufCGrpcStatsUpdaterFactory *factories[2];
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	TestUp *up;
@@ -608,6 +645,7 @@ main(void)
 	server_obs[0] = &recorder;
 	server_obs[1] = text_sink;
 	server_obs[2] = json_sink;
+	server_obs[3] = &warn_only;
 	factories[0] = protobuf_c_grpc_stats_factory_default_timed();
 	factories[1] = protobuf_c_grpc_stats_factory_small();
 	so.services = services;
@@ -617,7 +655,7 @@ main(void)
 	so.stats_factories = factories;
 	so.n_stats_factories = 2;
 	so.observers = server_obs;
-	so.n_observers = 3;
+	so.n_observers = 4;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
@@ -687,6 +725,8 @@ main(void)
 	LACKS(text_log, "message_sent");
 	LACKS(text_log, "call_started");
 	LACKS(text_log, " DEBUG ");
+	/* the observer that wants WARN and up heard some, and nothing under */
+	test_assert(n_warn_events > 0 && n_below_warn == 0);
 	/* the JSON log has every message, one object per line */
 	HAS(json_log, "\"event\":\"message_received\"");
 	HAS(json_log, "\"event\":\"call_started\"");

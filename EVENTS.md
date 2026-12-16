@@ -86,21 +86,39 @@ connections that servers and clients make: you made the others.
 
 The updaters of `protobuf-c-grpc-stats.h` are unchanged, and now they are
 observers: the server or client makes one from each factory of `stats_factories`
-(the default factory if there is none) and tells it of everything. The first one
-answers `protobuf_c_grpc_server_get_stats()`. So you can count in several ways
-at once, without one wrapping another:
+(or the one `stats_factory`) and tells it of everything. The first one answers
+`protobuf_c_grpc_server_get_stats()`. Statistics are opt-in: with no factory,
+nothing is counted, there is no observer for the calls, and `get_stats()` returns
+NULL. You can count in several ways at once, without one wrapping another:
 
     ProtobufCGrpcStatsUpdaterFactory *f[2] = {
         protobuf_c_grpc_stats_factory_default_timed(),      /* get_stats() */
         protobuf_c_grpc_prometheus_factory(prom) };
     so.stats_factories = f;  so.n_stats_factories = 2;
 
+## Levels
+
+An observer says the lowest level it wants (`min_level`; 0, DEBUG, wants all).
+Events below it are not delivered, and if no observer wants an event's level it
+is not built: the status of a call gives the level of its `call_ended` before
+anything is made, so a log of warnings and errors costs nothing for the calls
+that go well, except one reading of the clock at their start, for the duration.
+A level above DEBUG also drops the kinds that are always DEBUG (call starts and
+messages) from what the observer is interested in.
+
 ## What it costs
 
 In-process unary calls through the sans-I/O connections, 50000 per run, best of
-7, on an M-series Mac: 2719 ns a call before observers, 2764 ns after, with the
-default statistics (+1.7%, about 11 ns for each of the four events of a call).
-A log at ERROR, which wants only the few kinds that can be that high, adds about
-30 ns more (it asks for durations). A log that writes every call (INFO) adds
-about 1.7 us a line, mostly formatting and flushing; write through `write` and
-turn `flush` off to cut that.
+6, on an M-series Mac:
+
+| | ns a call |
+|---|---|
+| no observers, no statistics (the default) | 2710 |
+| with the default statistics (`stats_factory`) | 2750 |
+| a log at ERROR | 2735 |
+| before this existed (statistics always on) | 2705 |
+
+so statistics cost about 40 ns a call (about 10 ns for each of the four events
+of a unary call), and a log at ERROR about 25. A log that writes every call
+(INFO) adds about 1.7 us a line, mostly formatting and flushing; write through
+`write` and turn `flush` off to cut that.

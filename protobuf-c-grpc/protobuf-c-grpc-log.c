@@ -289,6 +289,7 @@ protobuf_c_grpc_log_observer_new(const ProtobufCGrpcLogOptions *options)
 			   PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED));
 	l->base.interest = kinds;
 	l->base.wants_duration = (kinds & PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED)) != 0;
+	l->base.min_level = l->min_level;
 	l->base.event = log_event;
 	return &l->base;
 }

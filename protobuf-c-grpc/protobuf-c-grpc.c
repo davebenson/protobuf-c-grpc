@@ -661,7 +661,8 @@ count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor 
 	ev.method_index = method_index;
 	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED))
 		protobuf_c_grpc__obs_emit(obs, &ev, states);
-	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED)) {
+	if (OBS_WANTS_AT(obs, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
+			 protobuf_c_grpc__status_level((ProtobufCErrorCode) status))) {
 		ev.kind = PROTOBUF_C_GRPC_EVENT_CALL_ENDED;
 		ev.level = protobuf_c_grpc__status_level((ProtobufCErrorCode) status);
 		ev.status = (ProtobufCErrorCode) status;
@@ -711,7 +712,8 @@ call_mark_done(Call *c, int status, const char *message)
 	c->done = 1;
 	if (c->is_server)
 		server_call_ended(c, status);
-	if (c->obs != NULL && (c->obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED))) {
+	if (c->obs != NULL && OBS_WANTS_AT(c->obs, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
+					    protobuf_c_grpc__status_level((ProtobufCErrorCode) status))) {
 		ProtobufCGrpcEvent ev;
 
 		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,

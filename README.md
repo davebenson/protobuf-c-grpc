@@ -259,8 +259,12 @@ See [AUTH.md](AUTH.md).
 
 ## Metrics
 
-Servers and clients count their calls and connections:
+Servers and clients count their calls and connections, if you ask them to (give
+the `stats_factory` of the options, `protobuf_c_grpc_stats_factory_default()` for
+the usual counts: statistics are opt-in), and hand out a snapshot:
 
+    so.stats_factory = protobuf_c_grpc_stats_factory_default();
+    ...
     ProtobufCGrpcStats *st = protobuf_c_grpc_server_get_stats(server);
     char *text = protobuf_c_grpc_stats_to_string(st);
     if (text != NULL)

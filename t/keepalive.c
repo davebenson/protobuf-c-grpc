@@ -491,6 +491,7 @@ test_reconnect(void)
 	co.io = test_loop_new_io(loop);
 	co.keepalive_time_ms = 30;
 	co.keepalive_without_calls = true;
+	co.stats_factory = protobuf_c_grpc_stats_factory_small();	/* it counts connections */
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
 	svc = protobuf_c_grpc_client_get_service(client,

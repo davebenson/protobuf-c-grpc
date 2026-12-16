@@ -202,10 +202,12 @@ struct ProtobufCGrpcServerOptions {
 	ProtobufCGrpcServerAuth *auth;
 	/**
 	 * Optional: what counts the server's calls and connections (see
-	 * protobuf-c-grpc-stats.h). NULL means
-	 * protobuf_c_grpc_stats_factory_default(). The factory is only used
-	 * by protobuf_c_grpc_server_new() and stays yours. (To count with several
-	 * updaters, give `stats_factories` instead.)
+	 * protobuf-c-grpc-stats.h). NULL, with no `stats_factories`, means that
+	 * nothing is counted (statistics are opt-in: they cost a few events a call)
+	 * and protobuf_c_grpc_server_get_stats() returns NULL; give
+	 * protobuf_c_grpc_stats_factory_default() for the usual counts. The factory
+	 * is only used by protobuf_c_grpc_server_new() and stays yours. (To count
+	 * with several updaters, give `stats_factories` instead.)
 	 */
 	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
 	/**
@@ -412,7 +414,7 @@ typedef struct ProtobufCGrpcClientOptions {
 	 */
 	ProtobufCGrpcCallCredentials *credentials;
 	bool allow_insecure_credentials;
-	/** As for the server's: NULL means the default factory. */
+	/** As for the server's: NULL, with no `stats_factories`, counts nothing. */
 	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
 	/**
 	 * Keepalive: after `keepalive_time_ms` with nothing received (0: no
@@ -928,7 +930,8 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_on_end(
  * it, so do that before the server is freed).
  *
  * Like everything else about a server, to be called on the loop thread. NULL
- * if out of memory.
+ * if out of memory, or if the server was given no stats factory (statistics are
+ * opt-in).
  */
 ProtobufCGrpcStats *protobuf_c_grpc_server_get_stats(
 	ProtobufCGrpcServer *server);

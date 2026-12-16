@@ -744,7 +744,7 @@ protobuf_c_grpc_stats_factory_small_timed(void)
 ProtobufCGrpcStats *
 protobuf_c_grpc_server_get_stats(ProtobufCGrpcServer *server)
 {
-	if (server == NULL)
+	if (server == NULL || server->obs.stats == NULL)
 		return NULL;
 	return server->obs.stats->get_stats(server->obs.stats);
 }
@@ -753,7 +753,7 @@ void
 protobuf_c_grpc_server_free_stats(ProtobufCGrpcServer *server,
 				   ProtobufCGrpcStats *stats)
 {
-	if (server != NULL && stats != NULL)
+	if (server != NULL && server->obs.stats != NULL && stats != NULL)
 		server->obs.stats->free_stats(server->obs.stats, stats);
 }
 

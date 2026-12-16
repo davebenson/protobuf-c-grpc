@@ -2,8 +2,9 @@
  * Statistics for protobuf-c-grpc: what a server or client counts, and the
  * plugin interface that does the counting.
  *
- * A server or client owns a *stats updater*, made by a *factory* named in its
- * options (`stats_factory`), and tells it what happens: calls beginning, ending
+ * A server or client that is given a *factory* in its options (`stats_factory`,
+ * or several as `stats_factories`) owns a *stats updater* made by it, and tells
+ * it what happens: calls beginning, ending
  * and exchanging messages, connections coming and going. The updater only
  * counts, so its methods are meant to be very cheap, and they are all called
  * from the thread that runs the event loop, like every other callback of this
@@ -248,7 +249,8 @@ struct ProtobufCGrpcStatsUpdaterFactory {
 };
 
 /**
- * The factory a server or client uses when its options have none: totals and
+ * What to give as the `stats_factory` for the usual statistics (there are none
+ * unless one is given): totals and
  * a breakdown for every method, without timing. A static object, valid
  * forever.
  */
