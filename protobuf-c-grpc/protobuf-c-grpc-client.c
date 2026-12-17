@@ -246,6 +246,7 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	c->options.scheme = c->scheme;
 	c->options.user_agent = c->user_agent;
 	c->options.compressors = c->compressors;
+	c->options.status_registry = o.status_registry;
 	c->options.n_compressors = o.n_compressors;
 	c->options.compression = o.compression;
 	c->options.compression_min_size = o.compression_min_size;

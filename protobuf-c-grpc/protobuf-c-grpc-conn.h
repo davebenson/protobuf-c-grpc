@@ -113,6 +113,9 @@ typedef struct ProtobufCGrpcConnOptions {
 	 */
 	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+
+	/** Client: as ProtobufCGrpcClientOptions::status_registry. */
+	const struct ProtobufCRegistry *status_registry;
 } ProtobufCGrpcConnOptions;
 
 #define PROTOBUF_C_GRPC_CONN_OPTIONS_INIT \

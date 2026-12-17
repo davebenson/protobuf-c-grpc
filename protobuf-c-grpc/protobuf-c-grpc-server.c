@@ -95,6 +95,7 @@ typedef struct {
 	bool has_error;
 	ProtobufCErrorCode code;
 	char *text;
+	char *details;			/* the base64 of the error's status, if it has one */
 } Parcel;
 
 static void
@@ -102,6 +103,7 @@ parcel_clear(Parcel *p)
 {
 	free(p->data);
 	free(p->text);
+	free(p->details);
 }
 
 static int
@@ -123,6 +125,7 @@ parcel_fill(Parcel *p, const ProtobufCMessage *msg, const ProtobufCError *error)
 		if (error->message != NULL &&
 		    (p->text = strdup(error->message)) == NULL)
 			return -1;
+		p->details = protobuf_c_grpc__error_status_b64(error);
 	}
 	return 0;
 }
@@ -169,8 +172,9 @@ response_run(void *arg)
 	if (r->parcel.has_message)
 		m = protobuf_c_message_unpack(sc->output, NULL, r->parcel.len,
 					      r->parcel.data);
-	protobuf_c_grpc__server_respond(sc->call, m,
-					 r->parcel.has_error ? &error : NULL);
+	protobuf_c_grpc__server_respond_details(sc->call, m,
+						 r->parcel.has_error ? &error : NULL,
+						 r->parcel.details);
 	if (m != NULL)
 		protobuf_c_message_free_unpacked(m, NULL);
 	parcel_clear(&r->parcel);
@@ -242,8 +246,8 @@ stream_op_run(void *arg)
 	ProtobufCMessage *m;
 
 	if (op->last) {
-		protobuf_c_grpc__server_stream_done(
-			rs->call, op->parcel.has_error ? &error : NULL);
+		protobuf_c_grpc__server_stream_done_details(
+			rs->call, op->parcel.has_error ? &error : NULL, op->parcel.details);
 		responses_free(rs);
 	} else {
 		m = protobuf_c_message_unpack(rs->output, NULL, op->parcel.len,

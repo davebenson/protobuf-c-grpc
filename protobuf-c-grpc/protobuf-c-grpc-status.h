@@ -28,6 +28,11 @@
  *
  * A status that is built here (a server's, to send) is packed into binary or into the
  * base64 text of a header. Needs protobuf-c 1.5.3, as the registry does.
+ *
+ * On calls: a handler's ProtobufCError that has a status as a detail (protobuf_c_error_add_detail()
+ * with protobuf_c_grpc_status_key) is sent with it in `grpc-status-details-bin`, and the error that a
+ * client's call ends with has the status the server sent (the `status_registry` of the client's options
+ * says which types its details are read as: the standard ones if there is none).
  */
 #ifndef PROTOBUF_C_GRPC_STATUS_H
 #define PROTOBUF_C_GRPC_STATUS_H

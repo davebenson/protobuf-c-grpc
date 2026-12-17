@@ -59,8 +59,9 @@ What [grpcurl](https://github.com/fullstorydev/grpcurl) has and
   `google.rpc.Status` as a struct, its details messages of the types of a registry (the standard
   `google.rpc.error_details` ones by default; the others are left out), read from binary or base64 and
   packed again, and `protobuf_c_grpc_status_key` makes it a detail of an error (protobuf-c 1.5.3).
-  Left: a client that reads the header into the error of a call, print it as grpcurl does, and
-  servers that send it from an error's details.
+  Calls use it: a handler's error with the status as a detail is sent, and a client's error has it
+  (`status_registry` in its options). Left: print it as grpcurl does, the sync client's errors, and an
+  observer event for a status.
 - [ ] `-format-error`: errors in the output format.
 - [ ] `-protoset-out FILE`: write the descriptors of what was asked about (it
   has them, from reflection, as a descriptor set).
@@ -199,7 +200,7 @@ how people will first meet it.
   `protobuf-c-protovalidate` (the protoc plugin, its runtime and the conformance run); if it is installed,
   `libprotobuf-c-grpc-protovalidate` (`protobuf-c-grpc-protovalidate.h`) makes the factory from the code
   that its plugin generates, and checks everything by default. A `BadRequest` detail on the refusal
-  waits for `grpc-status-details-bin`.
+  can be made now that calls carry a status (`protobuf-c-grpc-status.h`); the validators do not yet.
 
 ## Name resolution and balancing
 

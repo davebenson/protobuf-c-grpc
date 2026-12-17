@@ -18,6 +18,10 @@
 #include <nghttp2v2/nghttp2.h>
 
 #include "protobuf-c-grpc-internal.h"
+#include "protobuf-c-grpc-features.h"
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+#include "protobuf-c-grpc-status.h"
+#endif
 
 #define DEFAULT_MAX_MESSAGE_SIZE ((size_t) 4 * 1024 * 1024)
 #define FRAME_HEADER_LEN 5
@@ -248,6 +252,9 @@ struct Call {
 	int http_status;
 	int grpc_status;		/* -1 until seen */
 	char *grpc_message;
+	void *grpc_details;		/* client: the ProtobufCGrpcStatus of `grpc-status-details-bin`, until
+					 * it is given to the error of the call (protobuf-c 1.5.3) */
+	char *status_details;		/* server: the base64 of the status that the handler's error has */
 	/* server: the request headers as they arrive (name NUL value NUL ...),
 	 * until the handler is invoked, and then the handler's view of the call */
 	char *rq_buf;
@@ -596,6 +603,9 @@ static void conn_note_streams(ProtobufCGrpcConn *conn);
 /* call lifetime */
 
 #define EV_BIT PROTOBUF_C_GRPC_EVENT_BIT
+/* the longest base64 of a status that is sent in `grpc-status-details-bin`: headers of more than a few KiB
+ * are refused by peers (gRPC's default limit is 8 KiB for all the metadata) */
+#define MAX_STATUS_DETAILS_B64 (6 * 1024)
 /* the kinds that make a call worth attaching the observers to */
 #define CALL_EVENT_KINDS \
 	(EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) | EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) | \
@@ -990,6 +1000,10 @@ call_unref(Call *c)
 	free(c->path);
 	free(c->val_msg);
 	free(c->grpc_message);
+	free(c->status_details);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	protobuf_c_grpc_status_free(c->grpc_details);
+#endif
 	{
 		size_t i;
 
@@ -1794,6 +1808,8 @@ server_finish(Call *c, int status, const char *message)
 		if (message != NULL && message[0] != 0 &&
 		    (enc = pct_encode(message)) != NULL)
 			nva[n++] = nv_lit("grpc-message", enc);
+		if (c->status_details != NULL && status != PROTOBUF_C_ERROR_OK)
+			nva[n++] = nv_lit("grpc-status-details-bin", c->status_details);
 		nv_from_headers(nva + n, init, n_init);
 		n += n_init;
 		nv_from_headers(nva + n, trailers, n_trailers);
@@ -1812,6 +1828,8 @@ server_finish(Call *c, int status, const char *message)
 		if (enc != NULL)
 			nva[n++] = nv_lit("grpc-message", enc);
 	}
+	if (c->status_details != NULL && status != PROTOBUF_C_ERROR_OK)
+		nva[n++] = nv_lit("grpc-status-details-bin", c->status_details);
 	nv_from_headers(nva + n, trailers, n_trailers);
 	n += n_trailers;
 	call_report_done(c, status, message);
@@ -1842,9 +1860,47 @@ server_response_refused(Call *c, const ProtobufCMessage *msg)
 
 /* The outcome of a call with one response. Called, once, by what the handler
  * was given as its closure; the closure's reference goes with it. */
+/* What the handler's error says of the failure, to send: the base64 of its
+ * ProtobufCGrpcStatus, if it has one that is not too long to send (malloc'd), else NULL. */
+char *
+protobuf_c_grpc__error_status_b64(const ProtobufCError *error)
+{
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	const ProtobufCGrpcStatus *st;
+	char *text;
+
+	if (error == NULL)
+		return NULL;
+	st = protobuf_c_error_get_detail(error, &protobuf_c_grpc_status_key);
+	if (st == NULL)
+		return NULL;
+	text = protobuf_c_grpc_status_pack_base64(st);
+	if (text != NULL && strlen(text) > MAX_STATUS_DETAILS_B64) {	/* a header the peer may refuse */
+		free(text);
+		return NULL;
+	}
+	return text;
+#else
+	(void) error;
+	return NULL;
+#endif
+}
+
 void
 protobuf_c_grpc__server_respond(Call *c, const ProtobufCMessage *msg,
 				 const ProtobufCError *error)
+{
+	char *details = msg == NULL ? protobuf_c_grpc__error_status_b64(error) : NULL;
+
+	protobuf_c_grpc__server_respond_details(c, msg, error, details);
+	free(details);
+}
+
+/* As protobuf_c_grpc__server_respond(), with the base64 of the status to send (copied;
+ * NULL: none), which the thread of a handler made, as the error is not shared with the loop. */
+void
+protobuf_c_grpc__server_respond_details(Call *c, const ProtobufCMessage *msg,
+					const ProtobufCError *error, const char *details)
 {
 	if (!c->done && !c->stream_gone && c->conn != NULL) {
 		if (msg == NULL) {
@@ -1856,6 +1912,8 @@ protobuf_c_grpc__server_respond(Call *c, const ProtobufCMessage *msg,
 				code = error->code;
 				text = error->message;
 			}
+			free(c->status_details);
+			c->status_details = details != NULL ? xstrdup(details) : NULL;
 			server_finish(c, code, text);
 		} else if (msg->descriptor != c->method->output) {
 			server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
@@ -1910,15 +1968,28 @@ protobuf_c_grpc__server_stream_message(Call *c, const ProtobufCMessage *msg,
 void
 protobuf_c_grpc__server_stream_done(Call *c, const ProtobufCError *error)
 {
+	char *details = protobuf_c_grpc__error_status_b64(error);
+
+	protobuf_c_grpc__server_stream_done_details(c, error, details);
+	free(details);
+}
+
+/* As protobuf_c_grpc__server_stream_done(), with the base64 of the status to send. */
+void
+protobuf_c_grpc__server_stream_done_details(Call *c, const ProtobufCError *error, const char *details)
+{
 	c->response_stream = NULL;	/* the caller frees it */
 	if (!c->done && !c->stream_gone && c->conn != NULL) {
-		if (error == NULL)
+		if (error == NULL) {
 			server_finish(c, PROTOBUF_C_ERROR_OK, NULL);
-		else
+		} else {
+			free(c->status_details);
+			c->status_details = details != NULL ? xstrdup(details) : NULL;
 			server_finish(c, error->code != PROTOBUF_C_ERROR_OK
 					     ? (int) error->code
 					     : PROTOBUF_C_ERROR_UNKNOWN,
 				      error->message);
+		}
 	}
 	server_release_closure(c);
 }
@@ -2867,6 +2938,13 @@ client_complete_fail(Call *c, int status, const char *message,
 	error.message = message;
 	if (why != NULL)	/* the data is the connection's: no destroy */
 		protobuf_c_grpc__error_add_failure(&error, why);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	/* what the server said of the failure: a detail of the error, which frees it */
+	if (c->grpc_details != NULL && status != PROTOBUF_C_ERROR_OK && why == NULL) {
+		protobuf_c_error_add_detail(&error, &protobuf_c_grpc_status_key, c->grpc_details);
+		c->grpc_details = NULL;
+	}
+#endif
 	call_mark_done(c, status, message);
 	call_report_done_error(c, status, message, &error);
 	c->refs++;		/* `message` may be the call's */
@@ -4069,6 +4147,18 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 	} else if (n.len == 12 && memcmp(n.base, "grpc-message", 12) == 0) {
 		free(c->grpc_message);
 		c->grpc_message = pct_decode(v.base, v.len);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	} else if (n.len == 23 && memcmp(n.base, "grpc-status-details-bin", 23) == 0) {
+		/* the status's details, as messages of the types the client knows; a header
+		 * that does not parse is no details (the code and message stand) */
+		ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(
+			(const char *) v.base, v.len,
+			c->conn != NULL ? (const ProtobufCRegistry *) c->conn->options.status_registry : NULL,
+			NULL);
+
+		protobuf_c_grpc_status_free(c->grpc_details);
+		c->grpc_details = st;
+#endif
 	}
 	return 0;
 }

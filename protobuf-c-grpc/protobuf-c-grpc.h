@@ -60,6 +60,8 @@ typedef struct ProtobufCGrpcCallStatus {
 /** Upper-case name of a status code, e.g. "NOT_FOUND". */
 const char *protobuf_c_grpc_status_name(ProtobufCErrorCode status);
 
+struct ProtobufCRegistry;
+
 /** A set of services that connections can serve. */
 typedef struct ProtobufCGrpcServer ProtobufCGrpcServer;
 
@@ -527,6 +529,16 @@ typedef struct ProtobufCGrpcClientOptions {
 	 *  what protobuf_c_grpc_client_get_stats() answers from. */
 	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	/**
+	 * The types of the details of the status that a server sends with an error
+	 * (`grpc-status-details-bin`, protobuf-c-grpc-status.h): a registry
+	 * (protobuf-c-registry.h) that has them. The error that a call ends with has the status
+	 * as a detail (protobuf_c_grpc_status_key), with the details that are of those types;
+	 * the others are left out. NULL: the standard error details
+	 * (<protobuf-c-grpc/google/rpc/error_details.pb-c.h>). The registry stays yours and must
+	 * outlive the client. Needs protobuf-c 1.5.3: with an older one the header is not read.
+	 */
+	const struct ProtobufCRegistry *status_registry;
 	/** As for the server's: whether to trace a call, asked as it is invoked, with
 	 *  the request headers that the caller gave. */
 	ProtobufCGrpcGetTracerFn get_optional_tracer;

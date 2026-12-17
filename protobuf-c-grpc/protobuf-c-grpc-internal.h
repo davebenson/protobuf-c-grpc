@@ -342,6 +342,14 @@ void protobuf_c_grpc__conn_set_accept_state(ProtobufCGrpcConn *conn,
 					     ProtobufCGrpc__AcceptState *state);
 void protobuf_c_grpc__server_stream_done(struct Call *call,
 					  const ProtobufCError *error);
+/* The same, for what a thread of a handler made of the error: the base64 of its status. */
+void protobuf_c_grpc__server_respond_details(struct Call *call, const ProtobufCMessage *msg,
+					     const ProtobufCError *error, const char *details);
+void protobuf_c_grpc__server_stream_done_details(struct Call *call, const ProtobufCError *error,
+						 const char *details);
+/* The base64 of the ProtobufCGrpcStatus that `error` has as a detail, to free(); NULL if none (or
+ * it is too long to send, or protobuf-c is older than 1.5.3). */
+char *protobuf_c_grpc__error_status_b64(const ProtobufCError *error);
 void protobuf_c_grpc__server_io_free(ProtobufCGrpcServer *server);
 
 /* ---- clients (client.c, used by protobuf-c-grpc.c) ---- */

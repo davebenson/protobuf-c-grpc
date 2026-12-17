@@ -377,8 +377,29 @@ whose details are messages of the types of a registry. The common error detail t
 parsers use by default; a detail of any other type is left out unless you give them a registry that has
 it (`protobuf_c_grpc_status_registry_new()` makes one to add yours to). There is a macro for each, such as
 `protobuf_c_grpc_status_find_detail_bad_request(st)`, that finds the first one as a pointer to its struct (you
-have to include the generated header to use them). Needs protobuf-c 1.5.3. A call
-does not read or send the header yet.
+have to include the generated header to use them). Needs protobuf-c 1.5.3.
+
+Calls use it. **A server** sends the status of an error that has one: give the `ProtobufCError` that a handler
+answers with (a closure's, or a stream's `error()`) a detail with `protobuf_c_grpc_status_key` whose data
+is a `ProtobufCGrpcStatus`, and it goes out in `grpc-status-details-bin`, next to the error's own code and message,
+which stay the call's status (a status whose base64 is longer than 6 KiB is not sent: the call fails as it
+would have). It works from a handler's own threads of a `thread_safe` server. **A client** reads the header
+into the error that its call ends with, as a detail with the same key, holding the status with the details that
+are of the types of the client's `status_registry` (the standard ones if it has none); a header that does not parse
+is no status, and the call fails with the code and words alone:
+
+    ProtobufCGrpcStatus *st = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad field");
+    protobuf_c_grpc_status_add_detail(st, &bad_request.base);    /* a Google__Rpc__BadRequest */
+    ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad field");
+    protobuf_c_error_add_detail(&e, &protobuf_c_grpc_status_key, st);
+    closure(NULL, &e, closure_data);
+    protobuf_c_error_clear(&e);                                   /* frees st */
+
+    /* the client's callback */
+    const ProtobufCGrpcStatus *st = protobuf_c_error_get_detail(error, &protobuf_c_grpc_status_key);
+    const Google__Rpc__BadRequest *br = st ? protobuf_c_grpc_status_find_detail_bad_request(st) : NULL;
+
+The sync client's errors do not carry details yet.
 
 **To improve**
 

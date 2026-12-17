@@ -1328,6 +1328,19 @@ if(BUILD_TESTS)
     add_test(NAME http1-server-${backend} COMMAND test-http1-server-${backend})
     set_tests_properties(http1-server-${backend} PROPERTIES TIMEOUT 120)
 
+    # the status details of errors, on calls (protobuf-c 1.5.3: the registry)
+    if(PROTOBUF_C_HAS_FEATURES)
+      add_executable(test-status-calls-${backend} t/status-calls.c
+        t/loop-backend-${backend}.c
+        ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+      target_include_directories(test-status-calls-${backend} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/t
+        ${CMAKE_CURRENT_BINARY_DIR}/examples)
+      target_link_libraries(test-status-calls-${backend} protobuf-c-grpc-${lib})
+      add_test(NAME status-calls-${backend} COMMAND test-status-calls-${backend})
+      set_tests_properties(status-calls-${backend} PROPERTIES TIMEOUT 60)
+    endif()
+
     add_executable(test-trace-${backend} t/trace.c
       t/loop-backend-${backend}.c
       ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
