@@ -528,10 +528,10 @@ if(PROTOVALIDATE_FOUND)
 endif()
 option(WITH_LB "Build the client-side load balancer" ON)
 if(WITH_LB)
-  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c)
+  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c)
   target_include_directories(protobuf-c-grpc-lb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc)
-  target_link_libraries(protobuf-c-grpc-lb PUBLIC protobuf-c-grpc)
+  target_link_libraries(protobuf-c-grpc-lb PUBLIC protobuf-c-grpc PRIVATE Threads::Threads)
   target_compile_options(protobuf-c-grpc-lb PRIVATE -Wall -Wextra)
   set_target_properties(protobuf-c-grpc-lb PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
   install(TARGETS protobuf-c-grpc-lb ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}

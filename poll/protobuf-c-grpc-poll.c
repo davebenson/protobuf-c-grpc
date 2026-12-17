@@ -990,6 +990,8 @@ protobuf_c_grpc_poll_loop_run_once(ProtobufCGrpcPollLoop *loop,
 	tasks_run(loop);
 	timers_run(loop);
 	hooks_run(loop);
+	if (loop->stopped)		/* a callback asked: do not wait for the next event */
+		return 1;
 	if (!loop_alive(loop))
 		return 0;
 

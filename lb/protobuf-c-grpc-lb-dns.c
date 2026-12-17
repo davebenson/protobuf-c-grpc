@@ -1,0 +1,278 @@
+/*
+ * The DNS resolver: getaddrinfo() on a thread of its own for each lookup (it blocks, and it is what the
+ * system's own programs ask: /etc/hosts, search domains, mDNS), the result posted to the loop. All of the
+ * resolver's state is the loop's; the thread has only its request.
+ */
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+
+#include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
+
+#define DEFAULT_REFRESH_MS 30000
+#define MIN_RESOLVE_NOW_MS 5000
+#define RETRY_INITIAL_MS 1000
+
+typedef struct Dns Dns;
+
+typedef struct Req {
+	Dns *owner;			/* the loop's: NULL once the resolver is gone */
+	ProtobufCGrpcIoSystem *io;	/* a reference of ours, dropped by deliver() */
+	char *host;
+	unsigned port;
+	int gai_error;			/* 0, or the getaddrinfo() error */
+	char **ips;			/* numeric, in the order given, without repeats */
+	size_t n_ips;
+} Req;
+
+struct Dns {
+	ProtobufCGrpcLbResolver base;	/* first */
+	ProtobufCGrpcIoSystem *io;
+	ProtobufCGrpcLbWatcher *watcher;
+	char *host;
+	char *target;
+	unsigned port;
+	unsigned refresh_ms;
+	bool host_is_ip;
+	void *timer;
+	Req *inflight;
+	uint64_t last_start_ms;
+	uint64_t retry_ms;		/* of the failures in a row */
+};
+
+static uint64_t
+now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t) ts.tv_sec * 1000 + (uint64_t) ts.tv_nsec / 1000000;
+}
+
+static void
+req_free(Req *r)
+{
+	size_t i;
+
+	for (i = 0; i < r->n_ips; i++)
+		free(r->ips[i]);
+	free(r->ips);
+	free(r->host);
+	free(r);
+}
+
+/* ---- the thread ---- */
+
+static void deliver(void *arg);
+
+static void *
+lookup_thread(void *arg)
+{
+	Req *r = arg;
+	struct addrinfo hints, *res = NULL, *ai;
+	char service[16];
+
+	memset(&hints, 0, sizeof hints);
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	snprintf(service, sizeof service, "%u", r->port);
+	r->gai_error = getaddrinfo(r->host, service, &hints, &res);
+	if (r->gai_error == 0) {
+		size_t n = 0;
+
+		for (ai = res; ai != NULL; ai = ai->ai_next)
+			n++;
+		r->ips = calloc(n ? n : 1, sizeof *r->ips);
+		for (ai = res; r->ips != NULL && ai != NULL; ai = ai->ai_next) {
+			char text[NI_MAXHOST];
+			size_t i;
+
+			if (getnameinfo(ai->ai_addr, ai->ai_addrlen, text, sizeof text, NULL, 0, NI_NUMERICHOST) != 0)
+				continue;
+			for (i = 0; i < r->n_ips; i++)
+				if (strcmp(r->ips[i], text) == 0)
+					break;
+			if (i < r->n_ips)
+				continue;
+			r->ips[r->n_ips] = strdup(text);
+			if (r->ips[r->n_ips] != NULL)
+				r->n_ips++;
+		}
+		if (r->n_ips == 0)
+			r->gai_error = EAI_NONAME;
+		freeaddrinfo(res);
+	}
+	/* if the loop cannot be told, the request and our reference on the I/O system stay: nothing
+	 * can safely release them from here */
+	(void) r->io->post(r->io, deliver, r);
+	return NULL;
+}
+
+/* ---- the loop's side ---- */
+
+static void start_lookup(void *arg);
+
+static void
+schedule(Dns *d, uint64_t ms)
+{
+	d->io->timer_start(d->io, d->timer, ms);
+}
+
+static void
+deliver(void *arg)
+{
+	Req *r = arg;
+	Dns *d = r->owner;
+	ProtobufCGrpcIoSystem *io = r->io;
+
+	if (d != NULL) {
+		d->inflight = NULL;
+		if (r->gai_error == 0) {
+			ProtobufCGrpcLbAddress *a = calloc(r->n_ips, sizeof *a);
+			size_t i;
+
+			if (a != NULL) {
+				for (i = 0; i < r->n_ips; i++) {
+					a[i].host = r->ips[i];
+					a[i].port = d->port;
+					a[i].server_name = d->host_is_ip ? NULL : d->host;
+				}
+				protobuf_c_grpc_lb_watcher_update(d->watcher, a, r->n_ips);
+				free(a);
+			}
+			d->retry_ms = 0;
+			schedule(d, d->refresh_ms);
+		} else {
+			protobuf_c_grpc_lb_watcher_error(d->watcher, PROTOBUF_C_ERROR_UNAVAILABLE,
+							 gai_strerror(r->gai_error));
+			d->retry_ms = d->retry_ms == 0 ? RETRY_INITIAL_MS : d->retry_ms * 2;
+			if (d->retry_ms > d->refresh_ms)
+				d->retry_ms = d->refresh_ms;
+			schedule(d, d->retry_ms);
+		}
+	}
+	req_free(r);
+	io->destroy(io);		/* the reference that the lookup held */
+}
+
+static void
+start_lookup(void *arg)
+{
+	Dns *d = arg;
+	Req *r;
+	pthread_t th;
+	pthread_attr_t attr;
+	int rc;
+
+	if (d->inflight != NULL)
+		return;
+	r = calloc(1, sizeof *r);
+	if (r == NULL || (r->host = strdup(d->host)) == NULL) {
+		if (r != NULL)
+			free(r);
+		schedule(d, d->retry_ms = d->refresh_ms);
+		return;
+	}
+	r->owner = d;
+	r->io = d->io;
+	r->port = d->port;
+	d->io->ref(d->io);
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	rc = pthread_create(&th, &attr, lookup_thread, r);
+	pthread_attr_destroy(&attr);
+	if (rc != 0) {
+		d->io->destroy(d->io);
+		req_free(r);
+		protobuf_c_grpc_lb_watcher_error(d->watcher, PROTOBUF_C_ERROR_UNAVAILABLE, "cannot start a lookup thread");
+		schedule(d, d->retry_ms = d->refresh_ms);
+		return;
+	}
+	d->inflight = r;
+	d->last_start_ms = now_ms();
+}
+
+static int
+dns_start(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io, ProtobufCGrpcLbWatcher *watcher)
+{
+	Dns *d = (Dns *) self;
+
+	if (io->post == NULL || io->ref == NULL || io->destroy == NULL)
+		return -1;		/* no way back from the thread */
+	d->io = io;
+	d->watcher = watcher;
+	d->timer = io->timer_new(io, start_lookup, d);
+	if (d->timer == NULL)
+		return -1;
+	start_lookup(d);
+	return d->inflight != NULL ? 0 : -1;
+}
+
+static void
+dns_resolve_now(ProtobufCGrpcLbResolver *self)
+{
+	Dns *d = (Dns *) self;
+	uint64_t since;
+
+	if (d->io == NULL || d->inflight != NULL)
+		return;
+	since = now_ms() - d->last_start_ms;
+	if (since >= MIN_RESOLVE_NOW_MS) {
+		d->io->timer_stop(d->io, d->timer);
+		start_lookup(d);
+	}
+}
+
+static void
+dns_destroy(ProtobufCGrpcLbResolver *self)
+{
+	Dns *d = (Dns *) self;
+
+	if (d->inflight != NULL)
+		d->inflight->owner = NULL;	/* its result is dropped when it comes */
+	if (d->timer != NULL) {
+		d->io->timer_stop(d->io, d->timer);
+		d->io->timer_free(d->io, d->timer);
+	}
+	free(d->host);
+	free(d->target);
+	free(d);
+}
+
+ProtobufCGrpcLbResolver *
+protobuf_c_grpc_lb_resolver_dns_new(const char *host, unsigned port, unsigned refresh_ms)
+{
+	Dns *d;
+	struct in_addr v4;
+	struct in6_addr v6;
+	size_t n;
+
+	if (host == NULL || *host == '\0')
+		return NULL;
+	d = calloc(1, sizeof *d);
+	if (d == NULL)
+		return NULL;
+	n = strlen(host) + 24;
+	d->host = strdup(host);
+	d->target = malloc(n);
+	if (d->host == NULL || d->target == NULL) {
+		free(d->host);
+		free(d->target);
+		free(d);
+		return NULL;
+	}
+	snprintf(d->target, n, "dns:///%s:%u", host, port);
+	d->port = port;
+	d->refresh_ms = refresh_ms != 0 ? refresh_ms : DEFAULT_REFRESH_MS;
+	d->host_is_ip = inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1;
+	d->base.target = d->target;
+	d->base.start = dns_start;
+	d->base.resolve_now = dns_resolve_now;
+	d->base.destroy = dns_destroy;
+	return &d->base;
+}

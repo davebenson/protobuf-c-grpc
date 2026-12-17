@@ -334,7 +334,7 @@ pkgconfig_DATA += libprotobuf-c-grpc-protovalidate.pc
 endif
 # the client-side load balancer (no dependencies of its own)
 lib_LTLIBRARIES += libprotobuf-c-grpc-lb.la
-libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c
+libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c
 libprotobuf_c_grpc_lb_la_CPPFLAGS = $(AM_CPPFLAGS)
 libprotobuf_c_grpc_lb_la_LIBADD = libprotobuf-c-grpc.la
 libprotobuf_c_grpc_lb_la_LDFLAGS = -version-info 0:0:0 -no-undefined

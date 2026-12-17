@@ -77,6 +77,27 @@ call(ProtobufCGrpcClient *client, TestLoop *loop)
 	return res;
 }
 
+static void
+wait_done(void *data)
+{
+	test_loop_stop(data);
+}
+
+/* the loop runs for a while (the servers keep it running by themselves) */
+static void
+wait_ms(TestLoop *loop, unsigned ms)
+{
+	ProtobufCGrpcIoSystem *io = test_loop_new_io(loop);
+	void *t;
+
+	io->ref(io);
+	t = io->timer_new(io, wait_done, loop);
+	io->timer_start(io, t, ms);
+	test_loop_run(loop);
+	io->timer_free(io, t);
+	io->destroy(io);
+}
+
 static ProtobufCGrpcServer *
 start(TestLoop *loop, Example__Greeter_AsyncSvc *svc, unsigned port)
 {
@@ -207,6 +228,26 @@ main(void)
 			test_assert(r.code == 0 && strcmp(r.who, "B") == 0);
 		}
 		protobuf_c_grpc_client_free(rr);
+	}
+
+	/* the DNS resolver: the lookup is on a thread, and the list arrives by the loop */
+	{
+		ProtobufCGrpcClient *dc;
+		int i;
+
+		lo.policy = NULL;
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new("127.0.0.1", pa, 0);
+		test_assert(lo.resolver != NULL);
+		dc = protobuf_c_grpc_lb_client_new(&lo);
+		test_assert(dc != NULL);
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);	/* not yet */
+		for (i = 0; i < 100 && protobuf_c_grpc_lb_client_n_subchannels(dc) == 0; i++)
+			wait_ms(loop, 20);
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
+		r = call(dc, loop);
+		test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
+		protobuf_c_grpc_client_free(dc);
 	}
 	protobuf_c_grpc_server_free(sa);
 	protobuf_c_grpc_server_free(sb);

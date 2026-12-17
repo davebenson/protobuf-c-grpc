@@ -90,6 +90,17 @@ struct ProtobufCGrpcLbResolver {
  *  do not use it after the client is freed. */
 ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_new(const ProtobufCGrpcLbAddress *addresses, size_t n);
 
+/**
+ * The addresses of a DNS name (A and AAAA records, by getaddrinfo(), as the system's own programs see them),
+ * looked up again every `refresh_ms` (0: 30 s; the names do not have a time to live that could be used) and
+ * when the client asks for it after a connection failed (at most once in 5 s). A lookup runs on a thread of its own,
+ * and its result is posted to the loop: the client's I/O system needs `post`, `ref` and `destroy`. The I/O system
+ * is kept alive until a running lookup has been posted, so the loop must run to let it finish after the client is
+ * freed. The addresses take the TLS name of `host` (unless it is an IP address). If a lookup fails the addresses
+ * that there were stay in use, and it is tried again after a backoff. NULL if out of memory.
+ */
+ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_dns_new(const char *host, unsigned port, unsigned refresh_ms);
+
 /** Change what a static resolver says, as a program that has its own source of addresses (a service
  *  registry's callbacks, say) does; on the loop thread, once the resolver is in use. 0, or -1 if out of memory
  *  (the old list stays). */
