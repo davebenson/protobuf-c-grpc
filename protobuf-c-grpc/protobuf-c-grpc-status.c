@@ -57,6 +57,25 @@ protobuf_c_grpc_status_free(ProtobufCGrpcStatus *status)
 	free(status);
 }
 
+ProtobufCGrpcStatus *
+protobuf_c_grpc_status_copy(const ProtobufCGrpcStatus *status)
+{
+	ProtobufCGrpcStatus *c;
+	size_t i;
+
+	if (status == NULL)
+		return NULL;
+	c = protobuf_c_grpc_status_new(status->code, status->message);
+	if (c == NULL)
+		return NULL;
+	for (i = 0; i < status->n_details; i++)
+		if (protobuf_c_grpc_status_add_detail(c, status->details[i]) != 0) {
+			protobuf_c_grpc_status_free(c);
+			return NULL;
+		}
+	return c;
+}
+
 /* The message is the status's from now on (or freed if it cannot be kept). */
 static int
 add_detail_owned(ProtobufCGrpcStatus *s, ProtobufCMessage *m)
@@ -716,6 +735,13 @@ status_key_to_string(const ProtobufCErrorDetailKey *key, const void *data, struc
 	}
 }
 
+static void *
+status_key_copy(const ProtobufCErrorDetailKey *key, const void *data)
+{
+	(void) key;
+	return protobuf_c_grpc_status_copy(data);
+}
+
 const ProtobufCErrorDetailKey protobuf_c_grpc_status_key = {
-	"google.rpc.Status", status_key_destroy, status_key_to_string, 0, NULL
+	"google.rpc.Status", status_key_destroy, status_key_to_string, 0, NULL, status_key_copy
 };

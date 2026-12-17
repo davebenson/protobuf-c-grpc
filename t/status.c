@@ -294,7 +294,26 @@ test_as_error_detail(void)
 	test_assert(b.len > 0 && memmem(b.data, b.len, "NOT_FOUND: no such thing", 24) != NULL);
 	test_assert(memmem(b.data, b.len, "google.rpc.LocalizedMessage", 27) != NULL);
 	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&b);
-	protobuf_c_error_clear(&e);		/* frees s */
+	/* a copy of an error's details: the status can be copied (and is independent of the original),
+	 * a detail that has no way to be copied is left out, and the order is kept */
+	{
+		static const ProtobufCErrorDetailKey nocopy = { "nocopy", NULL, NULL, 0, NULL, NULL };
+		ProtobufCError copy;
+		const ProtobufCGrpcStatus *cs;
+
+		protobuf_c_error_add_detail(&e, &nocopy, (void *) "data");
+		protobuf_c_error_init(&copy);
+		test_assert(protobuf_c_error_copy_details(&copy, &e) == 0);
+		test_assert(protobuf_c_error_get_detail(&copy, &nocopy) == NULL);
+		cs = protobuf_c_error_get_detail(&copy, &protobuf_c_grpc_status_key);
+		test_assert(cs != NULL && cs != s && cs->code == PROTOBUF_C_ERROR_NOT_FOUND);
+		test_assert(cs->n_details == 1 && cs->details[0] != s->details[0]);
+		test_assert(protobuf_c_grpc_status_find_detail_localized_message(cs) != NULL);
+		protobuf_c_error_clear(&e);		/* frees s */
+		cs = protobuf_c_error_get_detail(&copy, &protobuf_c_grpc_status_key);
+		test_assert(cs != NULL && strcmp(cs->message, "no such thing") == 0);	/* still good */
+		protobuf_c_error_clear(&copy);
+	}
 	puts("status: error detail ok");
 }
 

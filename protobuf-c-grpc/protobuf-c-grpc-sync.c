@@ -10,6 +10,7 @@
  */
 #include <pthread.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -218,6 +219,15 @@ protobuf_c_grpc_wait_sync(ProtobufCGrpcSyncWakeup *wakeup)
 /* results */
 
 static char out_of_memory[] = "out of memory";
+
+/* The error that a call ended with, if the status says (see ProtobufCGrpcCallStatus). */
+static const ProtobufCError *
+status_error(const ProtobufCGrpcCallStatus *status)
+{
+	if (status->struct_size < offsetof(ProtobufCGrpcCallStatus, error) + sizeof status->error)
+		return NULL;
+	return status->error;
+}
 
 /* An error whose text is copied with malloc(), as the result's users free it;
  * left out if there is no memory for it. */
@@ -493,6 +503,9 @@ unary_status(const ProtobufCGrpcCallStatus *status, void *data)
 	} else {
 		free(response);
 		u->result = result_error(code, message);
+		/* what the server said of the failure (a status, say), as far as it can be copied */
+		if (status_error(status) != NULL)
+			(void) protobuf_c_error_copy_details(&u->result.error, status_error(status));
 	}
 	pthread_mutex_lock(&shared.mu);
 	u->done = true;
@@ -567,6 +580,7 @@ typedef struct {
 	bool finished;			/* the outcome is in: */
 	ProtobufCErrorCode code;
 	char *text;
+	ProtobufCError final;		/* its details only: the call's, copied (a status, say) */
 	ProtobufCErrorCode failed;	/* or this went wrong here first */
 	const char *failed_text;
 	char *failed_copy;
@@ -598,6 +612,7 @@ stream_unref(Stream *s)
 	if (!last)
 		return;
 	free(s->text);
+	protobuf_c_error_clear(&s->final);
 	free(s->failed_copy);
 	free(s->response);
 	free(s);
@@ -674,15 +689,22 @@ queue_message(ProtobufCPushStream *push, const ProtobufCMessage *message)
 		protobuf_c_grpc_client_cancel(s->client, id);
 }
 
+/* The call is over: how it ended, and what its error said (`error` may be NULL), of which what
+ * can be copied is kept, as the reader of the stream is given it. */
 static void
-queue_finish(Stream *s, ProtobufCErrorCode code, const char *message)
+queue_finish(Stream *s, ProtobufCErrorCode code, const char *message, const ProtobufCError *error)
 {
 	char *text = message != NULL ? strdup(message) : NULL;
+	ProtobufCError copy;
 
+	protobuf_c_error_init(&copy);
+	if (error != NULL)
+		(void) protobuf_c_error_copy_details(&copy, error);	/* what does not fit is left out */
 	pthread_mutex_lock(&s->waiter->mu);
 	s->finished = true;
 	s->code = code;
 	s->text = text;
+	s->final.details = copy.details;
 	waiter_changed(s->waiter);
 	pthread_mutex_unlock(&s->waiter->mu);
 }
@@ -690,13 +712,13 @@ queue_finish(Stream *s, ProtobufCErrorCode code, const char *message)
 static void
 queue_end(ProtobufCPushStream *push)
 {
-	queue_finish(push->consumer_data, PROTOBUF_C_ERROR_OK, NULL);
+	queue_finish(push->consumer_data, PROTOBUF_C_ERROR_OK, NULL, NULL);
 }
 
 static void
 queue_error(ProtobufCPushStream *push, const ProtobufCError *error)
 {
-	queue_finish(push->consumer_data, error->code, error->message);
+	queue_finish(push->consumer_data, error->code, error->message, error);
 }
 
 static void
@@ -891,6 +913,7 @@ pull_get_message(ProtobufCPullStream *pull, ProtobufCMessage **message_out,
 			} else {
 				error_out->code = s->code;
 				error_out->message = s->text;
+				error_out->details = s->final.details;	/* the stream's: released with it */
 			}
 			result = error_out->code == PROTOBUF_C_ERROR_OK
 				? PROTOBUF_C_PULL_END : PROTOBUF_C_PULL_ERROR;
@@ -984,7 +1007,7 @@ stream_refused(const ProtobufCMessageDescriptor *output,
 		stream_unref(s);
 		return NULL;
 	}
-	queue_finish(s, code, message);
+	queue_finish(s, code, message, NULL);
 	return pull;
 }
 
@@ -1122,9 +1145,9 @@ upload_status(const ProtobufCGrpcCallStatus *status, void *data)
 		s->status_fn(status, s->status_data);
 	if (status->code == PROTOBUF_C_ERROR_OK && s->response == NULL)
 		queue_finish(s, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
-			     out_of_memory);
+			     out_of_memory, NULL);
 	else
-		queue_finish(s, status->code, status->message);
+		queue_finish(s, status->code, status->message, status_error(status));
 }
 
 static ProtobufCSyncCallResult
@@ -1164,6 +1187,9 @@ call_streaming_input(ProtobufCGrpc__Target *t, unsigned method_index,
 		result = result_error(s->failed, s->failed_text);
 	} else if (s->code != PROTOBUF_C_ERROR_OK) {
 		result = result_error(s->code, s->text);
+		/* its details move to the result, which the caller clears */
+		result.error.details = s->final.details;
+		s->final.details = NULL;
 	} else {
 		memset(&result, 0, sizeof result);
 		result.response = s->response;

@@ -79,6 +79,40 @@ protobuf_c_error_add_detail(ProtobufCError *error,
 	error->details = detail;
 }
 
+int
+protobuf_c_error_copy_details(ProtobufCError *dst, const ProtobufCError *src)
+{
+	ProtobufCErrorDetail **tail = &dst->details;
+	const ProtobufCErrorDetail *d;
+
+	while (*tail != NULL)
+		tail = &(*tail)->next;
+	for (d = src->details; d != NULL; d = d->next) {
+		ProtobufCErrorDetail *n;
+		void *data;
+
+		if (d->key->copy == NULL)
+			continue;
+		data = d->key->copy(d->key, d->data);
+		if (data == NULL)
+			return -1;
+		n = malloc(sizeof(*n));
+		if (n == NULL) {
+			if (d->key->destroy != NULL)
+				d->key->destroy(d->key, data);
+			return -1;
+		}
+		n->key = d->key;
+		n->data = data;
+		n->next = NULL;
+		n->flags = 0;
+		n->reserved = NULL;
+		*tail = n;
+		tail = &n->next;
+	}
+	return 0;
+}
+
 void *
 protobuf_c_error_get_detail(const ProtobufCError *error,
 			    const ProtobufCErrorDetailKey *key)
@@ -118,7 +152,7 @@ tls_failure_to_string(const ProtobufCErrorDetailKey *key, const void *data,
 }
 
 const ProtobufCErrorDetailKey protobuf_c_grpc_tls_failure_key = {
-	"tls-failure", NULL, tls_failure_to_string, 0, NULL
+	"tls-failure", NULL, tls_failure_to_string, 0, NULL, NULL
 };
 
 /* ---- the detail of an I/O failure ---- */
@@ -157,7 +191,7 @@ io_failure_to_string(const ProtobufCErrorDetailKey *key, const void *data,
 }
 
 const ProtobufCErrorDetailKey protobuf_c_grpc_io_failure_key = {
-	"io-failure", NULL, io_failure_to_string, 0, NULL
+	"io-failure", NULL, io_failure_to_string, 0, NULL, NULL
 };
 
 void

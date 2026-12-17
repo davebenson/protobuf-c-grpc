@@ -403,7 +403,10 @@ A validator (protobuf-c-grpc-validator.h) can give a failure a status too, and t
 INVALID_ARGUMENT, the words, and a `BadRequest` with a `FieldViolation` for each rule that was broken (`field` is the
 path of the field, `description` the sentence, `reason` the rule, such as `string.min_len`).
 
-The sync client's errors do not carry details yet.
+The sync client's results carry them too: `result.error` of a call with one response (and of an
+upload), and the `error` that a pull stream gives (which stays the stream's until it is closed), have the status as a
+detail, copied from the call's own (`copy` of the detail's key; the details that cannot be copied, those of
+connection failures, are left out).
 
 **To improve**
 

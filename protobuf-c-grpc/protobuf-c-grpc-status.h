@@ -70,6 +70,10 @@ ProtobufCGrpcStatus *protobuf_c_grpc_status_new(int32_t code, const char *messag
 
 void protobuf_c_grpc_status_free(ProtobufCGrpcStatus *status);
 
+/** A copy of `status`, details and all (each detail is serialized and read again); NULL if out of
+ *  memory. To free with protobuf_c_grpc_status_free(). */
+ProtobufCGrpcStatus *protobuf_c_grpc_status_copy(const ProtobufCGrpcStatus *status);
+
 /** Add a detail: a copy of `message`, which stays the caller's; -1 if out of memory or the
  *  message cannot be serialized. */
 int protobuf_c_grpc_status_add_detail(ProtobufCGrpcStatus *status, const ProtobufCMessage *message);
@@ -164,7 +168,8 @@ char *protobuf_c_grpc_bin_header_encode(const uint8_t *data, size_t len);
 
 /**
  * A detail of a ProtobufCError (protobuf_c_error_add_detail()) that is a
- * ProtobufCGrpcStatus: the data is the status, which the error frees.
+ * ProtobufCGrpcStatus: the data is the status, which the error frees. It can be
+ * copied (protobuf_c_error_copy_details()).
  */
 extern const ProtobufCErrorDetailKey protobuf_c_grpc_status_key;
 

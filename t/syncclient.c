@@ -13,6 +13,11 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-synchronous.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-features.h"
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+#include "protobuf-c-grpc/protobuf-c-grpc-status.h"
+#include "protobuf-c-grpc/google/rpc/error_details.pb-c.h"
+#endif
 #include "greeter.svc.pb-c.h"
 #include "t/loopback.svc.pb-c.h"
 #include "loop-backend.h"
@@ -24,6 +29,43 @@ enum { M_SAY_HELLO, M_SAY_HELLO_MANY, M_COLLECT };
 #define N_CALLS 50
 
 /* ---- the service (on the server's thread) ---- */
+
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+/* an error with a status that has a BadRequest of one violation (field "name": `why`) */
+static void
+status_error(ProtobufCError *e, ProtobufCErrorCode code, const char *message, const char *why)
+{
+	Google__Rpc__BadRequest__FieldViolation fv = GOOGLE__RPC__BAD_REQUEST__FIELD_VIOLATION__INIT;
+	Google__Rpc__BadRequest__FieldViolation *fvs[1] = { &fv };
+	Google__Rpc__BadRequest br = GOOGLE__RPC__BAD_REQUEST__INIT;
+	ProtobufCGrpcStatus *st = protobuf_c_grpc_status_new(code, message);
+
+	test_assert(st != NULL);
+	fv.field = "name";
+	fv.description = (char *) why;
+	br.n_field_violations = 1;
+	br.field_violations = fvs;
+	test_assert(protobuf_c_grpc_status_add_detail(st, &br.base) == 0);
+	protobuf_c_error_init(e);
+	e->code = code;
+	e->message = message;
+	protobuf_c_error_add_detail(e, &protobuf_c_grpc_status_key, st);
+}
+
+/* does `e` have that status, with that BadRequest? */
+static void
+check_status(const ProtobufCError *e, ProtobufCErrorCode code, const char *message, const char *why)
+{
+	const ProtobufCGrpcStatus *st = protobuf_c_error_get_detail(e, &protobuf_c_grpc_status_key);
+	const Google__Rpc__BadRequest *br;
+
+	test_assert(st != NULL && st->code == code && strcmp(st->message, message) == 0);
+	br = protobuf_c_grpc_status_find_detail_bad_request(st);
+	test_assert(br != NULL && br->n_field_violations == 1);
+	test_assert(strcmp(br->field_violations[0]->field, "name") == 0);
+	test_assert(strcmp(br->field_violations[0]->description, why) == 0);
+}
+#endif
 
 /* calls of "park" are answered only as the server stops */
 #define MAX_PARKED 16
@@ -54,6 +96,16 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 		cl(NULL, &not_found, d);
 		return;
 	}
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	if (strcmp(req->name, "detail") == 0) {
+		ProtobufCError e;
+
+		status_error(&e, PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad name", "unary");
+		cl(NULL, &e, d);
+		protobuf_c_error_clear(&e);
+		return;
+	}
+#endif
 	snprintf(text, sizeof text, "Hello, %s!", req->name);
 	reply.message = text;
 	cl(&reply, NULL, d);
@@ -126,6 +178,19 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
 		feed_start(req->count, responses);
 		return;
 	}
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	if (strcmp(req->name, "detail") == 0) {
+		Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+		ProtobufCError e;
+
+		reply.message = "one";
+		protobuf_c_push_stream_message(responses, &reply.base);
+		status_error(&e, PROTOBUF_C_ERROR_UNAVAILABLE, "stream broke", "stream");
+		protobuf_c_push_stream_error(responses, &e);
+		protobuf_c_error_clear(&e);
+		return;
+	}
+#endif
 	if (strcmp(req->name, "fail") == 0) {
 		static const ProtobufCError broke =
 			PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_ABORTED,
@@ -161,12 +226,21 @@ collect_message(ProtobufCPushStream *st, const ProtobufCMessage *m)
 	c->n++;
 	c->bytes += (long) strlen(req->name);
 	if (strcmp(req->name, "reject") == 0 && !c->answered) {
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+		ProtobufCError no;
+
+		status_error(&no, PROTOBUF_C_ERROR_PERMISSION_DENIED, "not you", "upload");
+#else
 		static const ProtobufCError no =
 			PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_PERMISSION_DENIED,
 					      "not you");
+#endif
 
 		c->answered = 1;
 		c->cl(NULL, &no, c->d);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+		protobuf_c_error_clear(&no);
+#endif
 	}
 }
 
@@ -512,6 +586,16 @@ test_server_streaming(void)
 	test_assert(n == 500);
 	protobuf_c_pull_stream_close(s);
 
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	/* a failure with a status: the stream's error has it, until the stream is closed */
+	s = hello_many("detail", 0);
+	n = 0;
+	test_assert(read_some(s, 10, &n, &error) == PROTOBUF_C_PULL_ERROR);
+	test_assert(n == 1 && error.code == PROTOBUF_C_ERROR_UNAVAILABLE);
+	check_status(&error, PROTOBUF_C_ERROR_UNAVAILABLE, "stream broke", "stream");
+	protobuf_c_pull_stream_close(s);
+#endif
+
 	/* a failure after a response is not an end */
 	s = hello_many("fail", 0);
 	n = 0;
@@ -763,6 +847,10 @@ test_client_streaming(ProtobufCSyncSvc *dead_svc)
 		src.name = "reject";
 		r = collect_from(svc, &src, 1000000000);
 		test_assert(r.error.code == PROTOBUF_C_ERROR_PERMISSION_DENIED);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+		/* the server's status is in the result's error (a copy: it is ours to clear) */
+		check_status(&r.error, PROTOBUF_C_ERROR_PERMISSION_DENIED, "not you", "upload");
+#endif
 		test_assert(!src.ended && src.left > 0);
 		protobuf_c_sync_call_result_clear(svc, &r);
 	}
@@ -979,6 +1067,19 @@ main(void)
 	expect(svc, "a", PROTOBUF_C_ERROR_OK);
 	expect(svc, "b", PROTOBUF_C_ERROR_OK);
 	expect(svc, "nobody", PROTOBUF_C_ERROR_NOT_FOUND);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	{	/* an error with a status: the result's error has the status too */
+		ProtobufCSyncCallResult r = say(svc, "detail");
+
+		test_assert(r.error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT && r.response == NULL);
+		check_status(&r.error, PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad name", "unary");
+		protobuf_c_sync_call_result_clear(svc, &r);
+		/* and one without has none */
+		r = say(svc, "nobody");
+		test_assert(protobuf_c_error_get_detail(&r.error, &protobuf_c_grpc_status_key) == NULL);
+		protobuf_c_sync_call_result_clear(svc, &r);
+	}
+#endif
 	expect_timeout();
 	expect(svc, "c", PROTOBUF_C_ERROR_OK);
 	test_sync_headers();

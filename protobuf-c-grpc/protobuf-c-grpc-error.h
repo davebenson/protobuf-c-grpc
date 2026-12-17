@@ -79,6 +79,13 @@ struct ProtobufCErrorDetailKey {
 			  struct ProtobufCBuffer *out);
 	unsigned flags;			/**< none defined: 0 */
 	void *reserved;			/**< NULL */
+	/**
+	 * Optional: a copy of the data of a detail, to be released with `destroy` (NULL if there is no
+	 * memory). A detail whose key has none is not copied by protobuf_c_error_copy_details(), as
+	 * its data may not outlive the call (the details that the library makes of connection failures
+	 * are of that kind). (Added after the members above: leave it NULL.)
+	 */
+	void *(*copy)(const ProtobufCErrorDetailKey *key, const void *data);
 };
 
 /** One detail of an error. See protobuf_c_error_add_detail(). */
@@ -142,6 +149,17 @@ PROTOBUF_C__API
 void
 protobuf_c_error_add_detail(ProtobufCError *error,
 			    const ProtobufCErrorDetailKey *key, void *data);
+
+/**
+ * Add to `dst` a copy of each detail of `src` whose key can copy it (`copy`), after those
+ * that `dst` has, in the order `src` has them; `src` is not changed. For a caller that is given
+ * an error that is valid only during a call and wants to keep what it says. Returns 0, or -1 if
+ * memory ran out (what was copied stays: `dst` is cleared as usual). The details that cannot be
+ * copied are left out.
+ */
+PROTOBUF_C__API
+int
+protobuf_c_error_copy_details(ProtobufCError *dst, const ProtobufCError *src);
 
 /** The data of the newest detail of `error` with `key`, or NULL. */
 PROTOBUF_C__API
