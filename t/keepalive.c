@@ -331,6 +331,7 @@ test_limits(void)
 
 static ProtobufCGrpcServer *server;
 static ProtobufCGrpcClient *client;
+static ProtobufCGrpcObserver *cstats;
 static ProtobufCAsyncSvc *svc;
 static ProtobufCGrpcIoSystem *timer_io;
 static void *call_timer, *watchdog;
@@ -491,7 +492,11 @@ test_reconnect(void)
 	co.io = test_loop_new_io(loop);
 	co.keepalive_time_ms = 30;
 	co.keepalive_without_calls = true;
-	co.stats_factory = protobuf_c_grpc_stats_factory_small();	/* it counts connections */
+	/* it counts connections */
+	cstats = protobuf_c_grpc_stats_observer_new_client_small();
+	test_assert(cstats != NULL);
+	co.observers = &cstats;
+	co.n_observers = 1;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
 	svc = protobuf_c_grpc_client_get_service(client,
@@ -508,6 +513,7 @@ test_reconnect(void)
 	test_loop_run(loop);
 	test_assert(n_ok == N_CALLS && n_failed == 0);
 	test_assert(test_loop_close(loop) == 0);
+	protobuf_c_grpc_stats_observer_free(cstats);
 }
 
 int

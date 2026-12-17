@@ -2,9 +2,9 @@
  * Statistics of a server and of the client that calls it: unary,
  * server-streaming and client-streaming calls, a failing call, a call seen
  * pending from inside its handler, and calls that fail at once (a client
- * whose connection attempts fail). The server counts with a custom updater
- * that wraps the default one and notes every event it is told of; the client
- * uses the default factory and the client of nobody the small one.
+ * whose connection attempts fail). The server counts with a custom stats
+ * observer that wraps the default one and notes every event it is told of; the
+ * client uses the default observer and the client of nobody the small one.
  */
 #include "t/test-assert.h"
 #include <stdio.h>
@@ -30,11 +30,11 @@ static ProtobufCAsyncSvc *dead_svc;
 #define N_CALLS (7 + N_FAKE)	/* on the live client */
 #define DEAD_CALLS 2		/* on the client of nobody */
 
-/* ---- the server's updater: the default one, with a tally of the events ---- */
+/* ---- the server's stats observer: the default one, with a tally of the events ---- */
 
 typedef struct {
-	ProtobufCGrpcServerStatsUpdater base;		/* must be first */
-	ProtobufCGrpcServerStatsUpdater *inner;
+	ProtobufCGrpcObserver base;		/* must be first */
+	ProtobufCGrpcObserver *inner;
 	int n_start, n_input, n_output, n_end, n_service_added;
 	int n_opened, n_closed, n_failed_end, n_destroyed;
 	int n_duration;
@@ -44,147 +44,105 @@ typedef struct {
 
 static Tally *tally;
 
-static void *
-t_start(ProtobufCGrpcStatsUpdater *u, const ProtobufCSvcDescriptor *d,
-	unsigned index)
-{
-	Tally *t = (Tally *) u;
-	void *cookie;
-
-	test_assert(d == &example__greeter__svc_descriptor && index < 3);
-	t->n_start++;
-	cookie = t->inner->base.method_start(&t->inner->base, d, index);
-	t->last_cookie = cookie;
-	return cookie;
-}
-
 static void
-t_input(ProtobufCGrpcStatsUpdater *u, void *m)
+t_event(ProtobufCGrpcObserver *o, const ProtobufCGrpcEvent *ev)
 {
-	Tally *t = (Tally *) u;
+	Tally *t = (Tally *) o;
 
-	t->n_input++;
-	t->inner->base.method_input(&t->inner->base, m);
-}
-
-static void
-t_output(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	Tally *t = (Tally *) u;
-
-	t->n_output++;
-	t->inner->base.method_output(&t->inner->base, m);
-}
-
-static void
-t_end(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status)
-{
-	Tally *t = (Tally *) u;
-
-	t->n_end++;
-	if (status != PROTOBUF_C_ERROR_OK)
-		t->n_failed_end++;
-	t->inner->base.method_end(&t->inner->base, m, status);
+	switch (ev->kind) {
+	case PROTOBUF_C_GRPC_EVENT_CALL_STARTED:
+		test_assert(ev->service == &example__greeter__svc_descriptor && ev->method_index < 3);
+		t->n_start++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED:
+		t->n_input++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT:
+		t->n_output++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CALL_ENDED:
+		t->n_end++;
+		if (ev->status != PROTOBUF_C_ERROR_OK)
+			t->n_failed_end++;
+		t->n_duration++;
+		if (ev->duration_ns > t->longest_ns)
+			t->longest_ns = ev->duration_ns;
+		test_assert(ev->duration_ns < 30ull * 1000000000ull);	/* well under the watchdog */
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_OPENED:
+		t->n_opened++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_CLOSED:
+		t->n_closed++;
+		break;
+	default:
+		break;
+	}
+	t->inner->event(t->inner, ev);		/* the same state slot: it is the inner one's cookie */
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_STARTED)
+		t->last_cookie = *ev->state;
 }
 
 static int
-t_service_added(ProtobufCGrpcStatsUpdater *u, const ProtobufCSvcDescriptor *d)
+t_service_added(ProtobufCGrpcObserver *o, const ProtobufCSvcDescriptor *d)
 {
-	Tally *t = (Tally *) u;
+	Tally *t = (Tally *) o;
 
 	t->n_service_added++;
-	return t->inner->base.service_added(&t->inner->base, d);
+	return t->inner->service_added(t->inner, d);
 }
 
 static ProtobufCGrpcStats *
-t_get(ProtobufCGrpcStatsUpdater *u)
+t_get(ProtobufCGrpcObserver *o)
 {
-	Tally *t = (Tally *) u;
+	Tally *t = (Tally *) o;
 
-	return t->inner->base.get_stats(&t->inner->base);
+	return t->inner->get_stats(t->inner);
 }
 
 static void
-t_free_stats(ProtobufCGrpcStatsUpdater *u, ProtobufCGrpcStats *s)
+t_free_stats(ProtobufCGrpcObserver *o, ProtobufCGrpcStats *s)
 {
-	Tally *t = (Tally *) u;
+	Tally *t = (Tally *) o;
 
-	t->inner->base.free_stats(&t->inner->base, s);
+	t->inner->free_stats(t->inner, s);
 }
 
 static void
-t_destroy(ProtobufCGrpcStatsUpdater *u)
+t_destroy(ProtobufCGrpcObserver *o)
 {
-	Tally *t = (Tally *) u;
+	Tally *t = (Tally *) o;
 
-	t->inner->base.destroy(&t->inner->base);
-	t->n_destroyed++;		/* the Tally outlives the server */
+	protobuf_c_grpc_stats_observer_free(t->inner);
+	t->n_destroyed++;		/* the Tally outlives what it counts for */
 }
 
-static void
-t_opened(ProtobufCGrpcServerStatsUpdater *u)
+static int
+t_attached(ProtobufCGrpcObserver *o, int is_server, const char *target)
 {
-	Tally *t = (Tally *) u;
+	Tally *t = (Tally *) o;
 
-	t->n_opened++;
-	t->inner->connection_opened(t->inner);
+	return t->inner->attached(t->inner, is_server, target);
 }
 
-static void
-t_closed(ProtobufCGrpcServerStatsUpdater *u)
+static ProtobufCGrpcObserver *
+tally_new(void)
 {
-	Tally *t = (Tally *) u;
-
-	t->n_closed++;
-	t->inner->connection_closed(t->inner);
-}
-
-static void
-t_duration(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status, uint64_t ns)
-{
-	Tally *t = (Tally *) u;
-
-	(void) m; (void) status;
-	t->n_duration++;
-	if (ns > t->longest_ns)
-		t->longest_ns = ns;
-	test_assert(ns < 30ull * 1000000000ull);	/* well under the watchdog */
-}
-
-static ProtobufCGrpcClientStatsUpdater *
-tf_new_client(ProtobufCGrpcStatsUpdaterFactory *f)
-{
-	(void) f;
-	return NULL;			/* only for servers */
-}
-
-static ProtobufCGrpcServerStatsUpdater *
-tf_new_server(ProtobufCGrpcStatsUpdaterFactory *f)
-{
-	ProtobufCGrpcStatsUpdaterFactory *dflt = protobuf_c_grpc_stats_factory_default();
 	static Tally t;
-	(void) f;
 
-	t.inner = dflt->new_server(dflt);
+	t.inner = protobuf_c_grpc_stats_observer_new_server_default();
 	test_assert(t.inner != NULL);
-	t.base.base.method_start = t_start;
-	t.base.base.method_input = t_input;
-	t.base.base.method_output = t_output;
-	t.base.base.method_end = t_end;
-	t.base.base.service_added = t_service_added;
-	t.base.base.get_stats = t_get;
-	t.base.base.free_stats = t_free_stats;
-	t.base.base.destroy = t_destroy;
-	t.base.base.method_finished_duration = t_duration;
-	t.base.connection_opened = t_opened;
-	t.base.connection_closed = t_closed;
+	t.base.interest = t.inner->interest;
+	t.base.wants_duration = 1;
+	t.base.event = t_event;
+	t.base.service_added = t_service_added;
+	t.base.get_stats = t_get;
+	t.base.free_stats = t_free_stats;
+	t.base.destroy = t_destroy;
+	t.base.attached = t_attached;
 	tally = &t;
 	return &t.base;
 }
-
-static ProtobufCGrpcStatsUpdaterFactory tally_factory = {
-	"tally", tf_new_client, tf_new_server
-};
 
 /* ---- looking at the numbers ---- */
 
@@ -392,40 +350,59 @@ replies_to(ProtobufCAsyncSvcClosure fn, void *data)
 	return test_responses(&example__hello_reply__descriptor, fn, data);
 }
 
-/* ---- the stock updaters, driven by hand ---- */
+/* ---- the stock observers, driven by hand ---- */
 
 static void
-check_stock(ProtobufCGrpcStatsUpdaterFactory *f, bool methods, bool timed)
+fire(ProtobufCGrpcObserver *o, ProtobufCGrpcEventKind kind, void **state, ProtobufCErrorCode status,
+     uint64_t ns, int is_server)
 {
-	ProtobufCGrpcClientStatsUpdater *cu = f->new_client(f);
-	ProtobufCGrpcServerStatsUpdater *su = f->new_server(f);
-	ProtobufCGrpcStatsUpdater *u[2];
+	ProtobufCGrpcEvent ev;
+
+	memset(&ev, 0, sizeof ev);
+	ev.struct_size = sizeof ev;
+	ev.kind = kind;
+	ev.is_server = is_server;
+	ev.state = state;
+	ev.service = &example__greeter__svc_descriptor;
+	ev.method_index = 0;
+	ev.status = status;
+	ev.duration_ns = ns;
+	ev.message_bytes = ev.wire_bytes = 3;
+	test_assert(o->interest & PROTOBUF_C_GRPC_EVENT_BIT(kind));
+	o->event(o, &ev);
+}
+
+static void
+check_stock(ProtobufCGrpcObserver *(*new_server)(void), ProtobufCGrpcObserver *(*new_client)(void),
+	    bool methods, bool timed)
+{
+	ProtobufCGrpcObserver *o[2];
 	int i;
 
-	test_assert(cu != NULL && su != NULL);
-	u[0] = &cu->base;
-	u[1] = &su->base;
+	o[0] = new_client();
+	o[1] = new_server();
+	test_assert(o[0] != NULL && o[1] != NULL);
 	for (i = 0; i < 2; i++) {
 		ProtobufCGrpcStats *s;
-		void *a, *b;
+		void *a = NULL, *b = NULL;
 
-		test_assert((u[i]->method_finished_duration != NULL) == timed);
-		test_assert(u[i]->service_added(u[i], &example__greeter__svc_descriptor) == 0);
-		a = u[i]->method_start(u[i], &example__greeter__svc_descriptor, 0);
-		b = u[i]->method_start(u[i], &example__greeter__svc_descriptor, 0);
-		u[i]->method_input(u[i], a);
-		u[i]->method_output(u[i], a);
-		u[i]->method_end(u[i], a, PROTOBUF_C_ERROR_OK);
-		if (timed)
-			u[i]->method_finished_duration(u[i], a, PROTOBUF_C_ERROR_OK, 5000);
-		u[i]->method_end(u[i], b, PROTOBUF_C_ERROR_CANCELLED);
-		if (timed)
-			u[i]->method_finished_duration(u[i], b, PROTOBUF_C_ERROR_CANCELLED, 9000);
-		s = u[i]->get_stats(u[i]);
+		/* it is for one side only */
+		test_assert(o[i]->attached(o[i], i == 1, NULL) == 0);
+		test_assert(o[i]->attached(o[i], i == 0, NULL) == -1);
+		test_assert((o[i]->wants_duration != 0) == timed);
+		test_assert(o[i]->service_added(o[i], &example__greeter__svc_descriptor) == 0);
+		fire(o[i], PROTOBUF_C_GRPC_EVENT_CALL_STARTED, &a, 0, 0, i);
+		fire(o[i], PROTOBUF_C_GRPC_EVENT_CALL_STARTED, &b, 0, 0, i);
+		fire(o[i], PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED, &a, 0, 0, i);
+		fire(o[i], PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT, &a, 0, 0, i);
+		fire(o[i], PROTOBUF_C_GRPC_EVENT_CALL_ENDED, &a, PROTOBUF_C_ERROR_OK, 5000, i);
+		fire(o[i], PROTOBUF_C_GRPC_EVENT_CALL_ENDED, &b, PROTOBUF_C_ERROR_CANCELLED, 9000, i);
+		s = o[i]->get_stats(o[i]);
 		test_assert(s != NULL);
 		test_assert(s->is_server == (i == 1));
 		test_assert(s->has_timings == timed);
 		test_assert(s->completed == 2 && s->failed == 1 && s->pending == 0);
+		test_assert(s->inbound == 1 && s->outbound == 1);
 		test_assert(s->total_duration_ns == (timed ? 14000 : 0));
 		test_assert(s->max_duration_ns == (timed ? 9000 : 0));
 		if (methods) {
@@ -437,8 +414,8 @@ check_stock(ProtobufCGrpcStatsUpdaterFactory *f, bool methods, bool timed)
 		} else {
 			test_assert(s->n_methods == 0 && s->methods == NULL);
 		}
-		u[i]->free_stats(u[i], s);
-		u[i]->destroy(u[i]);
+		o[i]->free_stats(o[i], s);
+		protobuf_c_grpc_stats_observer_free(o[i]);
 	}
 }
 
@@ -496,7 +473,7 @@ check_everything(void *unused)
 	test_assert(cli->connections_opened == 1 && cli->connections_closed == 0);
 	test_assert(cli->connect_failures == 0 && srv->connect_failures == 0);
 
-	/* the custom updater was told of every event, and handed its cookies on */
+	/* the custom observer was told of every event, and handed its cookies on */
 	test_assert(tally->n_start == 7 && tally->n_end == 7 && tally->n_failed_end == 1);
 	test_assert(tally->n_input == 9 && tally->n_output == 8);
 	test_assert(tally->n_service_added == 1);
@@ -667,13 +644,18 @@ main(void)
 	ProtobufCAsyncSvc *svc;
 	unsigned port = test_free_port(), dead_port = test_free_port();
 	ProtobufCGrpcStats *st;
+	ProtobufCGrpcObserver *tally_obs, *client_obs, *dead_obs;
 	size_t i;
 	int k;
 
-	check_stock(protobuf_c_grpc_stats_factory_default(), true, false);
-	check_stock(protobuf_c_grpc_stats_factory_default_timed(), true, true);
-	check_stock(protobuf_c_grpc_stats_factory_small(), false, false);
-	check_stock(protobuf_c_grpc_stats_factory_small_timed(), false, true);
+	check_stock(protobuf_c_grpc_stats_observer_new_server_default,
+		    protobuf_c_grpc_stats_observer_new_client_default, true, false);
+	check_stock(protobuf_c_grpc_stats_observer_new_server_default_timed,
+		    protobuf_c_grpc_stats_observer_new_client_default_timed, true, true);
+	check_stock(protobuf_c_grpc_stats_observer_new_server_small,
+		    protobuf_c_grpc_stats_observer_new_client_small, false, false);
+	check_stock(protobuf_c_grpc_stats_observer_new_server_small_timed,
+		    protobuf_c_grpc_stats_observer_new_client_small_timed, false, true);
 
 	services[0] = &greeter.base;
 	loop = test_loop_new();
@@ -688,7 +670,9 @@ main(void)
 	so.services = services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
-	so.stats_factory = &tally_factory;
+	tally_obs = tally_new();
+	so.observers = &tally_obs;
+	so.n_observers = 1;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
@@ -705,7 +689,10 @@ main(void)
 	co.port = port;
 	co.io = test_loop_new_io(loop);
 	co.on_call_done = on_done;
-	co.stats_factory = protobuf_c_grpc_stats_factory_default_timed();
+	client_obs = protobuf_c_grpc_stats_observer_new_client_default_timed();
+	test_assert(client_obs != NULL);
+	co.observers = &client_obs;
+	co.n_observers = 1;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
 	/* a client lists nothing until it has handed out a service */
@@ -762,7 +749,10 @@ main(void)
 	dco.io = test_loop_new_io(loop);
 	dco.on_call_done = on_dead_done;
 	dco.initial_backoff_ms = 500;
-	dco.stats_factory = protobuf_c_grpc_stats_factory_small_timed();
+	dead_obs = protobuf_c_grpc_stats_observer_new_client_small_timed();
+	test_assert(dead_obs != NULL);
+	dco.observers = &dead_obs;
+	dco.n_observers = 1;
 	dead_client = protobuf_c_grpc_client_new(&dco);
 	test_assert(dead_client != NULL);
 	dead_svc = protobuf_c_grpc_client_get_service(dead_client,
@@ -773,7 +763,11 @@ main(void)
 
 	test_loop_run(loop);
 	test_assert(finished);
-	test_assert(tally->n_destroyed == 1);	/* the server freed its updater */
+	test_assert(tally->n_destroyed == 0);	/* the library does not free what is not its own */
+	protobuf_c_grpc_stats_observer_free(tally_obs);
+	test_assert(tally->n_destroyed == 1);
+	protobuf_c_grpc_stats_observer_free(client_obs);
+	protobuf_c_grpc_stats_observer_free(dead_obs);
 	printf("stats: ok\n");
 	return test_loop_close(loop) != 0;
 }

@@ -8,7 +8,7 @@
  *     ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
  *     po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;
  *     ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(&po);
- *     ... so.stats_factory = protobuf_c_grpc_prometheus_factory(prom); ...
+ *     ... so.observers = { protobuf_c_grpc_prometheus_observer_new_server(prom) }; ...
  *
  *     ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
  *     co.host = "collector.example.com";  co.io = io;     // port 4317 if 0

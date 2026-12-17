@@ -85,17 +85,22 @@ connections that servers and clients make: you made the others.
 
 ## Statistics are observers
 
-The updaters of `protobuf-c-grpc-stats.h` are unchanged, and now they are
-observers: the server or client makes one from each factory of `stats_factories`
-(or the one `stats_factory`) and tells it of everything. The first one answers
-`protobuf_c_grpc_server_get_stats()`. Statistics are opt-in: with no factory,
-nothing is counted, there is no observer for the calls, and `get_stats()` returns
-NULL. You can count in several ways at once, without one wrapping another:
+The statistics of `protobuf-c-grpc-stats.h` are *stats observers*: observers that also
+keep counts and hand out snapshots (they have `get_stats`). You make one before
+the server or client, give it in `observers` like any other, and free it after the
+server or client:
 
-    ProtobufCGrpcStatsUpdaterFactory *f[2] = {
-        protobuf_c_grpc_stats_factory_default_timed(),      /* get_stats() */
-        protobuf_c_grpc_prometheus_factory(prom) };
-    so.stats_factories = f;  so.n_stats_factories = 2;
+    ProtobufCGrpcObserver *stats = protobuf_c_grpc_stats_observer_new_server_default_timed();
+    ProtobufCGrpcObserver *obs[2] = { stats,          /* the first one that keeps statistics
+                                                          answers get_stats() */
+                                      protobuf_c_grpc_prometheus_observer_new_server(prom) };
+    so.observers = obs;  so.n_observers = 2;
+
+Statistics are opt-in: with no stats observer, nothing is counted, there is no
+observer for the calls, and `get_stats()` returns NULL. You can count in several ways
+at once, without one wrapping another. An observer's `attached` function, if it has
+one, is told which end it is given to, and a stats observer made for servers refuses a
+client (the server or client is then not made).
 
 ## Tracing
 
@@ -155,7 +160,7 @@ In-process unary calls through the sans-I/O connections, 50000 per run, best of
 | | ns a call |
 |---|---|
 | no observers, no statistics (the default) | 2710 |
-| with the default statistics (`stats_factory`) | 2750 |
+| with the default statistics (a stats observer) | 2750 |
 | a log at ERROR | 2735 |
 | before this existed (statistics always on) | 2705 |
 

@@ -143,7 +143,7 @@ how people will first meet it.
 
 - [x] Events, observers and a log (`protobuf-c-grpc-events.h`,
   `protobuf-c-grpc-log.h`, `EVENTS.md`), with the statistics as observers, and
-  opt-in (no `stats_factory`: nothing is counted).
+  opt-in (no stats observer: nothing is counted).
 - [ ] Logging, more: a syslog/journald sink; a TLS handshake event (version,
   cipher, ALPN, peer name); the peer's address in the events (the I/O systems
   need to give it); a sampling or rate limit for the logs of busy servers;
@@ -172,8 +172,8 @@ how people will first meet it.
   need a load balancer.
 - [ ] Prometheus, more: TLS and Basic auth for the endpoint; keep-alive
   connections and gzip in the endpoint; in-flight gauges; exemplars (trace ids,
-  with Tracing); the message sizes in the stock snapshots too (the stats
-  updater has the hooks; `ProtobufCGrpcStats` has no bytes yet).
+  with Tracing); the message sizes in the stock snapshots too (the events
+  have them; `ProtobufCGrpcStats` has no bytes yet).
 - [x] **Tracing** as a log of chosen calls: `get_optional_tracer` (server and
   client options) is asked for every call, with its request headers, which
   observer is to hear of it and of nothing else (`EVENTS.md`); `call_headers`

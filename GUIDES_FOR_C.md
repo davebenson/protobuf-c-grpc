@@ -28,7 +28,7 @@ was found by reading it and has not been tested.
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
 | [Metadata](#metadata) | Supported (headers and trailers, both ends) |
-| [OpenTelemetry Metrics](#opentelemetry-metrics) | By writing a stats updater |
+| [OpenTelemetry Metrics](#opentelemetry-metrics) | By writing a stats observer |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
 | [Request Hedging](#request-hedging) | Missing |
@@ -665,16 +665,14 @@ should be designed together.
 
 [Guide](https://grpc.io/docs/guides/opentelemetry-metrics/)
 
-There is no OpenTelemetry plugin. You can write a *stats updater*
+There is no OpenTelemetry plugin. You can write an *observer*
 ([METRICS.md](METRICS.md)) that records into your OpenTelemetry meter: it is
 told when each call starts, sends or receives a message, and ends, with status
 and duration. That covers the call-started counters and duration histograms.
 
 **To improve**
 
-* Message sizes in bytes, which the standard instruments want and the updater is
-  not given.
-* An optional library implementing an updater with the standard instrument
+* An optional library implementing an observer with the standard instrument
   names (`grpc.client.attempt.duration` and so on).
 * Tracing needs [metadata](#metadata), to carry the trace context.
 

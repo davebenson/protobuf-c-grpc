@@ -333,7 +333,7 @@ check_calls(void)
 		    r->wire_bytes == 5);
 	/* the per-call pointers of the observer lived from start to end */
 	test_assert(state_ended_bad == 0 && state_ended_ok >= 8);
-	/* the statistics, now observers too, still count (the first of two factories answers) */
+	/* the statistics are observers too, and count (the first of two answers) */
 	{
 		ProtobufCGrpcStats *st = protobuf_c_grpc_server_get_stats(server);
 
@@ -572,28 +572,40 @@ test_limits_and_format(void)
 		ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(&so);
 
 		test_assert(s != NULL);
-		/* and without a stats factory there are none to ask */
+		/* and without a stats observer there are none to ask */
 		test_assert(protobuf_c_grpc_server_get_stats(s) == NULL);
 		protobuf_c_grpc_server_free_stats(s, NULL);
 		protobuf_c_grpc_server_free(s);
 	}
-	/* a stats factory takes one of the places */
+	/* a stats observer takes one of the places, as any other does */
 	{
-		ProtobufCGrpcStatsUpdaterFactory *f = protobuf_c_grpc_stats_factory_small();
+		ProtobufCGrpcObserver *st_obs = protobuf_c_grpc_stats_observer_new_server_small();
+		ProtobufCGrpcObserver *cl_obs = protobuf_c_grpc_stats_observer_new_client_small();
+		ProtobufCGrpcServer *s;
+		ProtobufCGrpcStats *st;
 
-		so.stats_factory = f;
+		test_assert(st_obs != NULL && cl_obs != NULL);
+		many[PROTOBUF_C_GRPC_MAX_OBSERVERS] = st_obs;
+		so.observers = many;
+		so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS + 1;
 		test_assert(protobuf_c_grpc_server_new(&so) == NULL);
-		so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS - 1;
-		{
-			ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(&so);
-			ProtobufCGrpcStats *st;
-
-			test_assert(s != NULL);
-			st = protobuf_c_grpc_server_get_stats(s);
-			test_assert(st != NULL);
-			protobuf_c_grpc_server_free_stats(s, st);
-			protobuf_c_grpc_server_free(s);
-		}
+		many[PROTOBUF_C_GRPC_MAX_OBSERVERS - 1] = st_obs;
+		so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS;
+		s = protobuf_c_grpc_server_new(&so);
+		test_assert(s != NULL);
+		st = protobuf_c_grpc_server_get_stats(s);
+		test_assert(st != NULL && st->is_server);
+		protobuf_c_grpc_server_free_stats(s, st);
+		protobuf_c_grpc_server_free(s);
+		/* one that was made for clients is refused by a server */
+		many[PROTOBUF_C_GRPC_MAX_OBSERVERS - 1] = cl_obs;
+		test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+		/* and the observer is good for what is left, after its server is gone */
+		st = protobuf_c_grpc_stats_observer_get_stats(st_obs);
+		test_assert(st != NULL);
+		protobuf_c_grpc_stats_observer_free_stats(st_obs, st);
+		protobuf_c_grpc_stats_observer_free(st_obs);
+		protobuf_c_grpc_stats_observer_free(cl_obs);
 	}
 	/* formatting: the length that it needs, as snprintf; JSON escapes */
 	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
@@ -616,8 +628,8 @@ main(void)
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	ProtobufCGrpcLogOptions lo = PROTOBUF_C_GRPC_LOG_OPTIONS_INIT;
-	ProtobufCGrpcObserver *server_obs[4], *client_obs[1];
-	ProtobufCGrpcStatsUpdaterFactory *factories[2];
+	ProtobufCGrpcObserver *server_obs[6], *client_obs[1];
+	ProtobufCGrpcObserver *stats_a, *stats_b;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	TestUp *up;
 	int i;
@@ -643,20 +655,21 @@ main(void)
 	loop = test_loop_new();
 	port = test_free_port();
 	port2 = test_free_port();
-	server_obs[0] = &recorder;
-	server_obs[1] = text_sink;
-	server_obs[2] = json_sink;
-	server_obs[3] = &warn_only;
-	factories[0] = protobuf_c_grpc_stats_factory_default_timed();
-	factories[1] = protobuf_c_grpc_stats_factory_small();
+	stats_a = protobuf_c_grpc_stats_observer_new_server_default_timed();
+	stats_b = protobuf_c_grpc_stats_observer_new_server_small();
+	test_assert(stats_a != NULL && stats_b != NULL);
+	server_obs[0] = stats_a;		/* the first that keeps statistics answers get_stats() */
+	server_obs[1] = stats_b;
+	server_obs[2] = &recorder;
+	server_obs[3] = text_sink;
+	server_obs[4] = json_sink;
+	server_obs[5] = &warn_only;
 	so.services = services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.max_message_size = 1000;
-	so.stats_factories = factories;
-	so.n_stats_factories = 2;
 	so.observers = server_obs;
-	so.n_observers = 4;
+	so.n_observers = 6;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
@@ -750,6 +763,8 @@ main(void)
 		fputs(text_log, stdout);
 		fputs(json_log, stdout);
 	}
+	protobuf_c_grpc_stats_observer_free(stats_a);
+	protobuf_c_grpc_stats_observer_free(stats_b);
 	protobuf_c_grpc_log_observer_free(text_sink);
 	protobuf_c_grpc_log_observer_free(json_sink);
 	puts("log: ok");

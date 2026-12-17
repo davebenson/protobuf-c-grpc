@@ -113,6 +113,7 @@ static TestLoop *loop;
 static ProtobufCGrpcPrometheus *prom;
 static ProtobufCGrpcServer *server;
 static ProtobufCGrpcClient *client;
+static ProtobufCGrpcObserver *sobs, *cobs;
 static ProtobufCGrpcPrometheusEndpoint *endpoint;
 static ProtobufCGrpcIoSystem *io;		/* the endpoint's and the raw client's */
 static ProtobufCGrpcIoSystem *tio;		/* timers */
@@ -514,7 +515,10 @@ run_scenario(unsigned styles)
 	so.services = services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
-	so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+	sobs = protobuf_c_grpc_prometheus_observer_new_server(prom);
+	test_assert(sobs != NULL);
+	so.observers = &sobs;
+	so.n_observers = 1;
 #ifdef PROM_TEST_ZLIB
 	{
 		static const ProtobufCGrpcCompressor *const list[] = { &protobuf_c_grpc_zlib_gzip };
@@ -533,7 +537,10 @@ run_scenario(unsigned styles)
 	co.host = "127.0.0.1";
 	co.port = port;
 	co.io = test_loop_new_io(loop);
-	co.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+	cobs = protobuf_c_grpc_prometheus_observer_new_client(prom);
+	test_assert(cobs != NULL);
+	co.observers = &cobs;
+	co.n_observers = 1;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
 
@@ -549,6 +556,8 @@ run_scenario(unsigned styles)
 	issue_calls(protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor));
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
+	protobuf_c_grpc_stats_observer_free(sobs);
+	protobuf_c_grpc_stats_observer_free(cobs);
 	protobuf_c_grpc_prometheus_free(prom);
 	test_assert(phase == 5);
 }

@@ -2,10 +2,12 @@
 
 A server or client counts its calls and connections, and hands out a snapshot
 on request, if it is asked to: statistics are opt-in (they cost a little for
-every call, and a program that does not read them should not pay), by giving the
-`stats_factory` of the options:
+every call, and a program that does not read them should not pay), by giving a
+stats observer in the `observers` of the options, which you make before the server
+(or client) and free after it:
 
-    so.stats_factory = protobuf_c_grpc_stats_factory_default();   /* a client's options too */
+    ProtobufCGrpcObserver *stats = protobuf_c_grpc_stats_observer_new_server_default();
+    so.observers = &stats;  so.n_observers = 1;     /* ..._new_client_default() for a client */
 
 Without one, nothing is counted and `protobuf_c_grpc_server_get_stats()` returns
 NULL.
@@ -62,43 +64,41 @@ fails at once. Snapshots list the methods that have had a call, and leave out th
 others (which would be all zeros); a client adds up all the handles of a
 service and all its connections.
 
-## Stats updaters
+## Stats observers
 
-(Updaters are observers of events now, and a server or client can have several
-(`stats_factories`): see [EVENTS.md](EVENTS.md).)
+The counting is done by an observer of events ([EVENTS.md](EVENTS.md)) that also
+has `get_stats` and `free_stats` (`ProtobufCGrpcObserver`, in
+`protobuf-c-grpc-events.h`): it is told when each call starts, sends or receives a
+message (with its bytes, and its bytes on the wire if it was compressed) and ends,
+and when connections open and close (a client's connection attempts fail); the
+cookie of a call is the pointer in the event's `state`. The observers are for one
+side (`_new_server_` or `_new_client_`: a server or client refuses one that is for the
+other, in `attached`) and for one server or client. They only increment counters. Of
+those that come with the library, `protobuf_c_grpc_stats_observer_new_server_default()`
+keeps totals and a breakdown per method; `..._small()` keeps the totals only
+(`n_methods` is then 0), a few numbers instead of a table; and `_timed` ones also
+measure durations. Write an observer of your own, with `get_stats` if you want
+`protobuf_c_grpc_server_get_stats()` to ask it, to feed a metrics system as things
+happen: its `attached` function is told the target of a client
+(`dns:///host:port`), for a label.
 
-The counting is done by a plugin, defined in `protobuf-c-grpc-stats.h`, a
-*stats updater* that the server or client makes with the `stats_factory` of its
-options and then tells what happens: `method_start` (which returns a cookie
-for the other calls), `method_input`, `method_output`, `method_end`,
-`service_added`, `get_stats` and, optionally, the size of each message
-(`method_input_size`, `method_output_size`: the message's bytes, and its bytes on
-the wire if it was compressed) and, for the two kinds of updater, which are
-different structs so that neither carries what only the other needs, the
-connection events (`connection_opened`, `connection_closed`, and for a client
-`connect_failed`). They only increment counters. Of the factories that come with
-the library, `protobuf_c_grpc_stats_factory_default()` keeps totals and a
-breakdown per method; `protobuf_c_grpc_stats_factory_small()` keeps the
-totals only (`n_methods` is then 0), a few numbers instead of a table. Write a
-factory of your own to feed a metrics system as things happen. A factory may
-also set `new_client_target`, which a client calls instead of `new_client`,
-telling its target (`dns:///host:port`), for a label.
+A stats observer is yours: free it with `protobuf_c_grpc_stats_observer_free()` after
+the server or client, and a snapshot from `protobuf_c_grpc_stats_observer_get_stats()`
+is still good then.
 
 ## Timing
 
-Timing is optional too. An updater that sets `method_finished_duration` gets
-each call's duration in nanoseconds, after `method_end`; the library reads the
-clock only for updaters that do. Of the stock factories,
-`protobuf_c_grpc_stats_factory_default_timed()` and
-`protobuf_c_grpc_stats_factory_small_timed()` do (the others do not, and cost
-no clock reads): their snapshots have `has_timings` set, and the total and
-longest duration of all calls and of every method (`total_duration_ns` with
+Timing is optional too. An observer that sets `wants_duration` gets each call's
+duration in nanoseconds in its `call_ended` event; the library reads the clock only
+if some observer does. Of the stock observers, the `_timed` ones do (the others
+do not, and cost no clock reads): their snapshots have `has_timings` set, and the
+total and longest duration of all calls and of every method (`total_duration_ns` with
 `completed` gives the mean). A logger should print the durations only when
 `has_timings` is true, as they are 0 otherwise.
 
 ## Threads
 
-Updaters run on the loop thread, like everything else in the library, and have
+Stats observers run on the loop thread, like everything else in the library, and have
 no locking: ask for snapshots on that thread too (post to it from another
 thread, with the I/O system's `post`). Clients and servers made only with the
 sans-I/O API's connections (`protobuf_c_grpc_conn_client_new()`) have no
@@ -114,7 +114,8 @@ uses, so that its dashboards and alerts work, and can serve them to Prometheus.
     ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(NULL);
 
     ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
-    so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+    ProtobufCGrpcObserver *metrics = protobuf_c_grpc_prometheus_observer_new_server(prom);
+    so.observers = &metrics;  so.n_observers = 1;
     /* ... the same for a client's options, if you want its calls too ... */
 
     /* on the loop of the server (its `io`): GET http://127.0.0.1:9100/metrics */

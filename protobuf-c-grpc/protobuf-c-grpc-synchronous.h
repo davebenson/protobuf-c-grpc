@@ -63,7 +63,9 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	void *user_data;
 	ProtobufCGrpcCallCredentials *credentials;
 	bool allow_insecure_credentials;
-	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
+	/** Observers of events and statistics: as for ProtobufCGrpcClientOptions. */
+	ProtobufCGrpcObserver *const *observers;
+	size_t n_observers;
 	uint64_t keepalive_time_ms;
 	uint64_t keepalive_timeout_ms;
 	bool keepalive_without_calls;

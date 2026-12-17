@@ -173,9 +173,7 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 		else
 			snprintf(text, sizeof text, "dns:///%s:%u", o.host, o.port);
 	}
-	if (protobuf_c_grpc__obs_init(&c->obs, false, o.stats_factory, o.stats_factories,
-				      o.n_stats_factories, o.observers, o.n_observers,
-				      text) != 0) {
+	if (protobuf_c_grpc__obs_init(&c->obs, false, o.observers, o.n_observers, text) != 0) {
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);
 		free(c);

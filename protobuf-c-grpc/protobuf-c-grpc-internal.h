@@ -174,7 +174,6 @@ struct ProtobufCGrpcObservers {
 	int wants_duration;
 	unsigned n;
 	ProtobufCGrpcObserver *obs[MAX_OBSERVERS];
-	unsigned char owned[MAX_OBSERVERS];	/* made here: destroyed with the set */
 	unsigned char kind_min_level[PROTOBUF_C_GRPC_EVENT_N_KINDS];	/* of those that want it */
 	unsigned char kind_n[PROTOBUF_C_GRPC_EVENT_N_KINDS];
 	unsigned char kind_idx[PROTOBUF_C_GRPC_EVENT_N_KINDS][MAX_OBSERVERS];
@@ -182,7 +181,7 @@ struct ProtobufCGrpcObservers {
 	ProtobufCGrpcGetTracerFn get_tracer;	/* whether to trace a call */
 	void (*release_tracer)(void *, ProtobufCGrpcObserver *);
 	void *tracer_data;
-	ProtobufCGrpcStatsUpdater *stats;	/* the first updater, which answers get_stats(); or NULL */
+	ProtobufCGrpcObserver *stats;	/* the first observer that has get_stats, which answers it; or NULL */
 };
 
 /* Is some observer interested in events of this kind? (The test at every
@@ -194,17 +193,12 @@ struct ProtobufCGrpcObservers {
 #define OBS_WANTS_AT(set, kind, level) \
 	(OBS_WANTS(set, kind) && (unsigned) (level) >= (set)->kind_min_level[kind])
 
-/* For a server (is_server) or a client: an updater from each factory (`factories`,
- * else `factory`, else the default), then the program's `observers`.
- * `client_target` is told to factories that want it. Returns 0, or -1 (too many,
- * or out of memory; nothing is kept). */
+/* For a server (is_server) or a client: the program's `observers`, each told it is attached
+ * (`client_target` is a client's). Returns 0, or -1 (too many, or one refused; nothing is kept). */
 int protobuf_c_grpc__obs_init(ProtobufCGrpcObservers *set, bool is_server,
-			       ProtobufCGrpcStatsUpdaterFactory *factory,
-			       ProtobufCGrpcStatsUpdaterFactory *const *factories,
-			       size_t n_factories,
 			       ProtobufCGrpcObserver *const *observers, size_t n_observers,
 			       const char *client_target);
-/* Destroys the observers that were made by obs_init (the updaters). */
+/* Forgets the observers, which are not the set's to free. */
 void protobuf_c_grpc__obs_free(ProtobufCGrpcObservers *set);
 /* The validators that a server or client's factory makes for the methods of a
  * service (protobuf-c-grpc-validator.h), by method index; NULL for none. */

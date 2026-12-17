@@ -8,13 +8,17 @@
  *     ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(NULL);
  *
  *     ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
- *     so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+ *     ProtobufCGrpcObserver *observers[] = { protobuf_c_grpc_prometheus_observer_new_server(prom) };
+ *     so.observers = observers;
+ *     so.n_observers = 1;
  *     ...
  *     // on the loop that the server runs on, the same I/O system:
  *     protobuf_c_grpc_prometheus_listen(prom, io, "127.0.0.1", 9100, NULL);
  *
- * The registry `prom` must outlive every server and client that has its
- * factory. Servers and clients that share it add up (a server's calls are
+ * The registry `prom` must outlive every server and client that has one of its
+ * observers, and the observers (which are yours to free, with
+ * protobuf_c_grpc_stats_observer_free(), after the server or client) must outlive
+ * those. Servers and clients that share it add up (a server's calls are
  * "grpc_server_*", a client's "grpc_client_*"). The ordinary snapshots
  * (protobuf_c_grpc_server_get_stats() and the like) go on working, with
  * timings.
@@ -32,7 +36,7 @@
 extern "C" {
 #endif
 
-/** The counters of all the servers and clients that were given its factory. */
+/** The counters of all the servers and clients that were given its observers. */
 typedef struct ProtobufCGrpcPrometheus ProtobufCGrpcPrometheus;
 
 /**
@@ -104,11 +108,16 @@ ProtobufCGrpcPrometheus *protobuf_c_grpc_prometheus_new(
 void protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *prom);
 
 /**
- * The `stats_factory` for the options of a server or a client. It wraps the
- * default factory with timings, so the usual statistics are also kept. The
- * factory belongs to the registry.
+ * An observer that counts into the registry, for the options of one server or one
+ * client (`observers`); NULL if memory is short. It is a stats observer too: it wraps a
+ * "default" timed one, so the usual statistics are also kept, and
+ * protobuf_c_grpc_server_get_stats() and the like answer from it (as the first observer
+ * that keeps statistics, which is the one they ask). A server or client that is not the kind
+ * it was made for refuses it.
  */
-ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_prometheus_factory(
+ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_new_server(
+	ProtobufCGrpcPrometheus *prom);
+ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_new_client(
 	ProtobufCGrpcPrometheus *prom);
 
 /**

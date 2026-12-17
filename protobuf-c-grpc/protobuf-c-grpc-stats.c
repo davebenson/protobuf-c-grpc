@@ -1,8 +1,7 @@
 /*
- * The stock stats updaters: "default" (totals and every method) and "small"
- * (totals only), each in a flavour for servers and one for clients. The two
- * flavours are different structs, so that neither carries what only the
- * other needs.
+ * The stock stats observers: "default" (totals and every method) and "small"
+ * (totals only), each timed or not, for a server or for a client. One struct
+ * serves all eight: what only a server or only a client counts costs a number.
  *
  * Everything runs on the loop thread: plain integers, no locks.
  */
@@ -18,7 +17,7 @@
 
 typedef struct {
 	uint64_t started, completed, failed, inbound, outbound;
-	uint64_t total_ns, max_ns;	/* only for the timed updaters */
+	uint64_t total_ns, max_ns;	/* only for the timed observers */
 } Counters;
 
 static void
@@ -51,7 +50,7 @@ fill_totals(ProtobufCGrpcStats *s, const Counters *c, bool timed)
 	s->outbound = c->outbound;
 }
 
-/* The per-method counters of the "default" updaters. A call's cookie is a
+/* The per-method counters of the "default" observers. A call's cookie is a
  * pointer to its method's Counters; the arrays do not move once made. */
 typedef struct {
 	const ProtobufCSvcDescriptor *descriptor;
@@ -211,8 +210,108 @@ table_snapshot(const MethodTable *t, ProtobufCGrpcStats *s)
 	return 0;
 }
 
+/* ---- the observers ---- */
+
+typedef struct {
+	ProtobufCGrpcObserver base;	/* must be first */
+	bool is_server;
+	bool timed;
+	bool per_method;		/* "default": a table of the methods */
+	Counters total;
+	uint64_t opened, closed, connect_failures;
+	MethodTable table;
+} StockStats;
+
+/* The cookie of a call, kept in the event's state, is the Counters of its method (or
+ * NULL: "small", or out of memory: then only the totals count). */
 static void
-stats_free(ProtobufCGrpcStatsUpdater *self, ProtobufCGrpcStats *s)
+stats_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	StockStats *s = (StockStats *) self;
+	Counters *m = ev->state != NULL ? *ev->state : NULL;
+
+	switch (ev->kind) {
+	case PROTOBUF_C_GRPC_EVENT_CALL_STARTED:
+		s->total.started++;
+		if (s->per_method) {
+			m = table_method(&s->table, ev->service, ev->method_index);
+			if (m != NULL)
+				m->started++;
+			*ev->state = m;
+		}
+		break;
+	case PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED:
+		s->total.inbound++;
+		if (m != NULL)
+			m->inbound++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT:
+		s->total.outbound++;
+		if (m != NULL)
+			m->outbound++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CALL_ENDED:
+		counters_end(&s->total, (int) ev->status);
+		if (m != NULL)
+			counters_end(m, (int) ev->status);
+		if (s->timed) {
+			counters_duration(&s->total, ev->duration_ns);
+			if (m != NULL)
+				counters_duration(m, ev->duration_ns);
+		}
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_OPENED:
+		s->opened++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_CLOSED:
+		s->closed++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED:
+		s->connect_failures++;
+		break;
+	default:
+		break;
+	}
+}
+
+static int
+stats_service_added(ProtobufCGrpcObserver *self, const ProtobufCSvcDescriptor *d)
+{
+	StockStats *s = (StockStats *) self;
+
+	return !s->per_method || table_find(&s->table, d, true) != NULL ? 0 : -1;
+}
+
+/* only for the side that it was made for */
+static int
+stats_attached(ProtobufCGrpcObserver *self, int is_server, const char *target)
+{
+	(void) target;
+	return (!is_server) == (!((StockStats *) self)->is_server) ? 0 : -1;
+}
+
+static ProtobufCGrpcStats *
+stats_get(ProtobufCGrpcObserver *self)
+{
+	StockStats *d = (StockStats *) self;
+	ProtobufCGrpcStats *s = calloc(1, sizeof(*s));
+
+	if (s == NULL)
+		return NULL;
+	fill_totals(s, &d->total, d->timed);
+	s->is_server = d->is_server;
+	s->connections_opened = d->opened;
+	s->connections_closed = d->closed;
+	s->connect_failures = d->connect_failures;
+	if (d->per_method && table_snapshot(&d->table, s) != 0) {
+		free(s);
+		return NULL;
+	}
+	return s;
+}
+
+static void
+stats_free(ProtobufCGrpcObserver *self, ProtobufCGrpcStats *s)
 {
 	(void) self;
 	if (s != NULL) {
@@ -221,522 +320,71 @@ stats_free(ProtobufCGrpcStatsUpdater *self, ProtobufCGrpcStats *s)
 	}
 }
 
-/* ---- "default" ---- */
-
-typedef struct {
-	ProtobufCGrpcServerStatsUpdater base;	/* must be first */
-	bool timed;
-	Counters total;
-	uint64_t opened, closed;
-	MethodTable table;
-} DefaultServer;
-
-typedef struct {
-	ProtobufCGrpcClientStatsUpdater base;	/* must be first */
-	bool timed;
-	Counters total;
-	uint64_t opened, closed, connect_failures;
-	MethodTable table;
-} DefaultClient;
-
-/* A call begins: the same for both flavours, which hand over their totals
- * and tables. */
-static void *
-default_start(Counters *total, MethodTable *table,
-	      const ProtobufCSvcDescriptor *d, unsigned index)
-{
-	Counters *m = table_method(table, d, index);
-
-	total->started++;
-	if (m != NULL)
-		m->started++;
-	return m;
-}
-
-static void *
-dserver_start(ProtobufCGrpcStatsUpdater *u, const ProtobufCSvcDescriptor *d,
-	      unsigned index)
-{
-	DefaultServer *s = (DefaultServer *) u;
-
-	return default_start(&s->total, &s->table, d, index);
-}
-
-static void *
-dclient_start(ProtobufCGrpcStatsUpdater *u, const ProtobufCSvcDescriptor *d,
-	      unsigned index)
-{
-	DefaultClient *c = (DefaultClient *) u;
-
-	return default_start(&c->total, &c->table, d, index);
-}
-
 static void
-dserver_input(ProtobufCGrpcStatsUpdater *u, void *m)
+stats_destroy(ProtobufCGrpcObserver *self)
 {
-	((DefaultServer *) u)->total.inbound++;
-	if (m != NULL)
-		((Counters *) m)->inbound++;
-}
-
-static void
-dclient_input(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	((DefaultClient *) u)->total.inbound++;
-	if (m != NULL)
-		((Counters *) m)->inbound++;
-}
-
-static void
-dserver_output(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	((DefaultServer *) u)->total.outbound++;
-	if (m != NULL)
-		((Counters *) m)->outbound++;
-}
-
-static void
-dclient_output(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	((DefaultClient *) u)->total.outbound++;
-	if (m != NULL)
-		((Counters *) m)->outbound++;
-}
-
-static void
-dserver_end(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status)
-{
-	counters_end(&((DefaultServer *) u)->total, status);
-	if (m != NULL)
-		counters_end((Counters *) m, status);
-}
-
-static void
-dclient_end(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status)
-{
-	counters_end(&((DefaultClient *) u)->total, status);
-	if (m != NULL)
-		counters_end((Counters *) m, status);
-}
-
-static void
-dserver_duration(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status, uint64_t ns)
-{
-	(void) status;
-	counters_duration(&((DefaultServer *) u)->total, ns);
-	if (m != NULL)
-		counters_duration((Counters *) m, ns);
-}
-
-static void
-dclient_duration(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status, uint64_t ns)
-{
-	(void) status;
-	counters_duration(&((DefaultClient *) u)->total, ns);
-	if (m != NULL)
-		counters_duration((Counters *) m, ns);
-}
-
-static int
-dserver_service_added(ProtobufCGrpcStatsUpdater *u,
-		      const ProtobufCSvcDescriptor *d)
-{
-	return table_find(&((DefaultServer *) u)->table, d, true) != NULL ? 0 : -1;
-}
-
-static int
-dclient_service_added(ProtobufCGrpcStatsUpdater *u,
-		      const ProtobufCSvcDescriptor *d)
-{
-	return table_find(&((DefaultClient *) u)->table, d, true) != NULL ? 0 : -1;
-}
-
-static ProtobufCGrpcStats *
-dserver_get(ProtobufCGrpcStatsUpdater *u)
-{
-	DefaultServer *d = (DefaultServer *) u;
-	ProtobufCGrpcStats *s = calloc(1, sizeof(*s));
-
-	if (s == NULL)
-		return NULL;
-	fill_totals(s, &d->total, d->timed);
-	s->is_server = true;
-	s->connections_opened = d->opened;
-	s->connections_closed = d->closed;
-	if (table_snapshot(&d->table, s) != 0) {
-		free(s);
-		return NULL;
-	}
-	return s;
-}
-
-static ProtobufCGrpcStats *
-dclient_get(ProtobufCGrpcStatsUpdater *u)
-{
-	DefaultClient *d = (DefaultClient *) u;
-	ProtobufCGrpcStats *s = calloc(1, sizeof(*s));
-
-	if (s == NULL)
-		return NULL;
-	fill_totals(s, &d->total, d->timed);
-	s->connections_opened = d->opened;
-	s->connections_closed = d->closed;
-	s->connect_failures = d->connect_failures;
-	if (table_snapshot(&d->table, s) != 0) {
-		free(s);
-		return NULL;
-	}
-	return s;
-}
-
-static void
-dserver_destroy(ProtobufCGrpcStatsUpdater *u)
-{
-	DefaultServer *d = (DefaultServer *) u;
+	StockStats *d = (StockStats *) self;
 
 	table_free(&d->table);
 	free(d);
 }
 
-static void
-dclient_destroy(ProtobufCGrpcStatsUpdater *u)
+static ProtobufCGrpcObserver *
+stock_new(bool is_server, bool per_method, bool timed)
 {
-	DefaultClient *d = (DefaultClient *) u;
-
-	table_free(&d->table);
-	free(d);
-}
-
-static void
-dserver_opened(ProtobufCGrpcServerStatsUpdater *u)
-{
-	((DefaultServer *) u)->opened++;
-}
-
-static void
-dserver_closed(ProtobufCGrpcServerStatsUpdater *u)
-{
-	((DefaultServer *) u)->closed++;
-}
-
-static void
-dclient_opened(ProtobufCGrpcClientStatsUpdater *u)
-{
-	((DefaultClient *) u)->opened++;
-}
-
-static void
-dclient_closed(ProtobufCGrpcClientStatsUpdater *u)
-{
-	((DefaultClient *) u)->closed++;
-}
-
-static void
-dclient_connect_failed(ProtobufCGrpcClientStatsUpdater *u)
-{
-	((DefaultClient *) u)->connect_failures++;
-}
-
-/* The stock factories: a factory and whether it times calls. */
-typedef struct {
-	ProtobufCGrpcStatsUpdaterFactory base;	/* must be first */
-	bool timed;
-} StockFactory;
-
-static ProtobufCGrpcServerStatsUpdater *
-default_new_server(ProtobufCGrpcStatsUpdaterFactory *f)
-{
-	DefaultServer *d = calloc(1, sizeof(*d));
+	StockStats *d = calloc(1, sizeof(*d));
+	uint32_t interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
+		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) |
+		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED) |
+		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT) |
+		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_OPENED) |
+		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_CLOSED);
 
 	if (d == NULL)
 		return NULL;
-	d->timed = ((StockFactory *) f)->timed;
-	if (d->timed)
-		d->base.base.method_finished_duration = dserver_duration;
-	d->base.base.method_start = dserver_start;
-	d->base.base.method_input = dserver_input;
-	d->base.base.method_output = dserver_output;
-	d->base.base.method_end = dserver_end;
-	d->base.base.service_added = dserver_service_added;
-	d->base.base.get_stats = dserver_get;
-	d->base.base.free_stats = stats_free;
-	d->base.base.destroy = dserver_destroy;
-	d->base.connection_opened = dserver_opened;
-	d->base.connection_closed = dserver_closed;
+	if (!is_server)
+		interest |= PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED);
+	d->is_server = is_server;
+	d->per_method = per_method;
+	d->timed = timed;
+	d->base.interest = interest;
+	d->base.wants_duration = timed;
+	d->base.event = stats_event;
+	d->base.service_added = stats_service_added;
+	d->base.destroy = stats_destroy;
+	d->base.get_stats = stats_get;
+	d->base.free_stats = stats_free;
+	d->base.attached = stats_attached;
 	return &d->base;
 }
 
-static ProtobufCGrpcClientStatsUpdater *
-default_new_client(ProtobufCGrpcStatsUpdaterFactory *f)
-{
-	DefaultClient *d = calloc(1, sizeof(*d));
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default(void) { return stock_new(true, true, false); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default_timed(void) { return stock_new(true, true, true); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small(void) { return stock_new(true, false, false); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small_timed(void) { return stock_new(true, false, true); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default(void) { return stock_new(false, true, false); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default_timed(void) { return stock_new(false, true, true); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small(void) { return stock_new(false, false, false); }
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small_timed(void) { return stock_new(false, false, true); }
 
-	if (d == NULL)
-		return NULL;
-	d->timed = ((StockFactory *) f)->timed;
-	if (d->timed)
-		d->base.base.method_finished_duration = dclient_duration;
-	d->base.base.method_start = dclient_start;
-	d->base.base.method_input = dclient_input;
-	d->base.base.method_output = dclient_output;
-	d->base.base.method_end = dclient_end;
-	d->base.base.service_added = dclient_service_added;
-	d->base.base.get_stats = dclient_get;
-	d->base.base.free_stats = stats_free;
-	d->base.base.destroy = dclient_destroy;
-	d->base.connection_opened = dclient_opened;
-	d->base.connection_closed = dclient_closed;
-	d->base.connect_failed = dclient_connect_failed;
-	return &d->base;
+void
+protobuf_c_grpc_stats_observer_free(ProtobufCGrpcObserver *observer)
+{
+	if (observer != NULL && observer->destroy != NULL)
+		observer->destroy(observer);
 }
 
-static StockFactory default_factory = {
-	{ "default", default_new_client, default_new_server, NULL }, false
-};
-static StockFactory default_timed_factory = {
-	{ "default-timed", default_new_client, default_new_server, NULL }, true
-};
-
-ProtobufCGrpcStatsUpdaterFactory *
-protobuf_c_grpc_stats_factory_default(void)
+ProtobufCGrpcStats *
+protobuf_c_grpc_stats_observer_get_stats(ProtobufCGrpcObserver *observer)
 {
-	return &default_factory.base;
+	return observer != NULL && observer->get_stats != NULL ? observer->get_stats(observer) : NULL;
 }
 
-ProtobufCGrpcStatsUpdaterFactory *
-protobuf_c_grpc_stats_factory_default_timed(void)
+void
+protobuf_c_grpc_stats_observer_free_stats(ProtobufCGrpcObserver *observer, ProtobufCGrpcStats *stats)
 {
-	return &default_timed_factory.base;
-}
-
-/* ---- "small": totals only ---- */
-
-typedef struct {
-	ProtobufCGrpcServerStatsUpdater base;	/* must be first */
-	bool timed;
-	Counters total;
-	uint64_t opened, closed;
-} SmallServer;
-
-typedef struct {
-	ProtobufCGrpcClientStatsUpdater base;	/* must be first */
-	bool timed;
-	Counters total;
-	uint64_t opened, closed, connect_failures;
-} SmallClient;
-
-static void *
-sserver_start(ProtobufCGrpcStatsUpdater *u, const ProtobufCSvcDescriptor *d,
-	      unsigned index)
-{
-	(void) d; (void) index;
-	((SmallServer *) u)->total.started++;
-	return NULL;
-}
-
-static void *
-sclient_start(ProtobufCGrpcStatsUpdater *u, const ProtobufCSvcDescriptor *d,
-	      unsigned index)
-{
-	(void) d; (void) index;
-	((SmallClient *) u)->total.started++;
-	return NULL;
-}
-
-static void
-sserver_input(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	(void) m;
-	((SmallServer *) u)->total.inbound++;
-}
-
-static void
-sclient_input(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	(void) m;
-	((SmallClient *) u)->total.inbound++;
-}
-
-static void
-sserver_output(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	(void) m;
-	((SmallServer *) u)->total.outbound++;
-}
-
-static void
-sclient_output(ProtobufCGrpcStatsUpdater *u, void *m)
-{
-	(void) m;
-	((SmallClient *) u)->total.outbound++;
-}
-
-static void
-sserver_end(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status)
-{
-	(void) m;
-	counters_end(&((SmallServer *) u)->total, status);
-}
-
-static void
-sclient_end(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status)
-{
-	(void) m;
-	counters_end(&((SmallClient *) u)->total, status);
-}
-
-static void
-sserver_duration(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status, uint64_t ns)
-{
-	(void) m; (void) status;
-	counters_duration(&((SmallServer *) u)->total, ns);
-}
-
-static void
-sclient_duration(ProtobufCGrpcStatsUpdater *u, void *m, ProtobufCErrorCode status, uint64_t ns)
-{
-	(void) m; (void) status;
-	counters_duration(&((SmallClient *) u)->total, ns);
-}
-
-static int
-small_service_added(ProtobufCGrpcStatsUpdater *u,
-		    const ProtobufCSvcDescriptor *d)
-{
-	(void) u; (void) d;
-	return 0;
-}
-
-static ProtobufCGrpcStats *
-sserver_get(ProtobufCGrpcStatsUpdater *u)
-{
-	SmallServer *d = (SmallServer *) u;
-	ProtobufCGrpcStats *s = calloc(1, sizeof(*s));
-
-	if (s == NULL)
-		return NULL;
-	fill_totals(s, &d->total, d->timed);
-	s->is_server = true;
-	s->connections_opened = d->opened;
-	s->connections_closed = d->closed;
-	return s;
-}
-
-static ProtobufCGrpcStats *
-sclient_get(ProtobufCGrpcStatsUpdater *u)
-{
-	SmallClient *d = (SmallClient *) u;
-	ProtobufCGrpcStats *s = calloc(1, sizeof(*s));
-
-	if (s == NULL)
-		return NULL;
-	fill_totals(s, &d->total, d->timed);
-	s->connections_opened = d->opened;
-	s->connections_closed = d->closed;
-	s->connect_failures = d->connect_failures;
-	return s;
-}
-
-static void
-small_destroy(ProtobufCGrpcStatsUpdater *u)
-{
-	free(u);			/* `base` is first in both flavours */
-}
-
-static void
-sserver_opened(ProtobufCGrpcServerStatsUpdater *u)
-{
-	((SmallServer *) u)->opened++;
-}
-
-static void
-sserver_closed(ProtobufCGrpcServerStatsUpdater *u)
-{
-	((SmallServer *) u)->closed++;
-}
-
-static void
-sclient_opened(ProtobufCGrpcClientStatsUpdater *u)
-{
-	((SmallClient *) u)->opened++;
-}
-
-static void
-sclient_closed(ProtobufCGrpcClientStatsUpdater *u)
-{
-	((SmallClient *) u)->closed++;
-}
-
-static void
-sclient_connect_failed(ProtobufCGrpcClientStatsUpdater *u)
-{
-	((SmallClient *) u)->connect_failures++;
-}
-
-static ProtobufCGrpcServerStatsUpdater *
-small_new_server(ProtobufCGrpcStatsUpdaterFactory *f)
-{
-	SmallServer *d = calloc(1, sizeof(*d));
-
-	if (d == NULL)
-		return NULL;
-	d->timed = ((StockFactory *) f)->timed;
-	if (d->timed)
-		d->base.base.method_finished_duration = sserver_duration;
-	d->base.base.method_start = sserver_start;
-	d->base.base.method_input = sserver_input;
-	d->base.base.method_output = sserver_output;
-	d->base.base.method_end = sserver_end;
-	d->base.base.service_added = small_service_added;
-	d->base.base.get_stats = sserver_get;
-	d->base.base.free_stats = stats_free;
-	d->base.base.destroy = small_destroy;
-	d->base.connection_opened = sserver_opened;
-	d->base.connection_closed = sserver_closed;
-	return &d->base;
-}
-
-static ProtobufCGrpcClientStatsUpdater *
-small_new_client(ProtobufCGrpcStatsUpdaterFactory *f)
-{
-	SmallClient *d = calloc(1, sizeof(*d));
-
-	if (d == NULL)
-		return NULL;
-	d->timed = ((StockFactory *) f)->timed;
-	if (d->timed)
-		d->base.base.method_finished_duration = sclient_duration;
-	d->base.base.method_start = sclient_start;
-	d->base.base.method_input = sclient_input;
-	d->base.base.method_output = sclient_output;
-	d->base.base.method_end = sclient_end;
-	d->base.base.service_added = small_service_added;
-	d->base.base.get_stats = sclient_get;
-	d->base.base.free_stats = stats_free;
-	d->base.base.destroy = small_destroy;
-	d->base.connection_opened = sclient_opened;
-	d->base.connection_closed = sclient_closed;
-	d->base.connect_failed = sclient_connect_failed;
-	return &d->base;
-}
-
-static StockFactory small_factory = {
-	{ "small", small_new_client, small_new_server, NULL }, false
-};
-static StockFactory small_timed_factory = {
-	{ "small-timed", small_new_client, small_new_server, NULL }, true
-};
-
-ProtobufCGrpcStatsUpdaterFactory *
-protobuf_c_grpc_stats_factory_small(void)
-{
-	return &small_factory.base;
-}
-
-ProtobufCGrpcStatsUpdaterFactory *
-protobuf_c_grpc_stats_factory_small_timed(void)
-{
-	return &small_timed_factory.base;
+	if (observer != NULL && observer->free_stats != NULL && stats != NULL)
+		observer->free_stats(observer, stats);
 }
 
 /* ---- the entry points of servers and clients ---- */

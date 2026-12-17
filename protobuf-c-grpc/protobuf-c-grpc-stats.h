@@ -1,26 +1,38 @@
 /*
- * Statistics for protobuf-c-grpc: what a server or client counts, and the
- * plugin interface that does the counting.
+ * Statistics for protobuf-c-grpc: what a server or client counts.
  *
- * A server or client that is given a *factory* in its options (`stats_factory`,
- * or several as `stats_factories`) owns a *stats updater* made by it, and tells
- * it what happens: calls beginning, ending
- * and exchanging messages, connections coming and going. The updater only
- * counts, so its methods are meant to be very cheap, and they are all called
- * from the thread that runs the event loop, like every other callback of this
- * library: updaters need no locking, and neither do the snapshots they hand
- * out, which are asked for on that thread too (post to it from elsewhere).
+ * Statistics are kept by a *stats observer*: an observer of events
+ * (protobuf-c-grpc-events.h) that counts calls beginning, ending and
+ * exchanging messages, and connections coming and going, and can hand out a
+ * snapshot of its counts. You make one before the server or client, give it in
+ * the `observers` of its options, and free it after the server or client is
+ * freed:
  *
- * Servers and clients have different kinds of updater (a server counts
- * accepted connections, a client connection attempts, and so on), so that an
- * implementation can keep exactly what it needs and nothing else. Both embed
- * the common ProtobufCGrpcStatsUpdater as their first member.
+ *     ProtobufCGrpcObserver *stats = protobuf_c_grpc_stats_observer_new_server_default();
+ *     ProtobufCGrpcObserver *observers[] = { stats };
+ *     so.observers = observers;
+ *     so.n_observers = 1;
+ *     ...
+ *     ProtobufCGrpcStats *s = protobuf_c_grpc_server_get_stats(server);
+ *     ...
+ *     protobuf_c_grpc_server_free_stats(server, s);
+ *     protobuf_c_grpc_server_free(server);
+ *     protobuf_c_grpc_stats_observer_free(stats);
  *
- * Two factories come with the library: protobuf_c_grpc_stats_factory_default()
- * counts calls and messages in total and for every method, and
- * protobuf_c_grpc_stats_factory_small() only in total, which costs a few
- * numbers instead of a table. For anything else (exporting to a metrics
- * system as the events happen, say), write your own.
+ * Servers and clients count different things (a server accepted connections, a
+ * client made connection attempts), so an observer is made for one or the other,
+ * and a server or client refuses one that is for the other. An observer counts
+ * for one server or client. Like every observer, it is called on the thread that runs
+ * the event loop: it needs no locking, and neither do the snapshots, which are asked
+ * for on that thread too (post to it from elsewhere).
+ *
+ * Four come with the library: "default" counts calls and messages in total and
+ * for every method, "small" only in total, which costs a few numbers instead of
+ * a table, and each can be "timed", which also measures the duration of every
+ * call. For anything else (exporting to a metrics system as the events happen,
+ * say), write an observer: one that has `get_stats` answers the calls of
+ * protobuf_c_grpc_server_get_stats() and its siblings; see also
+ * protobuf-c-grpc-prometheus.h.
  */
 #ifndef PROTOBUF_C_GRPC_STATS_H
 #define PROTOBUF_C_GRPC_STATS_H
@@ -30,6 +42,7 @@
 #include <stdint.h>
 
 #include <protobuf-c/protobuf-c.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-events.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-svc.h>
 
 #ifdef __cplusplus
@@ -61,7 +74,7 @@ typedef struct ProtobufCGrpcMethodStats {
 	/** Messages sent (responses on a server, requests on a client). */
 	uint64_t outbound;
 	/** The time the calls took, in nanoseconds (see
-	 *  ProtobufCGrpcStatsUpdater::method_finished_duration): the sum over
+	 *  a timed stats observer): the sum over
 	 *  the `completed` calls, which with their number makes the mean, and
 	 *  the longest. Both 0 unless the snapshot's `has_timings` is true. */
 	uint64_t total_duration_ns, max_duration_ns;
@@ -79,7 +92,7 @@ typedef struct ProtobufCGrpcStats {
 	 *  field only if struct_size covers it. */
 	size_t struct_size;
 	bool is_server;
-	/** Whether the updater measures call durations. If not, all the
+	/** Whether the observer measures call durations. If not, all the
 	 *  duration fields below are 0 and not worth printing. */
 	bool has_timings;
 
@@ -97,8 +110,8 @@ typedef struct ProtobufCGrpcStats {
 	 *  Always 0 for servers. */
 	uint64_t connect_failures;
 
-	/** The methods that have had a call, if the updater keeps track of
-	 *  them (the "small" factory does not: 0 and NULL then); a method
+	/** The methods that have had a call, if the observer keeps track of
+	 *  them (the "small" observers do not: 0 and NULL then); a method
 	 *  that was never called is left out. Services are in the order of
 	 *  their names, and the methods of a service in the order of the
 	 *  descriptor. */
@@ -120,158 +133,39 @@ typedef struct ProtobufCGrpcStats {
 char *protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *stats);
 
 /* ------------------------------------------------------------------ */
-/* The plugin interface */
+/* The stats observers that come with the library */
 
-typedef struct ProtobufCGrpcStatsUpdater ProtobufCGrpcStatsUpdater;
-
-/**
- * What every updater does. The server or client calls these as calls happen
- * (all of them required, except `destroy`; they are called on the loop
- * thread, and must not call back into the server or client).
+/*
+ * A new stats observer, for a server (_server_) or a client (_client_); NULL if out of
+ * memory. It is yours, to give in the `observers` of the options of one server or
+ * client, and to free with protobuf_c_grpc_stats_observer_free() after that
+ * server or client is freed (a snapshot taken then is still good).
+ *
+ * "default": totals and a breakdown for every method.
+ * "small": totals only, without the per-method breakdown (`n_methods` is 0 in the
+ * snapshots): a handful of counters. "timed": also measures the duration of
+ * every call, reading the clock twice per call (the snapshots have `has_timings`
+ * set, and the total and longest duration, of all calls, and, for "default",
+ * of every method).
  */
-struct ProtobufCGrpcStatsUpdater {
-	/**
-	 * A call to method number `method_index` of `service` begins: on a
-	 * server, when the method has been found (so calls an authenticator
-	 * turns down count too); on a client, when the call is invoked, even
-	 * if it then fails at once. Returns a cookie that is handed back to the
-	 * other methods for this call: whatever lets them find their counters
-	 * quickly, or NULL if there is no need (the library does not look at
-	 * it). Every call that starts ends, exactly once, with `method_end`.
-	 */
-	void *(*method_start)(ProtobufCGrpcStatsUpdater *self,
-			      const ProtobufCSvcDescriptor *service,
-			      unsigned method_index);
-	/** The call received a message (a request on a server, a response on
-	 *  a client). */
-	void (*method_input)(ProtobufCGrpcStatsUpdater *self, void *method);
-	/** The call sent a message. */
-	void (*method_output)(ProtobufCGrpcStatsUpdater *self, void *method);
-	/** The call is over, with a gRPC status (PROTOBUF_C_ERROR_OK, ...). */
-	void (*method_end)(ProtobufCGrpcStatsUpdater *self, void *method,
-			   ProtobufCErrorCode status);
-	/**
-	 * A service is registered with the server, or the client hands out a
-	 * handle for it: a chance to set up for its methods before the first
-	 * call.
-	 * Returns 0, or -1 if out of memory (a server then refuses the
-	 * service, a client the handle).
-	 */
-	int (*service_added)(ProtobufCGrpcStatsUpdater *self,
-			     const ProtobufCSvcDescriptor *service);
-	/** A snapshot of the numbers; NULL if out of memory. It stays valid
-	 *  until it is given to `free_stats`, or until the updater is
-	 *  destroyed. */
-	ProtobufCGrpcStats *(*get_stats)(ProtobufCGrpcStatsUpdater *self);
-	void (*free_stats)(ProtobufCGrpcStatsUpdater *self,
-			   ProtobufCGrpcStats *stats);
-	/** Optional. Frees the updater, when its server or client is freed. */
-	void (*destroy)(ProtobufCGrpcStatsUpdater *self);
-	/**
-	 * Optional, and the way to ask for timing: if this is set, the library
-	 * reads the (monotonic) clock when each call starts and when it ends,
-	 * and calls this right after `method_end` with the time between them,
-	 * in nanoseconds: for a server, from the moment the method is found
-	 * to the call's end; for a client, from the invocation to the end
-	 * (including any wait for credentials or a connection, and for the
-	 * deadline of a call that times out). A call that fails at once, before
-	 * it is really under way, reports 0. If it is NULL, the clock is not
-	 * read and a call costs nothing for it (the state is one 64-bit
-	 * number in the call). `method` and `status` are as for `method_end`.
-	 */
-	void (*method_finished_duration)(ProtobufCGrpcStatsUpdater *self,
-					 void *method, ProtobufCErrorCode status,
-					 uint64_t duration_ns);
-	/**
-	 * Optional: the sizes of the message that `method_input` has just been
-	 * told of (this is called right after it): `bytes` is the message as
-	 * protobuf, after any decompression, and `wire_bytes` what came for it
-	 * in the stream (the compressed size if it was compressed, else the same
-	 * number). Neither counts the 5 bytes of gRPC framing. NULL: not called.
-	 * (Added after the members above: an updater that predates it must have
-	 * it zeroed, as calloc() does.)
-	 */
-	void (*method_input_size)(ProtobufCGrpcStatsUpdater *self, void *method,
-				  size_t bytes, size_t wire_bytes);
-	/** Optional: as `method_input_size`, for the message that `method_output`
-	 *  has just been told of: what the call sent. */
-	void (*method_output_size)(ProtobufCGrpcStatsUpdater *self, void *method,
-				   size_t bytes, size_t wire_bytes);
-};
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default_timed(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small_timed(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default_timed(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small(void);
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small_timed(void);
 
-/** The updater of a server. */
-typedef struct ProtobufCGrpcServerStatsUpdater ProtobufCGrpcServerStatsUpdater;
-struct ProtobufCGrpcServerStatsUpdater {
-	ProtobufCGrpcStatsUpdater base;	/* must be first */
-	/** A connection was accepted. */
-	void (*connection_opened)(ProtobufCGrpcServerStatsUpdater *self);
-	/** A connection that was counted by `connection_opened` is over. */
-	void (*connection_closed)(ProtobufCGrpcServerStatsUpdater *self);
-};
+/** A snapshot from the observer itself (so, after its server or client is gone too),
+ *  and giving it back; the same as protobuf_c_grpc_server_get_stats() and the like. */
+ProtobufCGrpcStats *protobuf_c_grpc_stats_observer_get_stats(ProtobufCGrpcObserver *observer);
+void protobuf_c_grpc_stats_observer_free_stats(ProtobufCGrpcObserver *observer,
+					       ProtobufCGrpcStats *stats);
 
-/** The updater of a client. */
-typedef struct ProtobufCGrpcClientStatsUpdater ProtobufCGrpcClientStatsUpdater;
-struct ProtobufCGrpcClientStatsUpdater {
-	ProtobufCGrpcStatsUpdater base;	/* must be first */
-	/** A connection to the server was made. */
-	void (*connection_opened)(ProtobufCGrpcClientStatsUpdater *self);
-	/** A connection that was counted by `connection_opened` is over. */
-	void (*connection_closed)(ProtobufCGrpcClientStatsUpdater *self);
-	/** A connection attempt failed or timed out. */
-	void (*connect_failed)(ProtobufCGrpcClientStatsUpdater *self);
-};
-
-/**
- * Makes the updaters. A server or client asks its factory once, when it is
- * created, and does not keep it: the factory stays the caller's, to be freed
- * (if it needs that) once the server or client is created; the updater it
- * made belongs to the server or client from then on.
- */
-typedef struct ProtobufCGrpcStatsUpdaterFactory ProtobufCGrpcStatsUpdaterFactory;
-struct ProtobufCGrpcStatsUpdaterFactory {
-	/** Optional: what it counts with, for logs ("default", "small"...). */
-	const char *name;
-	/** A new updater for a client; NULL if out of memory. */
-	ProtobufCGrpcClientStatsUpdater *(*new_client)(
-		ProtobufCGrpcStatsUpdaterFactory *self);
-	/** A new updater for a server; NULL if out of memory. */
-	ProtobufCGrpcServerStatsUpdater *(*new_server)(
-		ProtobufCGrpcStatsUpdaterFactory *self);
-	/**
-	 * Optional. If set, a client calls this instead of `new_client`, and says
-	 * its target in the canonical form of gRPC ("dns:///host:port", with a
-	 * bracketed IPv6 literal, or "unix:path"), which a metric can carry as
-	 * `grpc.target`. The string is valid only during the call. (Added after the
-	 * members above: a factory that predates it must have it zeroed.)
-	 */
-	ProtobufCGrpcClientStatsUpdater *(*new_client_target)(
-		ProtobufCGrpcStatsUpdaterFactory *self, const char *target);
-};
-
-/**
- * What to give as the `stats_factory` for the usual statistics (there are none
- * unless one is given): totals and
- * a breakdown for every method, without timing. A static object, valid
- * forever.
- */
-ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_stats_factory_default(void);
-
-/**
- * Totals only, without the per-method breakdown (`n_methods` is 0 in the
- * snapshots) and without timing: a handful of counters per server or client.
- * A static object.
- */
-ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_stats_factory_small(void);
-
-/**
- * As the default factory, and measuring the duration of every call: the
- * snapshots have `has_timings` set and the total and longest duration, of all
- * calls and of every method. Reads the clock twice per call.
- */
-ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_stats_factory_default_timed(void);
-
-/** As the small factory, with the totals of durations. */
-ProtobufCGrpcStatsUpdaterFactory *protobuf_c_grpc_stats_factory_small_timed(void);
+/** Free an observer made by one of those (or by protobuf_c_grpc_prometheus_observer_new_server()
+ *  and its sibling): NULL is fine. */
+void protobuf_c_grpc_stats_observer_free(ProtobufCGrpcObserver *observer);
 
 #ifdef __cplusplus
 }

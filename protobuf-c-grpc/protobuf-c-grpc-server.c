@@ -558,8 +558,7 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	server = calloc(1, sizeof(*server));
 	if (server == NULL)
 		return NULL;
-	if (protobuf_c_grpc__obs_init(&server->obs, true, o.stats_factory, o.stats_factories,
-				      o.n_stats_factories, o.observers, o.n_observers, NULL) != 0) {
+	if (protobuf_c_grpc__obs_init(&server->obs, true, o.observers, o.n_observers, NULL) != 0) {
 		free(server);
 		return NULL;
 	}

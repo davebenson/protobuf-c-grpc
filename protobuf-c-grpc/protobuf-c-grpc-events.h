@@ -6,10 +6,10 @@
  * An *observer* names the kinds of events it wants (`interest`), and the
  * library builds and delivers an event only if some observer wants its kind: a
  * program that has no observers for it pays one test of a bit per event site.
- * The statistics (protobuf-c-grpc-stats.h) are observers too: a server or client
- * makes one from each of the `stats_factories` (or `stats_factory`) of its options,
- * if it has any, and puts them in front of the `observers` of the options, which are
- * yours (a log sink, protobuf-c-grpc-log.h, is one).
+ * The statistics (protobuf-c-grpc-stats.h) are observers too, made before the
+ * server or client with protobuf_c_grpc_stats_observer_new_server_small() and
+ * its siblings, and given in the same `observers` as a log sink
+ * (protobuf-c-grpc-log.h) is: they are the ones that have `get_stats`.
  *
  * Events are delivered on the loop thread, as the things happen, and must not
  * call back into the server, client or connection that delivers them. The
@@ -167,6 +167,7 @@ typedef struct ProtobufCGrpcEvent {
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;
+struct ProtobufCGrpcStats;
 
 /**
  * What a call is, when `get_optional_tracer` is asked whether to trace it.
@@ -222,9 +223,10 @@ struct ProtobufCGrpcObserver {
 	 * the service, the client the handle).
 	 */
 	int (*service_added)(ProtobufCGrpcObserver *self, const ProtobufCSvcDescriptor *service);
-	/** Optional: called when the server or client that owns the observer is
-	 *  freed. Observers that the program gives in `observers` are not owned: the
-	 *  program frees them, after the server or client. */
+	/** Optional: how the observer is freed, for whoever made it (the library
+	 *  never calls it: observers that the program gives in `observers` stay
+	 *  the program's, to free after the server or client). The constructors of
+	 *  the library's own observers have a function that calls it. */
 	void (*destroy)(ProtobufCGrpcObserver *self);
 	/**
 	 * The lowest level that it wants (DEBUG, which is 0, wants all): events
@@ -234,6 +236,25 @@ struct ProtobufCGrpcObserver {
 	 * to want everything.)
 	 */
 	ProtobufCGrpcLogLevel min_level;
+	/**
+	 * Optional: this observer keeps statistics (protobuf-c-grpc-stats.h): a
+	 * snapshot of them, NULL if out of memory, to be given back to `free_stats`.
+	 * The first observer of a server or client that has it is the one that
+	 * protobuf_c_grpc_server_get_stats() and its siblings ask. (Added after the
+	 * members above: leave it NULL.)
+	 */
+	struct ProtobufCGrpcStats *(*get_stats)(ProtobufCGrpcObserver *self);
+	void (*free_stats)(ProtobufCGrpcObserver *self, struct ProtobufCGrpcStats *stats);
+	/**
+	 * Optional: called when a server or client is made with this observer (more than
+	 * once, if it is shared), before anything happens: `is_server` says which, and
+	 * `target` is a client's, in the canonical form of gRPC ("dns:///host:port", a
+	 * bracketed IPv6 literal, or "unix:path"), which a metric can carry as
+	 * `grpc.target`; NULL for a server. It is valid only during the call. Returns
+	 * 0, or -1 to refuse (an observer made for servers only, say): the server or
+	 * client is then not made. (Added after the members above: leave it NULL.)
+	 */
+	int (*attached)(ProtobufCGrpcObserver *self, int is_server, const char *target);
 };
 
 #ifdef __cplusplus

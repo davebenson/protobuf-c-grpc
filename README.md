@@ -285,10 +285,12 @@ See [AUTH.md](AUTH.md).
 ## Metrics
 
 Servers and clients count their calls and connections, if you ask them to (give
-the `stats_factory` of the options, `protobuf_c_grpc_stats_factory_default()` for
-the usual counts: statistics are opt-in), and hand out a snapshot:
+a stats observer in the `observers` of the options, made before the server with
+`protobuf_c_grpc_stats_observer_new_server_default()` for the usual counts, and
+freed after it: statistics are opt-in), and hand out a snapshot:
 
-    so.stats_factory = protobuf_c_grpc_stats_factory_default();
+    ProtobufCGrpcObserver *stats = protobuf_c_grpc_stats_observer_new_server_default();
+    so.observers = &stats;  so.n_observers = 1;
     ...
     ProtobufCGrpcStats *st = protobuf_c_grpc_server_get_stats(server);
     char *text = protobuf_c_grpc_stats_to_string(st);
@@ -302,7 +304,8 @@ code, with a latency histogram, in the names of go-grpc-prometheus, and serves
 `GET /metrics`:
 
     ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(NULL);
-    so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);   /* a client's options too */
+    ProtobufCGrpcObserver *metrics = protobuf_c_grpc_prometheus_observer_new_server(prom);
+    so.observers = &metrics;  so.n_observers = 1;     /* ..._new_client() for a client's options */
     protobuf_c_grpc_prometheus_listen(prom, so.io, "127.0.0.1", 9100, NULL);
 
 (`po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL` writes the names of

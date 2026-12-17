@@ -287,7 +287,8 @@ protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
 	o.user_data = so.user_data;
 	o.credentials = so.credentials;
 	o.allow_insecure_credentials = so.allow_insecure_credentials;
-	o.stats_factory = so.stats_factory;
+	o.observers = so.observers;
+	o.n_observers = so.n_observers;
 	o.keepalive_time_ms = so.keepalive_time_ms;
 	o.keepalive_timeout_ms = so.keepalive_timeout_ms;
 	o.keepalive_without_calls = so.keepalive_without_calls;

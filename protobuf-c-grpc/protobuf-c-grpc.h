@@ -226,16 +226,6 @@ struct ProtobufCGrpcServerOptions {
 	 */
 	ProtobufCGrpcServerAuth *auth;
 	/**
-	 * Optional: what counts the server's calls and connections (see
-	 * protobuf-c-grpc-stats.h). NULL, with no `stats_factories`, means that
-	 * nothing is counted (statistics are opt-in: they cost a few events a call)
-	 * and protobuf_c_grpc_server_get_stats() returns NULL; give
-	 * protobuf_c_grpc_stats_factory_default() for the usual counts. The factory
-	 * is only used by protobuf_c_grpc_server_new() and stays yours. (To count
-	 * with several updaters, give `stats_factories` instead.)
-	 */
-	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
-	/**
 	 * The flood protection of the HTTP/2 library: frames that are legal
 	 * but suspect (an empty DATA frame, a PING, a WINDOW_UPDATE for a
 	 * stream that has just closed, ...) each take a token from a bucket
@@ -322,18 +312,13 @@ struct ProtobufCGrpcServerOptions {
 	 */
 	size_t max_request_header_bytes;
 	/**
-	 * Several updaters of statistics, instead of the one of `stats_factory` (which
-	 * is then not used): each factory makes an updater, and every updater is told
-	 * of everything. The first is the one that protobuf_c_grpc_server_get_stats()
-	 * answers for. At most PROTOBUF_C_GRPC_MAX_OBSERVERS, with `observers`
-	 * together. The factories stay yours, as `stats_factory` does.
-	 */
-	ProtobufCGrpcStatsUpdaterFactory *const *stats_factories;
-	size_t n_stats_factories;
-	/**
 	 * Observers of events (protobuf-c-grpc-events.h): connections, calls,
-	 * errors. The array is copied and the observers stay yours: they must outlive
-	 * the server, and you free them after it.
+	 * errors, and the statistics, which a stats observer keeps (see
+	 * protobuf-c-grpc-stats.h; with none, nothing is counted, and
+	 * protobuf_c_grpc_server_get_stats() returns NULL; the first observer that keeps
+	 * statistics is the one it asks). At most PROTOBUF_C_GRPC_MAX_OBSERVERS. The array
+	 * is copied and the observers stay yours: they must outlive the server, and you free
+	 * them after it.
 	 */
 	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
@@ -495,8 +480,6 @@ typedef struct ProtobufCGrpcClientOptions {
 	 */
 	ProtobufCGrpcCallCredentials *credentials;
 	bool allow_insecure_credentials;
-	/** As for the server's: NULL, with no `stats_factories`, counts nothing. */
-	ProtobufCGrpcStatsUpdaterFactory *stats_factory;
 	/**
 	 * Keepalive: after `keepalive_time_ms` with nothing received (0: no
 	 * keepalive, the default), send an HTTP/2 PING; if it is not
@@ -534,10 +517,8 @@ typedef struct ProtobufCGrpcClientOptions {
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
-	/** As for the server's: several updaters of statistics (the first answers for
-	 *  protobuf_c_grpc_client_get_stats()), and observers of events. */
-	ProtobufCGrpcStatsUpdaterFactory *const *stats_factories;
-	size_t n_stats_factories;
+	/** As for the server's: observers of events, and, if one of them keeps statistics,
+	 *  what protobuf_c_grpc_client_get_stats() answers from. */
 	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
 	/** As for the server's: whether to trace a call, asked as it is invoked, with
@@ -1037,15 +1018,16 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_on_end(
 
 /**
  * A snapshot of what the server has counted: calls and messages in total and
- * (with the default factory) for every method of its services that has had a
+ * (with a "default" stats observer) for every method of its services that has had a
  * call, and its connections. A server counts a call from the moment it knows the method, so
  * calls an authenticator turns down count as failed; requests for services or
  * methods it does not have are not counted. Give the snapshot back with
- * protobuf_c_grpc_server_free_stats() (it is the server's updater that frees
- * it, so do that before the server is freed).
+ * protobuf_c_grpc_server_free_stats(), or with the observer's own
+ * protobuf_c_grpc_stats_observer_free_stats() (the observer is what frees it, so
+ * do that before the observer is).
  *
  * Like everything else about a server, to be called on the loop thread. NULL
- * if out of memory, or if the server was given no stats factory (statistics are
+ * if out of memory, or if the server was given no stats observer (statistics are
  * opt-in).
  */
 ProtobufCGrpcStats *protobuf_c_grpc_server_get_stats(

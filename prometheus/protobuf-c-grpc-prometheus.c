@@ -1,5 +1,5 @@
 /*
- * Prometheus metrics: a stats updater that wraps the default one (so that the
+ * Prometheus metrics: a stats observer that wraps the default one (so that the
  * usual snapshots work) and counts into a registry shared by servers and
  * clients; the text format; and a small HTTP/1.1 endpoint.
  */
@@ -30,7 +30,7 @@ typedef struct Method {
 	/* message sizes: [0] received, [1] sent */
 	Counter *size_buckets[2];	/* n_size_bounds + 1 each */
 	Counter size_count[2], size_sum[2], wire_sum[2];
-	/* what the wrapped updater gave for this method (a stock updater's cookie
+	/* what the wrapped observer gave for this method (a stock observer's cookie
 	 * is the same for every call of a method) */
 	_Atomic(void *) inner_cookie;
 } Method;
@@ -77,7 +77,6 @@ typedef struct CallState {
 enum { ROLE_SERVER = 0, ROLE_CLIENT = 1 };
 
 struct ProtobufCGrpcPrometheus {
-	ProtobufCGrpcStatsUpdaterFactory factory;	/* must be first */
 	pthread_mutex_t mu;		/* the lists of services */
 	double *bounds;
 	size_t n_bounds;
@@ -358,12 +357,12 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 	free(p);
 }
 
-/* ---- the updater: one block per server or client ---- */
+/* ---- the observer: one block per server or client ---- */
 
 typedef struct {
 	ProtobufCGrpcPrometheus *prom;
 	Role *role;
-	ProtobufCGrpcStatsUpdater *inner;
+	ProtobufCGrpcObserver *inner;	/* the stock timed one: it answers get_stats() */
 	char *target;			/* of a client: "dns:///host:port"; "" else */
 	const ProtobufCSvcDescriptor *last_svc;		/* of this thread's calls */
 	ServiceEntry *last_entry;
@@ -372,14 +371,11 @@ typedef struct {
 } Common;
 
 typedef struct {
-	Common c;
-	union {		/* the updater's members are at the start of both */
-		ProtobufCGrpcServerStatsUpdater server;
-		ProtobufCGrpcClientStatsUpdater client;
-	} u;
+	Common c;			/* must be first */
+	ProtobufCGrpcObserver base;
 } Block;
 
-#define COMMON(self) (&((Block *) ((char *) (self) - offsetof(Block, u)))->c)
+#define COMMON(self) (&((Block *) ((char *) (self) - offsetof(Block, base)))->c)
 
 static Method *
 method_of(Common *c, const ProtobufCSvcDescriptor *svc, unsigned index)
@@ -426,78 +422,47 @@ cookie_method(Common *c, void *cookie)
 		? ((CallState *) cookie)->m : cookie;
 }
 
-static void *
-pu_start(ProtobufCGrpcStatsUpdater *self, const ProtobufCSvcDescriptor *svc,
-	 unsigned index)
+/* The inner observer is told the same event, with the state that it keeps for the
+ * method: the same for all calls of the method (it is that method's counters),
+ * so it is kept in the Method. */
+static void
+inner_event(Common *c, const ProtobufCGrpcEvent *ev, Method *m)
 {
-	Common *c = COMMON(self);
+	ProtobufCGrpcEvent e = *ev;
+	void *st = m != NULL ? atomic_load_explicit(&m->inner_cookie, memory_order_relaxed) : NULL;
+
+	e.state = ev->state != NULL ? &st : NULL;
+	c->inner->event(c->inner, &e);
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_STARTED && m != NULL)
+		atomic_store_explicit(&m->inner_cookie, st, memory_order_relaxed);
+}
+
+/* A call begins: its cookie (kept in the event's state) is its Method, or, with the
+ * GRPC_OTEL style (which needs the totals of a call), a CallState that has it. */
+static void
+pu_start(Common *c, const ProtobufCGrpcEvent *ev)
+{
 	ProtobufCGrpcPrometheus *p = c->prom;
-	Method *m = method_of(c, svc, index);
+	Method *m = method_of(c, ev->service, ev->method_index);
 	OtelMethod *om = NULL;
 	CallState *cs = NULL;
-	void *ic;
 
 	if (m == NULL)
-		return NULL;	/* out of memory: this call is not counted at all */
+		return;		/* out of memory: this call is not counted at all */
 	if (STYLE_OTEL) {
-		om = otel_method_of(c, svc, index);
+		om = otel_method_of(c, ev->service, ev->method_index);
 		cs = calloc(1, sizeof(*cs));
 		if (om == NULL || cs == NULL) {
 			free(cs);
-			return NULL;
+			return;
 		}
 		cs->m = m;
 		cs->om = om;
 		atomic_fetch_add_explicit(&om->started, 1, memory_order_relaxed);
 	}
-	ic = c->inner->method_start(c->inner, svc, index);
-	atomic_store_explicit(&m->inner_cookie, ic, memory_order_relaxed);
+	inner_event(c, ev, m);
 	atomic_fetch_add_explicit(&m->started, 1, memory_order_relaxed);
-	return cs != NULL ? (void *) cs : (void *) m;
-}
-
-static void *
-inner_cookie(Method *m)
-{
-	return atomic_load_explicit(&m->inner_cookie, memory_order_relaxed);
-}
-
-static void
-pu_input(ProtobufCGrpcStatsUpdater *self, void *cookie)
-{
-	Common *c = COMMON(self);
-	Method *m = cookie_method(c, cookie);
-
-	if (m == NULL)
-		return;
-	atomic_fetch_add_explicit(&m->msg_in, 1, memory_order_relaxed);
-	c->inner->method_input(c->inner, inner_cookie(m));
-}
-
-static void
-pu_output(ProtobufCGrpcStatsUpdater *self, void *cookie)
-{
-	Common *c = COMMON(self);
-	Method *m = cookie_method(c, cookie);
-
-	if (m == NULL)
-		return;
-	atomic_fetch_add_explicit(&m->msg_out, 1, memory_order_relaxed);
-	c->inner->method_output(c->inner, inner_cookie(m));
-}
-
-static void
-pu_end(ProtobufCGrpcStatsUpdater *self, void *cookie, ProtobufCErrorCode status)
-{
-	Common *c = COMMON(self);
-	Method *m = cookie_method(c, cookie);
-	unsigned code = (unsigned) status < N_CODES ? (unsigned) status
-						     : PROTOBUF_C_ERROR_UNKNOWN;
-
-	if (m == NULL)
-		return;
-	atomic_fetch_add_explicit(&m->codes[code], 1, memory_order_relaxed);
-	c->inner->method_end(c->inner, inner_cookie(m), status);
+	*ev->state = cs != NULL ? (void *) cs : (void *) m;
 }
 
 static size_t
@@ -537,29 +502,6 @@ otel_observe(ProtobufCGrpcPrometheus *p, CallState *cs, ProtobufCErrorCode statu
 }
 
 static void
-pu_duration(ProtobufCGrpcStatsUpdater *self, void *cookie,
-	    ProtobufCErrorCode status, uint64_t ns)
-{
-	Common *c = COMMON(self);
-	ProtobufCGrpcPrometheus *p = c->prom;
-	Method *m = cookie_method(c, cookie);
-	size_t i;
-
-	if (m == NULL)
-		return;
-	i = bucket_of(p->bounds, p->n_bounds, (double) ns / 1e9);
-	atomic_fetch_add_explicit(&m->buckets[i], 1, memory_order_relaxed);
-	atomic_fetch_add_explicit(&m->count, 1, memory_order_relaxed);
-	atomic_fetch_add_explicit(&m->sum_ns, ns, memory_order_relaxed);
-	if (c->inner->method_finished_duration != NULL)
-		c->inner->method_finished_duration(c->inner, inner_cookie(m), status, ns);
-	if (STYLE_OTEL) {
-		otel_observe(p, cookie, status, ns);
-		free(cookie);		/* the call's state, now that it is over */
-	}
-}
-
-static void
 observe_size(Common *c, Method *m, int dir, size_t bytes, size_t wire)
 {
 	size_t i = bucket_of(c->prom->size_bounds, c->prom->n_size_bounds, (double) bytes);
@@ -570,38 +512,83 @@ observe_size(Common *c, Method *m, int dir, size_t bytes, size_t wire)
 	atomic_fetch_add_explicit(&m->wire_sum[dir], wire, memory_order_relaxed);
 }
 
+/* the call is over: its status, and then its duration (the call's state goes) */
 static void
-pu_input_size(ProtobufCGrpcStatsUpdater *self, void *cookie, size_t bytes, size_t wire)
+pu_end(Common *c, const ProtobufCGrpcEvent *ev, void *cookie, Method *m)
 {
-	Common *c = COMMON(self);
-	Method *m = cookie_method(c, cookie);
+	ProtobufCGrpcPrometheus *p = c->prom;
+	unsigned code = (unsigned) ev->status < N_CODES ? (unsigned) ev->status
+							: PROTOBUF_C_ERROR_UNKNOWN;
+	size_t i;
 
-	if (m == NULL)
-		return;
-	observe_size(c, m, 0, bytes, wire);
-	if (c->prom->styles & PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL)
-		((CallState *) cookie)->rcvd += wire;
-	if (c->inner->method_input_size != NULL)
-		c->inner->method_input_size(c->inner, inner_cookie(m), bytes, wire);
+	atomic_fetch_add_explicit(&m->codes[code], 1, memory_order_relaxed);
+	inner_event(c, ev, m);
+	i = bucket_of(p->bounds, p->n_bounds, (double) ev->duration_ns / 1e9);
+	atomic_fetch_add_explicit(&m->buckets[i], 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&m->count, 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&m->sum_ns, ev->duration_ns, memory_order_relaxed);
+	if (STYLE_OTEL) {
+		otel_observe(p, cookie, ev->status, ev->duration_ns);
+		free(cookie);		/* the call's state, now that it is over */
+	}
 }
 
 static void
-pu_output_size(ProtobufCGrpcStatsUpdater *self, void *cookie, size_t bytes, size_t wire)
+pu_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 {
 	Common *c = COMMON(self);
-	Method *m = cookie_method(c, cookie);
+	ProtobufCGrpcPrometheus *p = c->prom;
+	void *cookie = ev->state != NULL ? *ev->state : NULL;
+	Method *m;
 
-	if (m == NULL)
-		return;
-	observe_size(c, m, 1, bytes, wire);
-	if (c->prom->styles & PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL)
-		((CallState *) cookie)->sent += wire;
-	if (c->inner->method_output_size != NULL)
-		c->inner->method_output_size(c->inner, inner_cookie(m), bytes, wire);
+	switch (ev->kind) {
+	case PROTOBUF_C_GRPC_EVENT_CALL_STARTED:
+		pu_start(c, ev);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED:
+		m = cookie_method(c, cookie);
+		if (m == NULL)
+			break;
+		atomic_fetch_add_explicit(&m->msg_in, 1, memory_order_relaxed);
+		inner_event(c, ev, m);
+		observe_size(c, m, 0, ev->message_bytes, ev->wire_bytes);
+		if (STYLE_OTEL)
+			((CallState *) cookie)->rcvd += ev->wire_bytes;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT:
+		m = cookie_method(c, cookie);
+		if (m == NULL)
+			break;
+		atomic_fetch_add_explicit(&m->msg_out, 1, memory_order_relaxed);
+		inner_event(c, ev, m);
+		observe_size(c, m, 1, ev->message_bytes, ev->wire_bytes);
+		if (STYLE_OTEL)
+			((CallState *) cookie)->sent += ev->wire_bytes;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CALL_ENDED:
+		m = cookie_method(c, cookie);
+		if (m != NULL)
+			pu_end(c, ev, cookie, m);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_OPENED:
+		atomic_fetch_add_explicit(&c->role->opened, 1, memory_order_relaxed);
+		inner_event(c, ev, NULL);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_CLOSED:
+		atomic_fetch_add_explicit(&c->role->closed, 1, memory_order_relaxed);
+		inner_event(c, ev, NULL);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED:
+		atomic_fetch_add_explicit(&c->role->connect_failed, 1, memory_order_relaxed);
+		inner_event(c, ev, NULL);
+		break;
+	default:
+		break;
+	}
 }
 
 static int
-pu_service_added(ProtobufCGrpcStatsUpdater *self, const ProtobufCSvcDescriptor *svc)
+pu_service_added(ProtobufCGrpcObserver *self, const ProtobufCSvcDescriptor *svc)
 {
 	Common *c = COMMON(self);
 	ProtobufCGrpcPrometheus *p = c->prom;
@@ -619,7 +606,7 @@ pu_service_added(ProtobufCGrpcStatsUpdater *self, const ProtobufCSvcDescriptor *
 }
 
 static ProtobufCGrpcStats *
-pu_get_stats(ProtobufCGrpcStatsUpdater *self)
+pu_get_stats(ProtobufCGrpcObserver *self)
 {
 	Common *c = COMMON(self);
 
@@ -627,7 +614,7 @@ pu_get_stats(ProtobufCGrpcStatsUpdater *self)
 }
 
 static void
-pu_free_stats(ProtobufCGrpcStatsUpdater *self, ProtobufCGrpcStats *s)
+pu_free_stats(ProtobufCGrpcObserver *self, ProtobufCGrpcStats *s)
 {
 	Common *c = COMMON(self);
 
@@ -635,89 +622,42 @@ pu_free_stats(ProtobufCGrpcStatsUpdater *self, ProtobufCGrpcStats *s)
 }
 
 static void
-pu_destroy(ProtobufCGrpcStatsUpdater *self)
+pu_destroy(ProtobufCGrpcObserver *self)
 {
 	Common *c = COMMON(self);
 
-	if (c->inner->destroy != NULL)
-		c->inner->destroy(c->inner);
+	protobuf_c_grpc_stats_observer_free(c->inner);
 	free(c->target);
 	free(c);	/* the Block starts with its Common */
 }
 
-static void
-pu_server_opened(ProtobufCGrpcServerStatsUpdater *self)
+/* made for a server or for a client; a client's target is told here */
+static int
+pu_attached(ProtobufCGrpcObserver *self, int is_server, const char *target)
 {
 	Common *c = COMMON(self);
+	char *t;
 
-	atomic_fetch_add_explicit(&c->role->opened, 1, memory_order_relaxed);
-	((ProtobufCGrpcServerStatsUpdater *) c->inner)->connection_opened(
-		(ProtobufCGrpcServerStatsUpdater *) c->inner);
+	if ((c->role == &c->prom->role[ROLE_SERVER]) != (is_server != 0))
+		return -1;
+	t = strdup(target != NULL ? target : "");
+	if (t == NULL)
+		return -1;
+	free(c->target);
+	c->target = t;
+	c->last_svc = NULL;
+	c->last_entry = NULL;
+	c->olast_svc = NULL;
+	c->olast_entry = NULL;
+	return 0;
 }
 
-static void
-pu_server_closed(ProtobufCGrpcServerStatsUpdater *self)
+static ProtobufCGrpcObserver *
+observer_new(ProtobufCGrpcPrometheus *p, bool server)
 {
-	Common *c = COMMON(self);
-
-	atomic_fetch_add_explicit(&c->role->closed, 1, memory_order_relaxed);
-	((ProtobufCGrpcServerStatsUpdater *) c->inner)->connection_closed(
-		(ProtobufCGrpcServerStatsUpdater *) c->inner);
-}
-
-static void
-pu_client_opened(ProtobufCGrpcClientStatsUpdater *self)
-{
-	Common *c = COMMON(self);
-
-	atomic_fetch_add_explicit(&c->role->opened, 1, memory_order_relaxed);
-	((ProtobufCGrpcClientStatsUpdater *) c->inner)->connection_opened(
-		(ProtobufCGrpcClientStatsUpdater *) c->inner);
-}
-
-static void
-pu_client_closed(ProtobufCGrpcClientStatsUpdater *self)
-{
-	Common *c = COMMON(self);
-
-	atomic_fetch_add_explicit(&c->role->closed, 1, memory_order_relaxed);
-	((ProtobufCGrpcClientStatsUpdater *) c->inner)->connection_closed(
-		(ProtobufCGrpcClientStatsUpdater *) c->inner);
-}
-
-static void
-pu_client_failed(ProtobufCGrpcClientStatsUpdater *self)
-{
-	Common *c = COMMON(self);
-
-	atomic_fetch_add_explicit(&c->role->connect_failed, 1, memory_order_relaxed);
-	((ProtobufCGrpcClientStatsUpdater *) c->inner)->connect_failed(
-		(ProtobufCGrpcClientStatsUpdater *) c->inner);
-}
-
-static void
-fill_base(ProtobufCGrpcStatsUpdater *b)
-{
-	b->method_start = pu_start;
-	b->method_input = pu_input;
-	b->method_output = pu_output;
-	b->method_end = pu_end;
-	b->service_added = pu_service_added;
-	b->get_stats = pu_get_stats;
-	b->free_stats = pu_free_stats;
-	b->destroy = pu_destroy;
-	b->method_finished_duration = pu_duration;
-	b->method_input_size = pu_input_size;
-	b->method_output_size = pu_output_size;
-}
-
-static ProtobufCGrpcServerStatsUpdater *
-pf_new_server(ProtobufCGrpcStatsUpdaterFactory *self)
-{
-	ProtobufCGrpcPrometheus *p = (ProtobufCGrpcPrometheus *) self;
-	ProtobufCGrpcServerStatsUpdater *inner =
-		protobuf_c_grpc_stats_factory_default_timed()->new_server(
-			protobuf_c_grpc_stats_factory_default_timed());
+	ProtobufCGrpcObserver *inner = server
+		? protobuf_c_grpc_stats_observer_new_server_default_timed()
+		: protobuf_c_grpc_stats_observer_new_client_default_timed();
 	Block *b;
 
 	if (inner == NULL)
@@ -727,63 +667,33 @@ pf_new_server(ProtobufCGrpcStatsUpdaterFactory *self)
 		b->c.target = strdup("");
 	if (b == NULL || b->c.target == NULL) {
 		free(b);
-		if (inner->base.destroy != NULL)
-			inner->base.destroy(&inner->base);
+		protobuf_c_grpc_stats_observer_free(inner);
 		return NULL;
 	}
 	b->c.prom = p;
-	b->c.role = &p->role[ROLE_SERVER];
-	b->c.inner = &inner->base;
-	fill_base(&b->u.server.base);
-	b->u.server.connection_opened = pu_server_opened;
-	b->u.server.connection_closed = pu_server_closed;
-	return &b->u.server;
+	b->c.role = &p->role[server ? ROLE_SERVER : ROLE_CLIENT];
+	b->c.inner = inner;
+	b->base.interest = inner->interest;
+	b->base.wants_duration = 1;
+	b->base.event = pu_event;
+	b->base.service_added = pu_service_added;
+	b->base.destroy = pu_destroy;
+	b->base.get_stats = pu_get_stats;
+	b->base.free_stats = pu_free_stats;
+	b->base.attached = pu_attached;
+	return &b->base;
 }
 
-static ProtobufCGrpcClientStatsUpdater *
-pf_new_client_target(ProtobufCGrpcStatsUpdaterFactory *self, const char *target)
+ProtobufCGrpcObserver *
+protobuf_c_grpc_prometheus_observer_new_server(ProtobufCGrpcPrometheus *p)
 {
-	ProtobufCGrpcPrometheus *p = (ProtobufCGrpcPrometheus *) self;
-	ProtobufCGrpcClientStatsUpdater *inner =
-		protobuf_c_grpc_stats_factory_default_timed()->new_client(
-			protobuf_c_grpc_stats_factory_default_timed());
-	Block *b;
-
-	if (inner == NULL)
-		return NULL;
-	b = calloc(1, sizeof(*b));
-	if (b != NULL)
-		b->c.target = strdup(target != NULL ? target : "");
-	if (b == NULL || b->c.target == NULL) {
-		free(b);
-		if (inner->base.destroy != NULL)
-			inner->base.destroy(&inner->base);
-		return NULL;
-	}
-	b->c.prom = p;
-	b->c.role = &p->role[ROLE_CLIENT];
-	b->c.inner = &inner->base;
-	fill_base(&b->u.client.base);
-	b->u.client.connection_opened = pu_client_opened;
-	b->u.client.connection_closed = pu_client_closed;
-	b->u.client.connect_failed = pu_client_failed;
-	return &b->u.client;
+	return observer_new(p, true);
 }
 
-static ProtobufCGrpcClientStatsUpdater *
-pf_new_client(ProtobufCGrpcStatsUpdaterFactory *self)
+ProtobufCGrpcObserver *
+protobuf_c_grpc_prometheus_observer_new_client(ProtobufCGrpcPrometheus *p)
 {
-	return pf_new_client_target(self, "");
-}
-
-ProtobufCGrpcStatsUpdaterFactory *
-protobuf_c_grpc_prometheus_factory(ProtobufCGrpcPrometheus *p)
-{
-	p->factory.name = "prometheus";
-	p->factory.new_client = pf_new_client;
-	p->factory.new_server = pf_new_server;
-	p->factory.new_client_target = pf_new_client_target;
-	return &p->factory;
+	return observer_new(p, false);
 }
 
 /* ---- the text format ---- */

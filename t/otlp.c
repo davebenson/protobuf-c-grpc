@@ -107,6 +107,7 @@ static TestLoop *loop;
 static ProtobufCGrpcPrometheus *prom;
 static ProtobufCGrpcServer *app_server, *coll_server;
 static ProtobufCGrpcClient *app_client;
+static ProtobufCGrpcObserver *app_sobs, *app_cobs;
 static ProtobufCGrpcOtlpExporter *ex, *ex_fast, *ex_dead;
 static ProtobufCGrpcIoSystem *tio;
 static void *step_timer;
@@ -410,14 +411,20 @@ main(void)
 	so.services = app_services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
-	so.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+	app_sobs = protobuf_c_grpc_prometheus_observer_new_server(prom);
+	test_assert(app_sobs != NULL);
+	so.observers = &app_sobs;
+	so.n_observers = 1;
 	app_server = protobuf_c_grpc_server_new(&so);
 	test_assert(app_server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(app_server, "127.0.0.1", app_port) == 0);
 	co.host = "127.0.0.1";
 	co.port = app_port;
 	co.io = test_loop_new_io(loop);
-	co.stats_factory = protobuf_c_grpc_prometheus_factory(prom);
+	app_cobs = protobuf_c_grpc_prometheus_observer_new_client(prom);
+	test_assert(app_cobs != NULL);
+	co.observers = &app_cobs;
+	co.n_observers = 1;
 	app_client = protobuf_c_grpc_client_new(&co);
 	test_assert(app_client != NULL);
 
@@ -450,6 +457,8 @@ main(void)
 
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
+	protobuf_c_grpc_stats_observer_free(app_sobs);
+	protobuf_c_grpc_stats_observer_free(app_cobs);
 	protobuf_c_grpc_prometheus_free(prom);
 	free(saved);
 	test_assert(phase == 5);
