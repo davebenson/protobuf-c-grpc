@@ -101,6 +101,11 @@ ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_new(const ProtobufCG
  */
 ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_dns_new(const char *host, unsigned port, unsigned refresh_ms);
 
+/** How long the creation of the client waits for the first lookup, so that its first call has addresses to use (default
+ *  5000 ms; 0: not at all, and the calls fail, UNAVAILABLE, until the list arrives). After that time the lookup goes
+ *  on, and its answer comes by the loop as the later ones do. Call it before the resolver is given to a client. */
+void protobuf_c_grpc_lb_resolver_dns_set_first_wait_ms(ProtobufCGrpcLbResolver *resolver, unsigned ms);
+
 /** Change what a static resolver says, as a program that has its own source of addresses (a service
  *  registry's callbacks, say) does; on the loop thread, once the resolver is in use. 0, or -1 if out of memory
  *  (the old list stays). */

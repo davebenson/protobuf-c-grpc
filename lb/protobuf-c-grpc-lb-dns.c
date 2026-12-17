@@ -17,10 +17,15 @@
 #define DEFAULT_REFRESH_MS 30000
 #define MIN_RESOLVE_NOW_MS 5000
 #define RETRY_INITIAL_MS 1000
+#define DEFAULT_FIRST_WAIT_MS 5000
 
 typedef struct Dns Dns;
 
 typedef struct Req {
+	pthread_mutex_t mu;		/* for `done` and `waiter`, between the thread and the loop */
+	pthread_cond_t cv;
+	bool done;			/* the thread has the answer */
+	bool waiter;			/* the loop waits for it (start): it takes the answer, and the thread does not post */
 	Dns *owner;			/* the loop's: NULL once the resolver is gone */
 	ProtobufCGrpcIoSystem *io;	/* a reference of ours, dropped by deliver() */
 	char *host;
@@ -38,6 +43,7 @@ struct Dns {
 	char *target;
 	unsigned port;
 	unsigned refresh_ms;
+	unsigned first_wait_ms;
 	bool host_is_ip;
 	void *timer;
 	Req *inflight;
@@ -63,6 +69,8 @@ req_free(Req *r)
 		free(r->ips[i]);
 	free(r->ips);
 	free(r->host);
+	pthread_mutex_destroy(&r->mu);
+	pthread_cond_destroy(&r->cv);
 	free(r);
 }
 
@@ -107,6 +115,14 @@ lookup_thread(void *arg)
 			r->gai_error = EAI_NONAME;
 		freeaddrinfo(res);
 	}
+	pthread_mutex_lock(&r->mu);
+	r->done = true;
+	if (r->waiter) {		/* start() has the request from here */
+		pthread_cond_signal(&r->cv);
+		pthread_mutex_unlock(&r->mu);
+		return NULL;
+	}
+	pthread_mutex_unlock(&r->mu);
 	/* if the loop cannot be told, the request and our reference on the I/O system stay: nothing
 	 * can safely release them from here */
 	(void) r->io->post(r->io, deliver, r);
@@ -123,13 +139,10 @@ schedule(Dns *d, uint64_t ms)
 	d->io->timer_start(d->io, d->timer, ms);
 }
 
+/* what the loop does with an answer: tell the watcher, and set the next lookup */
 static void
-deliver(void *arg)
+apply(Dns *d, Req *r)
 {
-	Req *r = arg;
-	Dns *d = r->owner;
-	ProtobufCGrpcIoSystem *io = r->io;
-
 	if (d != NULL) {
 		d->inflight = NULL;
 		if (r->gai_error == 0) {
@@ -156,28 +169,39 @@ deliver(void *arg)
 			schedule(d, d->retry_ms);
 		}
 	}
+}
+
+static void
+deliver(void *arg)
+{
+	Req *r = arg;
+	ProtobufCGrpcIoSystem *io = r->io;
+
+	apply(r->owner, r);
 	req_free(r);
 	io->destroy(io);		/* the reference that the lookup held */
 }
 
-static void
-start_lookup(void *arg)
+/* Begin a lookup. With `wait`, the request is for start() to take the answer of. */
+static Req *
+launch(Dns *d, bool wait)
 {
-	Dns *d = arg;
 	Req *r;
 	pthread_t th;
 	pthread_attr_t attr;
 	int rc;
 
 	if (d->inflight != NULL)
-		return;
+		return NULL;
 	r = calloc(1, sizeof *r);
 	if (r == NULL || (r->host = strdup(d->host)) == NULL) {
-		if (r != NULL)
-			free(r);
+		free(r);
 		schedule(d, d->retry_ms = d->refresh_ms);
-		return;
+		return NULL;
 	}
+	pthread_mutex_init(&r->mu, NULL);
+	pthread_cond_init(&r->cv, NULL);
+	r->waiter = wait;
 	r->owner = d;
 	r->io = d->io;
 	r->port = d->port;
@@ -191,16 +215,24 @@ start_lookup(void *arg)
 		req_free(r);
 		protobuf_c_grpc_lb_watcher_error(d->watcher, PROTOBUF_C_ERROR_UNAVAILABLE, "cannot start a lookup thread");
 		schedule(d, d->retry_ms = d->refresh_ms);
-		return;
+		return NULL;
 	}
 	d->inflight = r;
 	d->last_start_ms = now_ms();
+	return r;
+}
+
+static void
+start_lookup(void *arg)
+{
+	(void) launch(arg, false);
 }
 
 static int
 dns_start(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io, ProtobufCGrpcLbWatcher *watcher)
 {
 	Dns *d = (Dns *) self;
+	Req *r;
 
 	if (io->post == NULL || io->ref == NULL || io->destroy == NULL)
 		return -1;		/* no way back from the thread */
@@ -209,8 +241,35 @@ dns_start(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io, ProtobufCGrp
 	d->timer = io->timer_new(io, start_lookup, d);
 	if (d->timer == NULL)
 		return -1;
-	start_lookup(d);
-	return d->inflight != NULL ? 0 : -1;
+	r = launch(d, d->first_wait_ms != 0);
+	if (r == NULL)
+		return -1;
+	if (d->first_wait_ms != 0) {
+		/* the first list is wanted before the client's first call: wait for it, a while */
+		struct timespec until;
+		bool done;
+
+		clock_gettime(CLOCK_REALTIME, &until);
+		until.tv_sec += d->first_wait_ms / 1000;
+		until.tv_nsec += (long) (d->first_wait_ms % 1000) * 1000000L;
+		if (until.tv_nsec >= 1000000000L) {
+			until.tv_sec++;
+			until.tv_nsec -= 1000000000L;
+		}
+		pthread_mutex_lock(&r->mu);
+		while (!r->done && pthread_cond_timedwait(&r->cv, &r->mu, &until) == 0)
+			;
+		done = r->done;
+		r->waiter = false;	/* if it is not done, the thread posts */
+		pthread_mutex_unlock(&r->mu);
+		if (done) {
+			d->inflight = NULL;
+			apply(d, r);
+			req_free(r);
+			io->destroy(io);
+		}
+	}
+	return 0;
 }
 
 static void
@@ -269,10 +328,17 @@ protobuf_c_grpc_lb_resolver_dns_new(const char *host, unsigned port, unsigned re
 	snprintf(d->target, n, "dns:///%s:%u", host, port);
 	d->port = port;
 	d->refresh_ms = refresh_ms != 0 ? refresh_ms : DEFAULT_REFRESH_MS;
+	d->first_wait_ms = DEFAULT_FIRST_WAIT_MS;
 	d->host_is_ip = inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1;
 	d->base.target = d->target;
 	d->base.start = dns_start;
 	d->base.resolve_now = dns_resolve_now;
 	d->base.destroy = dns_destroy;
 	return &d->base;
+}
+
+void
+protobuf_c_grpc_lb_resolver_dns_set_first_wait_ms(ProtobufCGrpcLbResolver *resolver, unsigned ms)
+{
+	((Dns *) resolver)->first_wait_ms = ms;
 }

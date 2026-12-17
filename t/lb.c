@@ -230,7 +230,7 @@ main(void)
 		protobuf_c_grpc_client_free(rr);
 	}
 
-	/* the DNS resolver: the lookup is on a thread, and the list arrives by the loop */
+	/* the DNS resolver: the first lookup is waited for, so the first call has its addresses */
 	{
 		ProtobufCGrpcClient *dc;
 		int i;
@@ -240,13 +240,33 @@ main(void)
 		test_assert(lo.resolver != NULL);
 		dc = protobuf_c_grpc_lb_client_new(&lo);
 		test_assert(dc != NULL);
-		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);	/* not yet */
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
+		r = call(dc, loop);
+		test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
+		protobuf_c_grpc_client_free(dc);
+
+		/* not waited for: the list comes by the loop */
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new("127.0.0.1", pa, 0);
+		test_assert(lo.resolver != NULL);
+		protobuf_c_grpc_lb_resolver_dns_set_first_wait_ms(lo.resolver, 0);
+		dc = protobuf_c_grpc_lb_client_new(&lo);
+		test_assert(dc != NULL);
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);
 		for (i = 0; i < 100 && protobuf_c_grpc_lb_client_n_subchannels(dc) == 0; i++)
 			wait_ms(loop, 20);
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
 		r = call(dc, loop);
 		test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
-		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
+		protobuf_c_grpc_client_free(dc);
+
+		/* a name that does not resolve: the client is made, and the calls fail */
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new("no-such-host.invalid", pa, 0);
+		test_assert(lo.resolver != NULL);
+		dc = protobuf_c_grpc_lb_client_new(&lo);
+		test_assert(dc != NULL);
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);
+		r = call(dc, loop);
+		test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
 		protobuf_c_grpc_client_free(dc);
 	}
 	protobuf_c_grpc_server_free(sa);
