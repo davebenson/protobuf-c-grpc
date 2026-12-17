@@ -17,7 +17,6 @@
 #define DEFAULT_REFRESH_MS 30000
 #define MIN_RESOLVE_NOW_MS 5000
 #define RETRY_INITIAL_MS 1000
-#define DEFAULT_FIRST_WAIT_MS 5000
 
 typedef struct Dns Dns;
 
@@ -304,13 +303,27 @@ dns_destroy(ProtobufCGrpcLbResolver *self)
 }
 
 ProtobufCGrpcLbResolver *
-protobuf_c_grpc_lb_resolver_dns_new(const char *host, unsigned port, unsigned refresh_ms)
+protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *options)
 {
+	ProtobufCGrpcLbResolverDnsOptions o = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
+	const char *host;
+	unsigned port;
 	Dns *d;
 	struct in_addr v4;
 	struct in6_addr v6;
 	size_t n;
 
+	if (options == NULL || options->struct_size < sizeof(size_t))
+		return NULL;
+	memcpy(&o, options, options->struct_size < sizeof o ? options->struct_size : sizeof o);
+	if (options->struct_size < sizeof o) {		/* what the caller's version does not have: the defaults, as zero */
+		ProtobufCGrpcLbResolverDnsOptions init = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
+
+		memcpy((char *) &o + options->struct_size, (char *) &init + options->struct_size,
+		       sizeof o - options->struct_size);
+	}
+	host = o.host;
+	port = o.port;
 	if (host == NULL || *host == '\0')
 		return NULL;
 	d = calloc(1, sizeof *d);
@@ -327,18 +340,12 @@ protobuf_c_grpc_lb_resolver_dns_new(const char *host, unsigned port, unsigned re
 	}
 	snprintf(d->target, n, "dns:///%s:%u", host, port);
 	d->port = port;
-	d->refresh_ms = refresh_ms != 0 ? refresh_ms : DEFAULT_REFRESH_MS;
-	d->first_wait_ms = DEFAULT_FIRST_WAIT_MS;
+	d->refresh_ms = o.refresh_ms != 0 ? o.refresh_ms : DEFAULT_REFRESH_MS;
+	d->first_wait_ms = o.first_wait_ms;
 	d->host_is_ip = inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1;
 	d->base.target = d->target;
 	d->base.start = dns_start;
 	d->base.resolve_now = dns_resolve_now;
 	d->base.destroy = dns_destroy;
 	return &d->base;
-}
-
-void
-protobuf_c_grpc_lb_resolver_dns_set_first_wait_ms(ProtobufCGrpcLbResolver *resolver, unsigned ms)
-{
-	((Dns *) resolver)->first_wait_ms = ms;
 }
