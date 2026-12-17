@@ -70,7 +70,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
-	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c t/log.c t/trace.c t/validator.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
+	t/threads.c t/threads-server.c t/idmap.c t/status.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c t/log.c t/trace.c t/validator.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
 	t/protovalidate/checker.proto t/protovalidate/grpc-test.c t/http1-server.c \
 	examples/greeter.proto examples/libuv-server.c \
@@ -105,6 +105,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-gateway.c \
 	protobuf-c-grpc/protobuf-c-grpc-log.c \
 	protobuf-c-grpc/protobuf-c-grpc-error.c \
+	protobuf-c-grpc/protobuf-c-grpc-status.c \
 	protobuf-c-grpc/protobuf-c-grpc-unix.c \
 	protobuf-c-grpc/protobuf-c-grpc-streams.c \
 	protobuf-c-grpc/protobuf-c-grpc-svc.c \
@@ -154,6 +155,7 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc-log.h \
 	protobuf-c-grpc/protobuf-c-grpc-validator.h \
 	protobuf-c-grpc/protobuf-c-grpc-error.h \
+	protobuf-c-grpc/protobuf-c-grpc-status.h \
 	protobuf-c-grpc/protobuf-c-grpc-streams.h \
 	protobuf-c-grpc/protobuf-c-grpc-svc.h \
 	protobuf-c-grpc/protobuf-c-grpc-describe.h \
@@ -457,6 +459,15 @@ EXTRA_DIST += fuzz/fuzz-common.h fuzz/README.md fuzz/corpus
 check_PROGRAMS += t/test-idmap
 TESTS += t/test-idmap
 t_test_idmap_SOURCES = t/idmap.c
+# google.rpc.Status as a struct
+if BUILD_POLL_TESTS
+check_PROGRAMS += t/test-status
+TESTS += t/test-status
+t_test_status_SOURCES = t/status.c
+nodist_t_test_status_SOURCES = examples/greeter.pb-c.c examples/greeter.pb-c.h
+t_test_status_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_status_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+endif
 
 check_PROGRAMS += t/test-file
 TESTS += t/test-file

@@ -368,7 +368,10 @@ The response closure gets the error too, and a response stream gets it by its
     			      "no such file");
     closure(NULL, &e, closure_data);
 
-The richer error model (`grpc-status-details-bin`) is not supported.
+The richer error model (`grpc-status-details-bin`) has its struct, `ProtobufCGrpcStatus`
+(`protobuf-c-grpc-status.h`: a `google.rpc.Status` read from binary or base64 and packed again,
+with its `Any` details as a type URL and bytes, or as messages of a type that you have), but a call does
+not read or send it yet.
 
 **To improve**
 
@@ -670,8 +673,8 @@ service handle (the sync client has `ProtobufCGrpcSyncCaller`, the same):
 
 * `send_headers()` from another thread of a `thread_safe` server (the other
   functions work from any thread).
-* `-bin` encoding and decoding helpers, and `grpc-status-details-bin` read into
-  the status of a call.
+* `grpc-status-details-bin` read into the status of a call, and sent from a server
+  (the struct and the `-bin` helpers are there: `protobuf-c-grpc-status.h`).
 
 Metadata, deadlines and cancellation all want the same per-call context, so they
 should be designed together.
