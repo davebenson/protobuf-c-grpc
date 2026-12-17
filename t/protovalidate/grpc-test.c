@@ -318,6 +318,12 @@ test_factory(const ProtobufCValidatorTable *tables)
 	test_assert(v->validate(v, &good.base, &fail) == 0);
 	v->destroy(v);
 	protobuf_c_grpc_protovalidate_factory_free(f);
+	/* where is used as it is: none of the bits, nothing is checked */
+	vo.where = 0;
+	f = protobuf_c_grpc_protovalidate_factory_new(&vo);
+	test_assert(f != NULL);
+	test_assert(f->create(f, true, d, &d->methods[0], PROTOBUF_C_GRPC_VALIDATE_REQUEST) == NULL);
+	protobuf_c_grpc_protovalidate_factory_free(f);
 }
 
 int

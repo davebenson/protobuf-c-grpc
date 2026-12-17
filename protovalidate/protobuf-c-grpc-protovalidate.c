@@ -163,7 +163,7 @@ protobuf_c_grpc_protovalidate_factory_new(const ProtobufCGrpcProtovalidateOption
 			f->entries[k++] = options->tables[t].entries[i];
 	f->n = k;
 	qsort(f->entries, f->n, sizeof *f->entries, entry_cmp);
-	f->where = options->where != 0 ? options->where : ~0u;
+	f->where = options->where;
 	f->max_violations = options->max_violations != 0 ? options->max_violations : DEFAULT_MAX_VIOLATIONS;
 	f->base.create = factory_create;
 	return &f->base;

@@ -37,7 +37,7 @@ typedef struct ProtobufCValidatorTable {
 	const size_t *n_entries;
 } ProtobufCValidatorTable;
 
-/** Which messages are checked: all of them by default. A factory is a server's or a client's,
+/** Which messages are checked: all of them with the INIT macro. A factory is a server's or a client's,
  *  so only the bits of its side matter. */
 typedef enum ProtobufCGrpcProtovalidateWhere {
 	PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_REQUESTS = 1,	/**< the requests a server receives */
@@ -51,7 +51,8 @@ typedef struct ProtobufCGrpcProtovalidateOptions {
 	/** The generated validators to use. The array and the tables are copied. */
 	const ProtobufCValidatorTable *tables;
 	size_t n_tables;
-	/** ProtobufCGrpcProtovalidateWhere bits; 0 means all of them. */
+	/** ProtobufCGrpcProtovalidateWhere bits, used as they are (0 checks nothing); the
+	 *  INIT macro sets all four. */
 	unsigned where;
 	/** How many violations the failure's message tells: 0 means 5. 1 also makes the
 	 *  validation stop at the first violation (cheaper). */
@@ -59,7 +60,9 @@ typedef struct ProtobufCGrpcProtovalidateOptions {
 } ProtobufCGrpcProtovalidateOptions;
 
 #define PROTOBUF_C_GRPC_PROTOVALIDATE_OPTIONS_INIT \
-	{ sizeof(ProtobufCGrpcProtovalidateOptions) }
+	{ .struct_size = sizeof(ProtobufCGrpcProtovalidateOptions), \
+	  .where = PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_RESPONSES | \
+		   PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_RESPONSES }
 
 /** A factory for the options' validators, or NULL (no memory, or `options` is bad).
  *  Give it to `validator_factory` of the server's or client's options; free it after the servers and clients that
