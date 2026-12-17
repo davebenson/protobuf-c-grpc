@@ -316,7 +316,7 @@ protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *opt
 	if (options == NULL || options->struct_size < sizeof(size_t))
 		return NULL;
 	memcpy(&o, options, options->struct_size < sizeof o ? options->struct_size : sizeof o);
-	if (options->struct_size < sizeof o) {		/* what the caller's version does not have: the defaults, as zero */
+	if (options->struct_size < sizeof o) {		/* what the caller's version does not have: the defaults */
 		ProtobufCGrpcLbResolverDnsOptions init = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
 
 		memcpy((char *) &o + options->struct_size, (char *) &init + options->struct_size,
