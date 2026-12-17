@@ -144,6 +144,18 @@ AS_IF([test "x$with_zlib" != xno],
       [PKG_CHECK_MODULES([ZLIB], [zlib], [have_zlib=yes], [have_zlib=no])])
 AM_CONDITIONAL([WITH_ZLIB], [test "$have_zlib" = yes])
 
+AC_ARG_WITH([protovalidate], AS_HELP_STRING([--without-protovalidate], [do not build the protovalidate adapter]))
+have_protovalidate=no
+PV_PLUGIN=
+AS_IF([test "x$with_protovalidate" != xno],
+      [PKG_CHECK_MODULES([PROTOVALIDATE], [libprotobuf-c-protovalidate], [have_protovalidate=yes], [have_protovalidate=no])])
+AS_IF([test "$have_protovalidate" = yes],
+      [PV_PLUGIN=`$PKG_CONFIG --variable=plugin libprotobuf-c-protovalidate`
+       PV_PROTODIR=`$PKG_CONFIG --variable=protodir libprotobuf-c-protovalidate`
+       test -x "$PV_PLUGIN" || PV_PLUGIN=])
+AC_SUBST([PV_PLUGIN])
+AC_SUBST([PV_PROTODIR])
+AM_CONDITIONAL([WITH_PROTOVALIDATE], [test "$have_protovalidate" = yes])
 AC_ARG_WITH([zstd], AS_HELP_STRING([--without-zstd], [do not build the zstd compression plugin]))
 have_zstd=no
 AS_IF([test "x$with_zstd" != xno],
@@ -219,6 +231,8 @@ AC_ARG_ENABLE([examples], AS_HELP_STRING([--disable-examples], [do not build the
 AM_CONDITIONAL([BUILD_TESTS], [test -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
 AM_CONDITIONAL([BUILD_ENDPOINTS_TEST],
                [test -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC" -a "$have_uv" = yes -a "$have_openssl" = yes])
+AM_CONDITIONAL([BUILD_PROTOVALIDATE_TESTS],
+               [test "$have_protovalidate" = yes -a -n "$PV_PLUGIN" -a -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
 AM_CONDITIONAL([BUILD_POLL_TESTS],
                [test -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC" -a "x$with_poll" != xno])
 AM_CONDITIONAL([BUILD_POLL_ENDPOINTS_TEST],
@@ -282,5 +296,5 @@ AM_CONDITIONAL([BUILD_EXAMPLES],
                [test "x$enable_examples" != xno -a "$have_uv" = yes -a -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
 AM_CONDITIONAL([EXAMPLES_OPENSSL], [test "$have_openssl" = yes])
 
-AC_CONFIG_FILES([Makefile libprotobuf-c-grpc.pc libprotobuf-c-grpc-uv.pc libprotobuf-c-grpc-epoll.pc libprotobuf-c-grpc-uring.pc libprotobuf-c-grpc-password.pc libprotobuf-c-grpc-oauth.pc libprotobuf-c-grpc-http1.pc libprotobuf-c-grpc-gcp.pc libprotobuf-c-grpc-dispatch.pc libprotobuf-c-grpc-glib.pc libprotobuf-c-grpc-openssl.pc libprotobuf-c-grpc-gnutls.pc libprotobuf-c-grpc-zlib.pc libprotobuf-c-grpc-zstd.pc libprotobuf-c-grpc-snappy.pc libprotobuf-c-grpc-prometheus.pc libprotobuf-c-grpc-otlp.pc])
+AC_CONFIG_FILES([Makefile libprotobuf-c-grpc-protovalidate.pc libprotobuf-c-grpc.pc libprotobuf-c-grpc-uv.pc libprotobuf-c-grpc-epoll.pc libprotobuf-c-grpc-uring.pc libprotobuf-c-grpc-password.pc libprotobuf-c-grpc-oauth.pc libprotobuf-c-grpc-http1.pc libprotobuf-c-grpc-gcp.pc libprotobuf-c-grpc-dispatch.pc libprotobuf-c-grpc-glib.pc libprotobuf-c-grpc-openssl.pc libprotobuf-c-grpc-gnutls.pc libprotobuf-c-grpc-zlib.pc libprotobuf-c-grpc-zstd.pc libprotobuf-c-grpc-snappy.pc libprotobuf-c-grpc-prometheus.pc libprotobuf-c-grpc-otlp.pc])
 AC_OUTPUT

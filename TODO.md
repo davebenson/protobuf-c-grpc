@@ -187,11 +187,14 @@ how people will first meet it.
   ([go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware)'s
   logging, auth, retry, rate limit, recovery, validation): a real interceptor
   chain, instead of wrapping services by hand.
-- [x] **Validation** of messages: the hook is here (`protobuf-c-grpc-validator.h`: a factory in
-  the options of a server or client makes a validator for each method's requests and responses).
-  The rules of [protovalidate](https://github.com/bufbuild/protovalidate) are a separate package,
-  `protobuf-c-protovalidate` (the protoc plugin, its runtime, a factory for this hook, and the
-  conformance run). A `BadRequest` detail on the refusal waits for `grpc-status-details-bin`.
+- [x] **Validation** of messages: the hook is here (`protobuf-c-grpc-validator.h`: the factory in
+  the options of a server or client makes a validator for each method's requests and responses;
+  write one by hand for your own checks). The rules of
+  [protovalidate](https://github.com/bufbuild/protovalidate), CEL included, are a separate package,
+  `protobuf-c-protovalidate` (the protoc plugin, its runtime and the conformance run); if it is installed,
+  `libprotobuf-c-grpc-protovalidate` (`protobuf-c-grpc-protovalidate.h`) makes the factory from the code
+  that its plugin generates, and checks everything by default. A `BadRequest` detail on the refusal
+  waits for `grpc-status-details-bin`.
 
 ## Name resolution and balancing
 

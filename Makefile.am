@@ -50,7 +50,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	stress/dotnet/MinClient/MinClient.csproj stress/dotnet/MinClient/Program.cs \
 	METRICS.md THREADS.md TRANSPORTS.md stress/README.md \
 	libprotobuf-c-grpc.pc.in libprotobuf-c-grpc-uv.pc.in \
-	libprotobuf-c-grpc-openssl.pc.in libprotobuf-c-grpc-zlib.pc.in libprotobuf-c-grpc-zstd.pc.in libprotobuf-c-grpc-snappy.pc.in protobuf-c-grpc/protobuf-c-grpc-zstd.h protobuf-c-grpc/protobuf-c-grpc-snappy.h protobuf-c-grpc/protobuf-c-grpc-compress.h t/compress.c libprotobuf-c-grpc-uring.pc.in libprotobuf-c-grpc-epoll.pc.in libprotobuf-c-grpc-password.pc.in libprotobuf-c-grpc-oauth.pc.in libprotobuf-c-grpc-http1.pc.in libprotobuf-c-grpc-gcp.pc.in gcp/service-account-key.proto t/gcp.c examples/gcp-service-account.c \
+	libprotobuf-c-grpc-openssl.pc.in libprotobuf-c-grpc-zlib.pc.in libprotobuf-c-grpc-zstd.pc.in libprotobuf-c-grpc-protovalidate.pc.in libprotobuf-c-grpc-snappy.pc.in protobuf-c-grpc/protobuf-c-grpc-zstd.h protobuf-c-grpc/protobuf-c-grpc-snappy.h protobuf-c-grpc/protobuf-c-grpc-compress.h t/compress.c libprotobuf-c-grpc-uring.pc.in libprotobuf-c-grpc-epoll.pc.in libprotobuf-c-grpc-password.pc.in libprotobuf-c-grpc-oauth.pc.in libprotobuf-c-grpc-http1.pc.in libprotobuf-c-grpc-gcp.pc.in gcp/service-account-key.proto t/gcp.c examples/gcp-service-account.c \
 	t/registry/registry.c t/registry/parse.c t/registry/descriptors.c t/registry/reflection.c t/registry/descriptor-sets.sh \
 	t/registry/registry.proto t/registry/registry-top.proto t/registry/registry-root.proto t/registry/parse-proto2.proto \
 	t/registry/svc.proto t/registry/greet.proto t/registry/editions.proto t/registry/group.proto \
@@ -72,6 +72,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
 	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c t/log.c t/trace.c t/validator.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
+	t/protovalidate/checker.proto t/protovalidate/grpc-test.c \
 	examples/greeter.proto examples/libuv-server.c \
 	examples/libuv-client.c examples/cloud-auth-client.c examples/smoke-test.sh examples/background-rpc.c \
 	stress/stress.proto stress/driver.cc stress/common.c stress/common.h \
@@ -310,6 +311,15 @@ libprotobuf_c_grpc_zlib_la_LIBADD = libprotobuf-c-grpc.la $(ZLIB_LIBS)
 libprotobuf_c_grpc_zlib_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-zlib.h
 pkgconfig_DATA += libprotobuf-c-grpc-zlib.pc
+endif
+if WITH_PROTOVALIDATE
+lib_LTLIBRARIES += libprotobuf-c-grpc-protovalidate.la
+libprotobuf_c_grpc_protovalidate_la_SOURCES = protovalidate/protobuf-c-grpc-protovalidate.c
+libprotobuf_c_grpc_protovalidate_la_CPPFLAGS = $(AM_CPPFLAGS) $(PROTOVALIDATE_CFLAGS)
+libprotobuf_c_grpc_protovalidate_la_LIBADD = libprotobuf-c-grpc.la $(PROTOVALIDATE_LIBS)
+libprotobuf_c_grpc_protovalidate_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-protovalidate.h
+pkgconfig_DATA += libprotobuf-c-grpc-protovalidate.pc
 endif
 if WITH_ZSTD
 lib_LTLIBRARIES += libprotobuf-c-grpc-zstd.la
@@ -812,6 +822,20 @@ t_test_validator_poll_SOURCES = t/validator.c t/loop-backend-poll.c
 nodist_t_test_validator_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_validator_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_validator_poll_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+endif
+# the protovalidate adapter, with a service whose messages have rules
+if BUILD_PROTOVALIDATE_TESTS
+check_PROGRAMS += t/protovalidate/test-protovalidate
+TESTS += t/protovalidate/test-protovalidate
+t_protovalidate_test_protovalidate_SOURCES = t/protovalidate/grpc-test.c t/loop-backend-poll.c
+nodist_t_protovalidate_test_protovalidate_SOURCES = t/protovalidate/checker.pb-c.c t/protovalidate/checker.svc.pb-c.c t/protovalidate/checker.protovalidate.pb-c.c \
+	t/protovalidate/checker.pb-c.h t/protovalidate/checker.svc.pb-c.h t/protovalidate/checker.protovalidate.pb-c.h
+t_protovalidate_test_protovalidate_CPPFLAGS = $(AM_CPPFLAGS) $(PROTOVALIDATE_CFLAGS) -I$(srcdir) -I$(srcdir)/t -I$(builddir)/t/protovalidate
+t_protovalidate_test_protovalidate_LDADD = libprotobuf-c-grpc-protovalidate.la libprotobuf-c-grpc.la $(PROTOVALIDATE_LIBS) $(PROTOBUF_C_LIBS)
+BUILT_SOURCES += t/protovalidate/checker.stamp
+CLEANFILES += t/protovalidate/checker.stamp t/protovalidate/checker.pb-c.c t/protovalidate/checker.pb-c.h t/protovalidate/checker.svc.pb-c.c t/protovalidate/checker.svc.pb-c.h t/protovalidate/checker.protovalidate.pb-c.c t/protovalidate/checker.protovalidate.pb-c.h
+t/protovalidate/checker.stamp: t/protovalidate/checker.proto $(PROTOC_GEN_C_SVC_DEP)
+	$(AM_V_GEN)$(MKDIR_P) t/protovalidate && $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) --plugin=protoc-gen-c-svc=$(PROTOC_GEN_C_SVC) --plugin=protoc-gen-c-protovalidate=$(PV_PLUGIN) -I$(top_srcdir)/t/protovalidate -I$(PV_PROTODIR) --c_out=t/protovalidate --c-svc_out=t/protovalidate --c-protovalidate_out=t/protovalidate checker.proto && touch $@
 endif
 # Prometheus plugin and its endpoint
 if BUILD_UV_TESTS

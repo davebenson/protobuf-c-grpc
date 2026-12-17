@@ -17,6 +17,8 @@
 #   protobuf-c-grpc-gnutls   GnuTLS secure transport  (needs GnuTLS)
 #   protobuf-c-grpc-zlib     gzip and deflate message compression (needs zlib)
 #   protobuf-c-grpc-zstd     zstd message compression   (needs libzstd)
+#   protobuf-c-grpc-protovalidate  protovalidate rules for a server or client
+#                            (needs protobuf-c-protovalidate)
 #   protobuf-c-grpc-snappy   snappy message compression (needs libsnappy)
 cmake_minimum_required(VERSION 3.10 FATAL_ERROR)
 project(protobuf-c-grpc VERSION 0.1.0 LANGUAGES C)
@@ -138,6 +140,13 @@ if(WITH_OPENSSL)
   endif()
 endif()
 
+option(WITH_PROTOVALIDATE "Build the protovalidate adapter (needs protobuf-c-protovalidate)" ON)
+if(WITH_PROTOVALIDATE)
+  pkg_check_modules(PROTOVALIDATE IMPORTED_TARGET libprotobuf-c-protovalidate)
+  if(NOT PROTOVALIDATE_FOUND)
+    message(STATUS "protobuf-c-protovalidate not found: not building protobuf-c-grpc-protovalidate")
+  endif()
+endif()
 option(WITH_ZSTD "Build the zstd compression plugin" ON)
 option(WITH_SNAPPY "Build the snappy compression plugin" ON)
 if(WITH_ZSTD)
@@ -492,6 +501,18 @@ if(GLIB2_FOUND)
   install(FILES protobuf-c-grpc/protobuf-c-grpc-glib.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-glib)
+endif()
+if(PROTOVALIDATE_FOUND)
+  add_library(protobuf-c-grpc-protovalidate protovalidate/protobuf-c-grpc-protovalidate.c)
+  target_include_directories(protobuf-c-grpc-protovalidate PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(protobuf-c-grpc-protovalidate PUBLIC protobuf-c-grpc PkgConfig::PROTOVALIDATE)
+  target_compile_options(protobuf-c-grpc-protovalidate PRIVATE -Wall -Wextra)
+  set_target_properties(protobuf-c-grpc-protovalidate PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+  install(TARGETS protobuf-c-grpc-protovalidate ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES protobuf-c-grpc/protobuf-c-grpc-protovalidate.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+  grpc_pc(protobuf-c-grpc-protovalidate)
 endif()
 if(ZSTD_FOUND)
   add_library(protobuf-c-grpc-zstd zstd/protobuf-c-grpc-zstd.c)
@@ -1252,6 +1273,32 @@ if(BUILD_TESTS)
     target_link_libraries(test-validator-${backend} protobuf-c-grpc-${lib})
     add_test(NAME validator-${backend} COMMAND test-validator-${backend})
     set_tests_properties(validator-${backend} PROPERTIES TIMEOUT 60)
+
+    # the protovalidate adapter, with a service whose messages have rules (poll only)
+    if(PROTOVALIDATE_FOUND AND BUILD_GENERATOR AND "${backend}" STREQUAL "poll")
+      pkg_get_variable(PV_PLUGIN libprotobuf-c-protovalidate plugin)
+      pkg_get_variable(PV_PROTODIR libprotobuf-c-protovalidate protodir)
+      if(EXISTS "${PV_PLUGIN}")
+        set(PVT ${CMAKE_CURRENT_BINARY_DIR}/t/protovalidate)
+        file(MAKE_DIRECTORY ${PVT})
+        set(PVCHECKER ${PVT}/checker.pb-c.c ${PVT}/checker.pb-c.h ${PVT}/checker.svc.pb-c.c ${PVT}/checker.svc.pb-c.h
+                      ${PVT}/checker.protovalidate.pb-c.c ${PVT}/checker.protovalidate.pb-c.h)
+        add_custom_command(
+          OUTPUT ${PVCHECKER}
+          COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C}
+                  --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC}
+                  --plugin=protoc-gen-c-protovalidate=${PV_PLUGIN}
+                  -I${CMAKE_CURRENT_SOURCE_DIR}/t/protovalidate -I${PV_PROTODIR}
+                  --c_out=${PVT} --c-svc_out=${PVT} --c-protovalidate_out=${PVT} checker.proto
+          DEPENDS t/protovalidate/checker.proto protoc-gen-c-svc)
+        add_executable(test-protovalidate t/protovalidate/grpc-test.c t/loop-backend-poll.c ${PVCHECKER})
+        target_include_directories(test-protovalidate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+          ${CMAKE_CURRENT_SOURCE_DIR}/t ${PVT})
+        target_link_libraries(test-protovalidate protobuf-c-grpc-protovalidate protobuf-c-grpc-${lib})
+        add_test(NAME protovalidate COMMAND test-protovalidate)
+        set_tests_properties(protovalidate PROPERTIES TIMEOUT 60)
+      endif()
+    endif()
 
     add_executable(test-trace-${backend} t/trace.c
       t/loop-backend-${backend}.c
