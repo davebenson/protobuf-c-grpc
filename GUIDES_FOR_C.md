@@ -375,7 +375,9 @@ whose details are messages of the types of a registry. The common error detail t
 `ResourceInfo`, `Help`, `LocalizedMessage`) are generated in
 `<protobuf-c-grpc/google/rpc/error_details.pb-c.h>`, and are the standard registry's, which the
 parsers use by default; a detail of any other type is left out unless you give them a registry that has
-it (`protobuf_c_grpc_status_registry_new()` makes one to add yours to). Needs protobuf-c 1.5.3. A call
+it (`protobuf_c_grpc_status_registry_new()` makes one to add yours to). There is a macro for each, such as
+`protobuf_c_grpc_status_find_detail_bad_request(st)`, that finds the first one as a pointer to its struct (you
+have to include the generated header to use them). Needs protobuf-c 1.5.3. A call
 does not read or send the header yet.
 
 **To improve**

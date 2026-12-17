@@ -21,8 +21,7 @@
  *     if (st == NULL)
  *         fprintf(stderr, "bad status details: %s\n", error);
  *     else {
- *         const Google__Rpc__BadRequest *br = (const Google__Rpc__BadRequest *)
- *             protobuf_c_grpc_status_find_detail(st, &google__rpc__bad_request__descriptor);
+ *         const Google__Rpc__BadRequest *br = protobuf_c_grpc_status_find_detail_bad_request(st);
  *         ...
  *         protobuf_c_grpc_status_free(st);
  *     }
@@ -74,6 +73,45 @@ int protobuf_c_grpc_status_add_detail(ProtobufCGrpcStatus *status, const Protobu
  *  The message belongs to the status. */
 const ProtobufCMessage *protobuf_c_grpc_status_find_detail(const ProtobufCGrpcStatus *status,
 							   const ProtobufCMessageDescriptor *descriptor);
+
+/*
+ * The first detail of each of the common error types, as a pointer to its struct (NULL if the status
+ * has none): `const Google__Rpc__BadRequest *br = protobuf_c_grpc_status_find_detail_bad_request(st);`.
+ * They are macros, and expand to the types and descriptors of the generated code of
+ * google/rpc/error_details.proto, so to use one you have to include
+ * <protobuf-c-grpc/google/rpc/error_details.pb-c.h> first (this header does not, so that a program
+ * that does not read details does not need it).
+ */
+#define protobuf_c_grpc_status_find_detail_error_info(st) \
+	((const Google__Rpc__ErrorInfo *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__error_info__descriptor))
+#define protobuf_c_grpc_status_find_detail_retry_info(st) \
+	((const Google__Rpc__RetryInfo *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__retry_info__descriptor))
+#define protobuf_c_grpc_status_find_detail_debug_info(st) \
+	((const Google__Rpc__DebugInfo *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__debug_info__descriptor))
+#define protobuf_c_grpc_status_find_detail_quota_failure(st) \
+	((const Google__Rpc__QuotaFailure *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__quota_failure__descriptor))
+#define protobuf_c_grpc_status_find_detail_precondition_failure(st) \
+	((const Google__Rpc__PreconditionFailure *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__precondition_failure__descriptor))
+#define protobuf_c_grpc_status_find_detail_bad_request(st) \
+	((const Google__Rpc__BadRequest *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__bad_request__descriptor))
+#define protobuf_c_grpc_status_find_detail_request_info(st) \
+	((const Google__Rpc__RequestInfo *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__request_info__descriptor))
+#define protobuf_c_grpc_status_find_detail_resource_info(st) \
+	((const Google__Rpc__ResourceInfo *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__resource_info__descriptor))
+#define protobuf_c_grpc_status_find_detail_help(st) \
+	((const Google__Rpc__Help *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__help__descriptor))
+#define protobuf_c_grpc_status_find_detail_localized_message(st) \
+	((const Google__Rpc__LocalizedMessage *) protobuf_c_grpc_status_find_detail( \
+		(st), &google__rpc__localized_message__descriptor))
 
 /**
  * The registry of the standard detail messages (google/rpc/error_details.proto, and

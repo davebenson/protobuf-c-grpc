@@ -58,14 +58,13 @@ test_wire(void)
 		t = protobuf_c_grpc_status_unpack(packed, n, NULL, &why);
 		test_assert(t != NULL && t->code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 		test_assert(strcmp(t->message, "bad") == 0 && t->n_details == 2);
-		got = (const Google__Rpc__ErrorInfo *) protobuf_c_grpc_status_find_detail(
-			t, &google__rpc__error_info__descriptor);
+		got = protobuf_c_grpc_status_find_detail_error_info(t);
 		test_assert(got != NULL && strcmp(got->reason, "STOCKOUT") == 0 && strcmp(got->domain, "example.com") == 0);
-		gotbr = (const Google__Rpc__BadRequest *) protobuf_c_grpc_status_find_detail(
-			t, &google__rpc__bad_request__descriptor);
+		gotbr = protobuf_c_grpc_status_find_detail_bad_request(t);
 		test_assert(gotbr != NULL && gotbr->n_field_violations == 1);
 		test_assert(strcmp(gotbr->field_violations[0]->field, "name") == 0);
-		test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__help__descriptor) == NULL);
+		test_assert(protobuf_c_grpc_status_find_detail_help(t) == NULL);
+		test_assert(protobuf_c_grpc_status_find_detail_bad_request(NULL) == NULL);
 		/* and packed again, the same bytes */
 		{
 			size_t n2;
@@ -117,8 +116,7 @@ test_wire(void)
 		test_assert(text != NULL);
 		t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), NULL, NULL);
 		test_assert(t != NULL);
-		got = (const Google__Rpc__RetryInfo *) protobuf_c_grpc_status_find_detail(
-			t, &google__rpc__retry_info__descriptor);
+		got = protobuf_c_grpc_status_find_detail_retry_info(t);
 		test_assert(got != NULL && got->retry_delay != NULL && got->retry_delay->seconds == 3 &&
 			    got->retry_delay->nanos == 500000000);
 		free(text);
