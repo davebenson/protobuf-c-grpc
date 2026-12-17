@@ -105,11 +105,19 @@ subchannel_next_backoff(Subchannel *s)
 }
 
 static void
+subchannel_trouble(Subchannel *s)
+{
+	if (s->trouble != NULL && !s->retired && !SHUTTING_DOWN(s))
+		s->trouble(s->trouble_arg);
+}
+
+static void
 subchannel_enter_backoff(Subchannel *s)
 {
 	s->state = SUBCHANNEL_BACKOFF;
 	if (s->backoff_timer != NULL)
 		s->env->io->timer_start(s->env->io, s->backoff_timer, subchannel_next_backoff(s));
+	subchannel_trouble(s);
 }
 
 static void
@@ -194,6 +202,7 @@ subchannel_pump_closing(ConnPump *p, void *arg)
 	} else if (p->established) {
 		s->state = SUBCHANNEL_IDLE;	/* a working connection was lost */
 		s->backoff_ms = 0;
+		subchannel_trouble(s);
 	} else {
 		subchannel_enter_backoff(s);	/* never got an answer */
 	}

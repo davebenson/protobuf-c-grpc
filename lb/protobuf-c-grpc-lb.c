@@ -82,6 +82,16 @@ address_key(const ProtobufCGrpcLbAddress *a)
 	return key;
 }
 
+/* a subchannel failed to connect, or lost its connection: the addresses may be out of date */
+static void
+lb_trouble(void *arg)
+{
+	Lb *lb = arg;
+
+	if (lb->resolver != NULL && lb->resolver->resolve_now != NULL)
+		lb->resolver->resolve_now(lb->resolver);
+}
+
 static LbSub *
 sub_new(Lb *lb, const ProtobufCGrpcLbAddress *a, char *key)
 {
@@ -99,6 +109,8 @@ sub_new(Lb *lb, const ProtobufCGrpcLbAddress *a, char *key)
 	}
 	protobuf_c_grpc__subchannel_init(&s->sub, lb->env, host, a->port);
 	s->sub.server_name = s->server_name_copy;
+	s->sub.trouble = lb_trouble;
+	s->sub.trouble_arg = lb;
 	s->addr.host = s->sub.host;
 	s->addr.port = a->port;
 	s->addr.server_name = s->server_name_copy;

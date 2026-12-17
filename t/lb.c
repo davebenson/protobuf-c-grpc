@@ -114,6 +114,35 @@ start(TestLoop *loop, Example__Greeter_AsyncSvc *svc, unsigned port)
 	return server;
 }
 
+/* a resolver that gives one address and counts how often it is asked to look again */
+typedef struct {
+	ProtobufCGrpcLbResolver base;
+	ProtobufCGrpcLbAddress addr;
+	int asked;
+} Counting;
+
+static int
+counting_start(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io, ProtobufCGrpcLbWatcher *w)
+{
+	Counting *c = (Counting *) self;
+
+	(void) io;
+	protobuf_c_grpc_lb_watcher_update(w, &c->addr, 1);
+	return 0;
+}
+
+static void
+counting_now(ProtobufCGrpcLbResolver *self)
+{
+	((Counting *) self)->asked++;
+}
+
+static void
+counting_destroy(ProtobufCGrpcLbResolver *self)
+{
+	(void) self;		/* static */
+}
+
 int
 main(void)
 {
@@ -273,6 +302,42 @@ main(void)
 		r = call(dc, loop);
 		test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
 		protobuf_c_grpc_client_free(dc);
+	}
+
+	/* a failed attempt asks the resolver to look again */
+	{
+		static Counting cnt;
+		ProtobufCGrpcClient *fc;
+
+		cnt.base.start = counting_start;
+		cnt.base.resolve_now = counting_now;
+		cnt.base.destroy = counting_destroy;
+		cnt.addr.host = "127.0.0.1";
+		cnt.addr.port = test_free_port();	/* nothing there */
+		lo.resolver = &cnt.base;
+		fc = protobuf_c_grpc_lb_client_new(&lo);
+		test_assert(fc != NULL);
+		r = call(fc, loop);
+		test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
+		test_assert(cnt.asked >= 1);
+		protobuf_c_grpc_client_free(fc);
+
+		/* and so does a connection that was working and is lost */
+		{
+			ProtobufCGrpcServer *sc;
+
+			cnt.addr.port = test_free_port();
+			sc = start(loop, &svc_a, cnt.addr.port);
+			cnt.asked = 0;
+			fc = protobuf_c_grpc_lb_client_new(&lo);
+			test_assert(fc != NULL);
+			r = call(fc, loop);
+			test_assert(r.code == 0 && cnt.asked == 0);
+			protobuf_c_grpc_server_free(sc);
+			wait_ms(loop, 100);
+			test_assert(cnt.asked >= 1);
+			protobuf_c_grpc_client_free(fc);
+		}
 	}
 	protobuf_c_grpc_server_free(sa);
 	protobuf_c_grpc_server_free(sb);

@@ -42,6 +42,10 @@ typedef struct Subchannel {
 	char *host;				/* owned */
 	unsigned port;
 	const char *server_name;		/* of the TLS session, if not the client's: the owner's */
+	/* optional: an attempt failed, or a working connection was lost, and the owner is not winding it down (a load
+	 * balancer asks its resolver to look again) */
+	void (*trouble)(void *arg);
+	void *trouble_arg;
 	bool retired;				/* no more calls: it closes when its calls are done */
 	SubchannelState state;
 	ProtobufCGrpcConn *conn;		/* while CONNECTING or READY */
