@@ -449,6 +449,8 @@ check_text(void)
 	HAS(t, "grpc_client_msg_sent_total{grpc_type=\"client_stream\"," GS ",grpc_method=\"Collect\"} 2\n");
 	HAS(t, "grpc_client_connections_opened_total 1\n");
 	HAS(t, "grpc_client_connect_failures_total 0\n");
+	HAS(t, "grpc_client_subchannels{state=\"ready\"} 1\n");
+	HAS(t, "grpc_client_subchannels{state=\"backoff\"} 0\n");
 	/* every family has a HELP and a TYPE once, before its samples */
 	{
 		const char *p = strstr(t, "# TYPE grpc_server_handled_total");

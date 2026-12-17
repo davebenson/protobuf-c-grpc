@@ -224,6 +224,8 @@ typedef struct {
 	bool per_method;		/* "default": a table of the methods */
 	Counters total;
 	uint64_t opened, closed, connect_failures;
+	uint64_t subchannels[4];	/* in each state now (idle, connecting, ready, backoff) */
+	uint64_t lb_addresses, lb_updates, lb_resolve_failures;
 	MethodTable table;
 } StockStats;
 
@@ -286,6 +288,20 @@ stats_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 	case PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED:
 		s->connect_failures++;
 		break;
+	case PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE:
+		/* GONE, as the old state, is a new subchannel; as the new, one that is no more */
+		if (ev->subchannel_old_state >= 0 && ev->subchannel_old_state < 4 && s->subchannels[ev->subchannel_old_state] > 0)
+			s->subchannels[ev->subchannel_old_state]--;
+		if (ev->subchannel_state >= 0 && ev->subchannel_state < 4)
+			s->subchannels[ev->subchannel_state]++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES:
+		s->lb_updates++;
+		s->lb_addresses = ev->n_addresses;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED:
+		s->lb_resolve_failures++;
+		break;
 	default:
 		break;
 	}
@@ -320,6 +336,13 @@ stats_get(ProtobufCGrpcObserver *self)
 	s->connections_opened = d->opened;
 	s->connections_closed = d->closed;
 	s->connect_failures = d->connect_failures;
+	s->subchannels_idle = d->subchannels[0];
+	s->subchannels_connecting = d->subchannels[1];
+	s->subchannels_ready = d->subchannels[2];
+	s->subchannels_backoff = d->subchannels[3];
+	s->lb_addresses = d->lb_addresses;
+	s->lb_updates = d->lb_updates;
+	s->lb_resolve_failures = d->lb_resolve_failures;
 	if (d->per_method && table_snapshot(&d->table, s) != 0) {
 		free(s);
 		return NULL;
@@ -361,7 +384,10 @@ stock_new(bool is_server, bool per_method, bool timed)
 	if (d == NULL)
 		return NULL;
 	if (!is_server)
-		interest |= PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED);
+		interest |= PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED) |
+			PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE) |
+			PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES) |
+			PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED);
 	d->is_server = is_server;
 	d->per_method = per_method;
 	d->timed = timed;
@@ -520,6 +546,16 @@ protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *s)
 	if (!s->is_server)
 		text_printf(&t, ", %llu connection attempts failed",
 			    (unsigned long long) s->connect_failures);
+	if (!s->is_server && (s->lb_updates != 0 || s->lb_resolve_failures != 0))
+		text_printf(&t, "; %llu addresses (%llu ready, %llu connecting, %llu idle, %llu backing off), "
+			    "%llu lists, %llu lookups failed",
+			    (unsigned long long) s->lb_addresses,
+			    (unsigned long long) s->subchannels_ready,
+			    (unsigned long long) s->subchannels_connecting,
+			    (unsigned long long) s->subchannels_idle,
+			    (unsigned long long) s->subchannels_backoff,
+			    (unsigned long long) s->lb_updates,
+			    (unsigned long long) s->lb_resolve_failures);
 	if (s->has_timings)
 		text_timings(&t, s->completed, s->total_duration_ns,
 			     s->max_duration_ns);

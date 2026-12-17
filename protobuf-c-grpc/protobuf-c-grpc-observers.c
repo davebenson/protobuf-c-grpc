@@ -17,10 +17,23 @@ protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind)
 		"conn_opened", "conn_closed", "connect_failed", "goaway", "keepalive",
 		"drain", "protocol_error", "call_started", "call_ended", "call_rejected",
 		"stream_reset", "message_received", "message_sent", "message_error",
-		"call_headers", "validation_failed"
+		"call_headers", "validation_failed", "subchannel_state", "lb_addresses", "lb_resolve_failed"
 	};
 
 	return (unsigned) kind < PROTOBUF_C_GRPC_EVENT_N_KINDS ? names[kind] : "?";
+}
+
+const char *
+protobuf_c_grpc_subchannel_state_name(ProtobufCGrpcSubchannelState state)
+{
+	switch (state) {
+	case PROTOBUF_C_GRPC_SUBCHANNEL_IDLE: return "idle";
+	case PROTOBUF_C_GRPC_SUBCHANNEL_CONNECTING: return "connecting";
+	case PROTOBUF_C_GRPC_SUBCHANNEL_READY: return "ready";
+	case PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF: return "backoff";
+	case PROTOBUF_C_GRPC_SUBCHANNEL_GONE: return "gone";
+	}
+	return "?";
 }
 
 const char *

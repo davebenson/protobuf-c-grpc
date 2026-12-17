@@ -22,6 +22,7 @@ struct LbSub {
 	char *server_name_copy;
 	unsigned weight;
 	bool listed;			/* in the resolver's list now (else retired) */
+	bool was_listed;		/* in the list before the update that is under way */
 	LbSub *next;			/* all of them */
 };
 
@@ -109,6 +110,7 @@ sub_new(Lb *lb, const ProtobufCGrpcLbAddress *a, char *key)
 	}
 	protobuf_c_grpc__subchannel_init(&s->sub, lb->env, host, a->port);
 	s->sub.server_name = s->server_name_copy;
+	protobuf_c_grpc__subchannel_announce(&s->sub);
 	s->sub.trouble = lb_trouble;
 	s->sub.trouble_arg = lb;
 	s->addr.host = s->sub.host;
@@ -151,7 +153,7 @@ lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
 {
 	LbSub **order = NULL, *s;
 	char **keys = NULL;
-	size_t i, j, m = 0;
+	size_t i, j, m = 0, n_new = 0, n_removed = 0;
 
 	if (lb->shut_down)
 		return;
@@ -159,8 +161,10 @@ lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
 	order = calloc(n ? n : 1, sizeof *order);
 	if (keys == NULL || order == NULL)
 		goto done;			/* out of memory: what there was stays */
-	for (s = lb->all; s != NULL; s = s->next)
+	for (s = lb->all; s != NULL; s = s->next) {
+		s->was_listed = s->listed;
 		s->listed = false;
+	}
 	for (i = 0; i < n; i++) {
 		char *key;
 		LbSub *found = NULL;
@@ -190,6 +194,7 @@ lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
 			}
 			found->next = lb->all;
 			lb->all = found;
+			n_new++;
 		} else {
 			free(key);			/* the subchannel has its own */
 			key = found->key;
@@ -201,8 +206,19 @@ lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
 	}
 	/* what is not listed any more is retired */
 	for (s = lb->all; s != NULL; s = s->next)
-		if (!s->listed)
+		if (!s->listed) {
+			if (s->was_listed)
+				n_removed++;
 			protobuf_c_grpc__subchannel_retire(&s->sub);
+		}
+	if (OBS_WANTS(lb->env->obs, PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES)) {
+		ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES, PROTOBUF_C_GRPC_LOG_INFO);
+
+		ev.n_addresses = m;
+		ev.n_added = n_new;
+		ev.n_removed = n_removed;
+		protobuf_c_grpc__obs_emit(lb->env->obs, &ev, NULL);
+	}
 	free(lb->order);
 	lb->order = order;
 	lb->n_order = m;
@@ -245,6 +261,13 @@ protobuf_c_grpc_lb_watcher_error(ProtobufCGrpcLbWatcher *watcher, ProtobufCError
 	free(lb->error_message);
 	lb->error_message = copy;
 	lb->error_code = code;
+	if (OBS_WANTS(lb->env->obs, PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED)) {
+		ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED, PROTOBUF_C_GRPC_LOG_WARN);
+
+		ev.status = code;
+		ev.message = message;
+		protobuf_c_grpc__obs_emit(lb->env->obs, &ev, NULL);
+	}
 }
 
 /* ---- the provider ---- */

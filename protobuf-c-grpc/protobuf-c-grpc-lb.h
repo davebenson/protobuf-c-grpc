@@ -129,12 +129,12 @@ int protobuf_c_grpc_lb_resolver_static_set(ProtobufCGrpcLbResolver *resolver,
 /* ------------------------------------------------------------------ */
 /* Policies */
 
-typedef enum {
-	PROTOBUF_C_GRPC_LB_IDLE,	/**< not connected, and not trying */
-	PROTOBUF_C_GRPC_LB_CONNECTING,
-	PROTOBUF_C_GRPC_LB_READY,
-	PROTOBUF_C_GRPC_LB_BACKOFF	/**< the last attempt failed: waiting to try again */
-} ProtobufCGrpcLbState;
+/** The states of a subchannel: those of SUBCHANNEL_STATE events (GONE is not one that a policy sees). */
+typedef ProtobufCGrpcSubchannelState ProtobufCGrpcLbState;
+#define PROTOBUF_C_GRPC_LB_IDLE PROTOBUF_C_GRPC_SUBCHANNEL_IDLE
+#define PROTOBUF_C_GRPC_LB_CONNECTING PROTOBUF_C_GRPC_SUBCHANNEL_CONNECTING
+#define PROTOBUF_C_GRPC_LB_READY PROTOBUF_C_GRPC_SUBCHANNEL_READY
+#define PROTOBUF_C_GRPC_LB_BACKOFF PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF
 
 /** The connection of an address, as a policy sees it. */
 typedef struct ProtobufCGrpcLbSubchannel ProtobufCGrpcLbSubchannel;

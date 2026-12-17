@@ -32,6 +32,18 @@ extern "C" {
 /** The most observers (stats and yours together) of a server, client or connection. */
 #define PROTOBUF_C_GRPC_MAX_OBSERVERS 8
 
+/** The states of a subchannel (SUBCHANNEL_STATE). */
+typedef enum ProtobufCGrpcSubchannelState {
+	PROTOBUF_C_GRPC_SUBCHANNEL_IDLE,	/**< no connection, and none being made */
+	PROTOBUF_C_GRPC_SUBCHANNEL_CONNECTING,
+	PROTOBUF_C_GRPC_SUBCHANNEL_READY,
+	PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF,	/**< the last attempt failed: waiting to try again */
+	PROTOBUF_C_GRPC_SUBCHANNEL_GONE		/**< the subchannel is no more (the address left the list, or the client was freed) */
+} ProtobufCGrpcSubchannelState;
+
+/** The lower case name of a state ("backoff"), or "?". */
+const char *protobuf_c_grpc_subchannel_state_name(ProtobufCGrpcSubchannelState state);
+
 /** What happened. The bit of a kind, in `interest`, is PROTOBUF_C_GRPC_EVENT_BIT(kind). */
 typedef enum ProtobufCGrpcEventKind {
 	/** A connection was made (the TCP connection; TLS may still be under way).
@@ -100,6 +112,18 @@ typedef enum ProtobufCGrpcEventKind {
 	 *  the status, in its CALL_ENDED. (A client's request that is refused before its call
 	 *  has begun is told after CALL_STARTED, as the call fails at once.) */
 	PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED,
+	/** A client's connection to one address (a subchannel: a plain client has one, a load-balancing client one for
+	 *  each address) changed state: `subchannel_state`, from `subchannel_old_state`, and `address`. `conn_id` is that
+	 *  of the connection attempt it is about (the one that is under way or was lost: it is the `conn_id` of
+	 *  that connection's events), 0 if there has been none. `message`: for BACKOFF, why the attempt failed. WARN for
+	 *  BACKOFF, INFO for READY, DEBUG for the others. */
+	PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE,
+	/** A load-balancing client has a new list of addresses (protobuf-c-grpc-lb.h): `n_addresses` in all, of which
+	 *  `n_added` are new and `n_removed` were dropped (those that stay keep their connections). INFO. */
+	PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES,
+	/** The resolver of a load-balancing client could not find the addresses (the ones that there were stay in use):
+	 *  `message`. WARN. */
+	PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED,
 
 	PROTOBUF_C_GRPC_EVENT_N_KINDS
 } ProtobufCGrpcEventKind;
@@ -176,6 +200,13 @@ typedef struct ProtobufCGrpcEvent {
 	/** VALIDATION_FAILED: the message that was refused was a response, not a request.
 	 *  (Added after the members above: 0 for the events of other kinds.) */
 	int response;
+	/** The address ("host:port") that a client's connection is to: on the events of its connections and calls, and
+	 *  on SUBCHANNEL_STATE. NULL for a server's, and when it is not known. (Added with the three kinds above.) */
+	const char *address;
+	/** SUBCHANNEL_STATE: the new state and the old (ProtobufCGrpcSubchannelState). */
+	int subchannel_state, subchannel_old_state;
+	/** LB_ADDRESSES: the addresses now, and how many of them are new and how many were dropped. */
+	uint64_t n_addresses, n_added, n_removed;
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;

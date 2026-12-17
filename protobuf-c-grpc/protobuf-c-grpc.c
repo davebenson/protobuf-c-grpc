@@ -52,6 +52,7 @@ struct ProtobufCGrpcConn {
 	char *scheme;
 	size_t max_message_size;
 	char *peer;			/* TLS peer identity, or NULL */
+	char *address;			/* a client's: where it connects to ("host:port"), or NULL */
 	PeerAddress remote;		/* server: where it came from (len 0: not known) */
 	char *accept_enc;		/* `grpc-accept-encoding` to send, or NULL */
 	/* client: which of options.compressors the server accepts, by index, from
@@ -632,6 +633,7 @@ conn_event_init(ProtobufCGrpcConn *conn, ProtobufCGrpcEvent *ev,
 		ev->is_server = conn->is_server;
 		ev->conn_id = conn_id_of(conn);
 		ev->peer = conn->peer;
+		ev->address = conn->address;
 	}
 }
 
@@ -4772,6 +4774,7 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 	free(conn->scheme);
 	free(conn->accept_enc);
 	free(conn->peer);
+	free(conn->address);
 	free(conn);
 }
 
@@ -5011,6 +5014,19 @@ protobuf_c_grpc__conn_set_remote(ProtobufCGrpcConn *conn, const struct sockaddr_
 	memcpy(&conn->remote.addr, addr, len);
 	conn->remote.len = len;
 	format_peer_address(&conn->remote);
+}
+
+void
+protobuf_c_grpc__conn_set_address(ProtobufCGrpcConn *conn, const char *address)
+{
+	free(conn->address);
+	conn->address = address != NULL ? xstrdup(address) : NULL;
+}
+
+uint64_t
+protobuf_c_grpc__conn_id(ProtobufCGrpcConn *conn)
+{
+	return conn_id_of(conn);
 }
 
 void

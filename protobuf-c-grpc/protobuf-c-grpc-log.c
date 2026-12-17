@@ -218,6 +218,17 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *
 			 ev->service->name != NULL ? ev->service->name : "?", m != NULL ? m : "?");
 		field_str(&f, "method", name);
 	}
+	if (ev->address != NULL)
+		field_str(&f, "address", ev->address);
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE) {
+		field_str(&f, "state", protobuf_c_grpc_subchannel_state_name((ProtobufCGrpcSubchannelState) ev->subchannel_state));
+		field_str(&f, "was", protobuf_c_grpc_subchannel_state_name((ProtobufCGrpcSubchannelState) ev->subchannel_old_state));
+	}
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES) {
+		field_u64(&f, "addresses", ev->n_addresses);
+		field_u64(&f, "added", ev->n_added);
+		field_u64(&f, "removed", ev->n_removed);
+	}
 	if (ev->path != NULL)
 		field_str(&f, "path", ev->path);
 	if (ev->headers != NULL && ev->n_headers > 0)

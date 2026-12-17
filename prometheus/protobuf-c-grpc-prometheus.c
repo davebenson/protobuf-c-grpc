@@ -48,6 +48,10 @@ typedef struct {
 	ServiceEntry *head, *tail;
 	OtelEntry *ohead, *otail;
 	Counter opened, closed, connect_failed;
+	/* a client's subchannels in each state now (idle, connecting, ready, backoff: gauges), and whether there
+	 * has been any, so that the metric stays once it is there */
+	Counter subchannels[4], subchannels_seen;
+	Counter lb_addresses, lb_updates, lb_resolve_failures;
 } Role;
 
 /* gRFC A66: histograms per method and status, of totals per call */
@@ -710,6 +714,20 @@ pu_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 		atomic_fetch_add_explicit(&c->role->connect_failed, 1, memory_order_relaxed);
 		inner_event(c, ev, NULL);
 		break;
+	case PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE:
+		if (ev->subchannel_old_state >= 0 && ev->subchannel_old_state < 4)
+			atomic_fetch_sub_explicit(&c->role->subchannels[ev->subchannel_old_state], 1, memory_order_relaxed);
+		if (ev->subchannel_state >= 0 && ev->subchannel_state < 4)
+			atomic_fetch_add_explicit(&c->role->subchannels[ev->subchannel_state], 1, memory_order_relaxed);
+		atomic_store_explicit(&c->role->subchannels_seen, 1, memory_order_relaxed);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES:
+		atomic_fetch_add_explicit(&c->role->lb_updates, 1, memory_order_relaxed);
+		atomic_store_explicit(&c->role->lb_addresses, ev->n_addresses, memory_order_relaxed);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED:
+		atomic_fetch_add_explicit(&c->role->lb_resolve_failures, 1, memory_order_relaxed);
+		break;
 	default:
 		break;
 	}
@@ -1253,7 +1271,7 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 	int f;
 
 	if (role->head == NULL && role->ohead == NULL && load(&role->opened) == 0 &&
-	    load(&role->closed) == 0 && load(&role->connect_failed) == 0)
+	    load(&role->closed) == 0 && load(&role->connect_failed) == 0 && load(&role->subchannels_seen) == 0)
 		return;
 	if (STYLE_OTEL && role->ohead != NULL)
 		render_otel(b, p, which);
@@ -1359,6 +1377,27 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 		family(b, "grpc_client_connect_failures_total", "counter",
 		       "Total number of connection attempts of the client that failed or timed out.");
 		plain_sample(b, "grpc_client_connect_failures_total", load(&role->connect_failed));
+		if (load(&role->subchannels_seen) != 0) {
+			static const char *const states[4] = { "idle", "connecting", "ready", "backoff" };
+			unsigned k;
+
+			family(b, "grpc_client_subchannels", "gauge",
+			       "Connections to one address each (subchannels) of the client, by state.");
+			for (k = 0; k < 4; k++)
+				buf_printf(b, "grpc_client_subchannels{state=\"%s\"%s} %llu\n", states[k], b->consts,
+					   (unsigned long long) load(&role->subchannels[k]));
+		}
+		if (load(&role->lb_updates) != 0 || load(&role->lb_resolve_failures) != 0) {
+			family(b, "grpc_client_lb_addresses", "gauge",
+			       "Addresses in the last list that the resolver of the client gave.");
+			plain_sample(b, "grpc_client_lb_addresses", load(&role->lb_addresses));
+			family(b, "grpc_client_lb_updates_total", "counter",
+			       "Total number of lists of addresses that the resolver of the client gave.");
+			plain_sample(b, "grpc_client_lb_updates_total", load(&role->lb_updates));
+			family(b, "grpc_client_lb_resolve_failures_total", "counter",
+			       "Total number of times that the resolver of the client could not find the addresses.");
+			plain_sample(b, "grpc_client_lb_resolve_failures_total", load(&role->lb_resolve_failures));
+		}
 	}
 }
 

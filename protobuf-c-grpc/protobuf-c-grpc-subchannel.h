@@ -35,17 +35,25 @@ typedef struct SubchannelEnv {
 	void *owner;
 } SubchannelEnv;
 
-typedef enum { SUBCHANNEL_IDLE, SUBCHANNEL_CONNECTING, SUBCHANNEL_READY, SUBCHANNEL_BACKOFF } SubchannelState;
+typedef ProtobufCGrpcSubchannelState SubchannelState;
+#define SUBCHANNEL_IDLE PROTOBUF_C_GRPC_SUBCHANNEL_IDLE
+#define SUBCHANNEL_CONNECTING PROTOBUF_C_GRPC_SUBCHANNEL_CONNECTING
+#define SUBCHANNEL_READY PROTOBUF_C_GRPC_SUBCHANNEL_READY
+#define SUBCHANNEL_BACKOFF PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF
+#define SUBCHANNEL_GONE PROTOBUF_C_GRPC_SUBCHANNEL_GONE
 
 typedef struct Subchannel {
 	SubchannelEnv *env;
 	char *host;				/* owned */
+	char *address;				/* "host:port", for the events (owned) */
+	uint64_t attempt_id;			/* the id of the connection of the last attempt (0: none yet) */
 	unsigned port;
 	const char *server_name;		/* of the TLS session, if not the client's: the owner's */
 	/* optional: an attempt failed, or a working connection was lost, and the owner is not winding it down (a load
 	 * balancer asks its resolver to look again) */
 	void (*trouble)(void *arg);
 	void *trouble_arg;
+	bool announced;				/* the observers know of it (SUBCHANNEL_STATE events are for the subchannels that are used) */
 	bool retired;				/* no more calls: it closes when its calls are done */
 	SubchannelState state;
 	ProtobufCGrpcConn *conn;		/* while CONNECTING or READY */
@@ -61,6 +69,11 @@ typedef struct Subchannel {
 
 /* `host` is the subchannel's from now on. */
 void protobuf_c_grpc__subchannel_init(Subchannel *s, SubchannelEnv *env, char *host, unsigned port);
+
+/* Tell the observers that this subchannel exists (SUBCHANNEL_STATE, from GONE to IDLE); their statistics count it from
+ * then until protobuf_c_grpc__subchannel_release(). A client that has a provider has a subchannel that it does not use,
+ * and does not announce it. */
+void protobuf_c_grpc__subchannel_announce(Subchannel *s);
 
 /* Make the timers (once): -1 if out of memory. */
 int protobuf_c_grpc__subchannel_setup(Subchannel *s);

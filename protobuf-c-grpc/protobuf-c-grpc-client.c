@@ -316,6 +316,8 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 	c->env.changed = client_subchannel_changed;
 	c->env.owner = c;
 	protobuf_c_grpc__subchannel_init(&c->sub, &c->env, host, o.port);
+	if (provider == NULL)
+		protobuf_c_grpc__subchannel_announce(&c->sub);
 	if (provider != NULL) {
 		c->prov = *provider;
 	} else {

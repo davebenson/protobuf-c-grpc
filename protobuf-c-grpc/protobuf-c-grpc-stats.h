@@ -124,6 +124,16 @@ typedef struct ProtobufCGrpcStats {
 	 *  descriptor. */
 	size_t n_methods;
 	ProtobufCGrpcMethodStats *methods;
+
+	/**
+	 * Clients: the subchannels (the connections to one address each: a plain client has one) in each state now, as
+	 * SUBCHANNEL_STATE events say. Always 0 for servers. (Added after `methods`: read these only if
+	 * struct_size covers them.)
+	 */
+	uint64_t subchannels_idle, subchannels_connecting, subchannels_ready, subchannels_backoff;
+	/** Load-balancing clients: the addresses that the last list had, the lists that the resolver gave, and the times that it could
+	 *  not. */
+	uint64_t lb_addresses, lb_updates, lb_resolve_failures;
 } ProtobufCGrpcStats;
 
 /**

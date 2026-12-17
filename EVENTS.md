@@ -49,11 +49,14 @@ WARN up, a JSON one with everything to a file or a collector.
 | `message_received`, `message_sent` | each message | `message_bytes` (as protobuf), `wire_bytes` | DEBUG |
 | `message_error` | a message could not be taken: too large, would not decompress, would not parse, an encoding that is not known | `status`, `message` (the reason) | ERROR |
 | `validation_failed` | a validator refused a message (protobuf-c-grpc-validator.h): a request that a server received or a client was to send, or a response that a server was to send or a client received. The call ends with the validator's status. | `status`, `message` (the validator's words), `response` (else it was a request) | WARN for a request (the caller's doing), ERROR for a response (a bug) |
+| `subchannel_state` | a client's connection to one address (a subchannel; a plain client has one, a load-balancing client one for each address) changed state: `idle`, `connecting`, `ready`, `backoff`, or `gone` (the address left the list, or the client was freed); a new one comes from `gone` | `address`, `subchannel_state`, `subchannel_old_state`, `conn_id` (of the attempt, as on its `conn_opened` and `conn_closed`), `message` (for `backoff`, why) | WARN for `backoff`, INFO for `ready`, else DEBUG |
+| `lb_addresses` | a load-balancing client (protobuf-c-grpc-lb.h) has a new list of addresses | `n_addresses`, `n_added`, `n_removed` | INFO |
+| `lb_resolve_failed` | its resolver could not find the addresses (those it had stay in use) | `status`, `message` | WARN |
 | `call_headers` | the response's headers (`"initial"`) or trailers (`"trailers"`) came, or are being sent; only for a traced call, or if an observer asks | `headers`, `message` | DEBUG |
 
 A call that an authenticator turns down begins and ends like any other, with
 its status. `conn_id` is a number counted per server or client, from 1, to tell
-connections apart in a log. The peer's address is not in the events (the I/O
+connections apart in a log; the same number is on the events of the subchannel's attempt that made the connection. A client's connection and call events (and `subchannel_state`) have `address`, the `host:port` that it connected to. The peer's address is not in the events (the I/O
 systems do not tell it); `peer` is the TLS identity, if there is one.
 
 ## Observers

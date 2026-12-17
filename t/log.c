@@ -634,6 +634,32 @@ test_limits_and_format(void)
 	HAS(big, "\"event\":\"validation_failed\"");
 	HAS(big, "\"of\":\"response\"");
 	HAS(big, "\"status\":\"INVALID_ARGUMENT\"");
+	/* a subchannel's state and a new list of addresses */
+	memset(&ev, 0, sizeof ev);
+	ev.struct_size = sizeof ev;
+	ev.stream_id = -1;
+	ev.kind = PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE;
+	ev.level = PROTOBUF_C_GRPC_LOG_WARN;
+	ev.conn_id = 4;
+	ev.address = "10.0.0.7:50051";
+	ev.subchannel_state = PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF;
+	ev.subchannel_old_state = PROTOBUF_C_GRPC_SUBCHANNEL_CONNECTING;
+	ev.message = "connection refused";
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, big, sizeof big);
+	HAS(big, " WARN subchannel_state side=client conn=4 address=10.0.0.7:50051 state=backoff was=connecting");
+	HAS(big, "msg=\"connection refused\"");
+	memset(&ev, 0, sizeof ev);
+	ev.struct_size = sizeof ev;
+	ev.stream_id = -1;
+	ev.kind = PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES;
+	ev.level = PROTOBUF_C_GRPC_LOG_INFO;
+	ev.n_addresses = 3;
+	ev.n_added = 1;
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
+	HAS(big, "\"event\":\"lb_addresses\"");
+	HAS(big, "\"addresses\":3");
+	HAS(big, "\"added\":1");
+	HAS(big, "\"removed\":0");
 	puts("log: limits and format ok");
 }
 

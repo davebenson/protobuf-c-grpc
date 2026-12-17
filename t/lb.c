@@ -10,6 +10,7 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-stats.h"
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -42,6 +43,7 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *rq, Example__
 }
 
 static TestLoop *the_loop;
+static ProtobufCGrpcObserver *stats_obs;
 
 typedef struct { char who[8]; int code; } Result;
 
@@ -143,6 +145,58 @@ counting_destroy(ProtobufCGrpcLbResolver *self)
 	(void) self;		/* static */
 }
 
+/* what the events of the first client said */
+static struct {
+	int n_state, n_lists, n_failed;
+	uint64_t last_addresses, last_added, last_removed;
+	uint64_t opened_id, ready_id;
+	char address[64];
+	char states[64];
+} seen;
+
+static void
+on_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	size_t n;
+
+	(void) self;
+	switch (ev->kind) {
+	case PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE:
+		seen.n_state++;
+		test_assert(ev->address != NULL);
+		snprintf(seen.address, sizeof seen.address, "%s", ev->address);
+		if (ev->subchannel_state == PROTOBUF_C_GRPC_SUBCHANNEL_READY)
+			seen.ready_id = ev->conn_id;
+		n = strlen(seen.states);
+		if (n + 2 < sizeof seen.states)
+			seen.states[n] = protobuf_c_grpc_subchannel_state_name((ProtobufCGrpcSubchannelState) ev->subchannel_state)[0];
+		break;
+	case PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES:
+		seen.n_lists++;
+		seen.last_addresses = ev->n_addresses;
+		seen.last_added = ev->n_added;
+		seen.last_removed = ev->n_removed;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED:
+		seen.n_failed++;
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CONN_OPENED:
+		test_assert(ev->address != NULL);
+		if (seen.opened_id == 0)
+			seen.opened_id = ev->conn_id;
+		break;
+	default:
+		break;
+	}
+}
+
+static ProtobufCGrpcObserver recorder = {
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE) |
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_LB_ADDRESSES) |
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED) |
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_OPENED), 0, on_event, NULL, NULL,
+	PROTOBUF_C_GRPC_LOG_DEBUG };
+
 /* a client owns its I/O system: each gets a new one */
 static ProtobufCGrpcClient *
 new_client(ProtobufCGrpcClientOptions *co, ProtobufCGrpcLbOptions *lo, TestLoop *loop)
@@ -181,9 +235,21 @@ main(void)
 	test_assert(res != NULL);
 	co.host = "greeter.test";
 	co.server_name = NULL;
+	{
+		static ProtobufCGrpcObserver *obs[2];
+
+		stats_obs = protobuf_c_grpc_stats_observer_new_client_small();
+		test_assert(stats_obs != NULL);
+		obs[0] = stats_obs;
+		obs[1] = &recorder;
+		co.observers = obs;
+		co.n_observers = 2;
+	}
 	lo.client = &co;
 	lo.resolver = res;
 	client = new_client(&co, &lo, loop);
+	co.observers = NULL;
+	co.n_observers = 0;
 	test_assert(client != NULL);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 2);
 
@@ -195,6 +261,25 @@ main(void)
 	test_assert(protobuf_c_grpc_lb_subchannel_address(a_sub)->port == pa);
 	test_assert(protobuf_c_grpc_lb_subchannel_state(protobuf_c_grpc_lb_client_subchannel(client, 1))
 		    == PROTOBUF_C_GRPC_LB_IDLE);
+
+	/* the events and the statistics of the subchannels */
+	test_assert(seen.n_lists == 1 && seen.last_addresses == 2 && seen.last_added == 2 && seen.last_removed == 0);
+	test_assert(strcmp(seen.states, "iicr") == 0);		/* two made, then A connects and is ready */
+	{
+		char want[32];
+
+		snprintf(want, sizeof want, "127.0.0.1:%u", pa);
+		test_assert(strcmp(seen.address, want) == 0);
+	}
+	test_assert(seen.opened_id != 0 && seen.opened_id == seen.ready_id);	/* the READY is of the connection that opened */
+	{
+		ProtobufCGrpcStats *st = protobuf_c_grpc_stats_observer_get_stats(stats_obs);
+
+		test_assert(st != NULL);
+		test_assert(st->subchannels_ready == 1 && st->subchannels_idle == 1 && st->subchannels_connecting == 0);
+		test_assert(st->lb_updates == 1 && st->lb_addresses == 2 && st->lb_resolve_failures == 0);
+		protobuf_c_grpc_stats_observer_free_stats(stats_obs, st);
+	}
 
 	/* the same addresses in the other order: nothing is reconnected, and the one in use is still used */
 	list[0] = ab[1];
@@ -211,6 +296,7 @@ main(void)
 	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 2) == 0);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 1);
 	test_assert(protobuf_c_grpc_lb_client_subchannel(client, 0) == a_sub);
+	test_assert(seen.n_lists == 3 && seen.last_addresses == 1 && seen.last_added == 0 && seen.last_removed == 1);
 
 	/* A leaves the list: its connection goes (nothing is on it), and B takes the calls */
 	list[0] = ab[1];
@@ -349,6 +435,7 @@ main(void)
 	protobuf_c_grpc_server_free(sa);
 	protobuf_c_grpc_server_free(sb);
 	test_loop_run(loop);
+	protobuf_c_grpc_stats_observer_free(stats_obs);	/* after the connections have closed */
 	test_assert(test_loop_close(loop) == 0);
 	printf("lb (%s): ok\n", test_backend_name());
 	return 0;
