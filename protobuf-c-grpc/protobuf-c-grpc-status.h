@@ -10,7 +10,9 @@
  * the parsers take. The one that comes with the library, protobuf_c_grpc_status_standard_registry(),
  * has the standard detail messages of google/rpc/error_details.proto (ErrorInfo, RetryInfo,
  * DebugInfo, QuotaFailure, PreconditionFailure, BadRequest, RequestInfo, ResourceInfo, Help,
- * LocalizedMessage), whose generated code is <protobuf-c-grpc/google/rpc/error_details.pb-c.h>.
+ * LocalizedMessage), whose generated structs and descriptors (Google__Rpc__BadRequest,
+ * google__rpc__bad_request__descriptor, ...) are in <protobuf-c-grpc/google/rpc/error_details.pb-c.h>:
+ * include it to build a detail or to read one.
  * A detail of a type that the registry does not have is ignored (and so is one that does not
  * parse as its type): it is not in the status.
  *

@@ -369,10 +369,14 @@ The response closure gets the error too, and a response stream gets it by its
     closure(NULL, &e, closure_data);
 
 The richer error model (`grpc-status-details-bin`) has its struct, `ProtobufCGrpcStatus`
-(`protobuf-c-grpc-status.h`: a `google.rpc.Status` read from binary or base64 and packed again,
-with its `Any` details as messages of the types of a registry, the standard error details
-(`ErrorInfo`, `BadRequest`...) by default, and the others left out; protobuf-c 1.5.3), but a call does
-not read or send it yet.
+(`protobuf-c-grpc-status.h`: a `google.rpc.Status` read from binary or base64 and packed again),
+whose details are messages of the types of a registry. The common error detail types (`ErrorInfo`,
+`RetryInfo`, `DebugInfo`, `QuotaFailure`, `PreconditionFailure`, `BadRequest`, `RequestInfo`,
+`ResourceInfo`, `Help`, `LocalizedMessage`) are generated in
+`<protobuf-c-grpc/google/rpc/error_details.pb-c.h>`, and are the standard registry's, which the
+parsers use by default; a detail of any other type is left out unless you give them a registry that has
+it (`protobuf_c_grpc_status_registry_new()` makes one to add yours to). Needs protobuf-c 1.5.3. A call
+does not read or send the header yet.
 
 **To improve**
 
