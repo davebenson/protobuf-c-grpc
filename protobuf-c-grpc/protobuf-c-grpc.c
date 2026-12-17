@@ -600,7 +600,8 @@ static void conn_note_streams(ProtobufCGrpcConn *conn);
 #define CALL_EVENT_KINDS \
 	(EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) | EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) | \
 	 EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED) | EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT) | \
-	 EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR) | EV_BIT(PROTOBUF_C_GRPC_EVENT_STREAM_RESET))
+	 EV_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR) | EV_BIT(PROTOBUF_C_GRPC_EVENT_STREAM_RESET) | \
+	 EV_BIT(PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED))
 
 static uint64_t
 conn_id_of(ProtobufCGrpcConn *conn)
@@ -743,7 +744,7 @@ call_note_headers(Call *c, const char *which, const ProtobufCGrpcHeader *h, size
  * it begins and ends at once. */
 static void
 count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor *d,
-		      unsigned method_index, int status, const char *message)
+		      unsigned method_index, int status, const char *message, bool validation)
 {
 	void *states[MAX_OBSERVERS];
 	ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED,
@@ -756,6 +757,16 @@ count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor 
 	ev.method_index = method_index;
 	if (obs->interest & EV_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED))
 		protobuf_c_grpc__obs_emit(obs, &ev, states);
+	if (validation && OBS_WANTS_AT(obs, PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED,
+				       PROTOBUF_C_GRPC_LOG_WARN)) {
+		ev.kind = PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED;
+		ev.level = PROTOBUF_C_GRPC_LOG_WARN;
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = message;
+		protobuf_c_grpc__obs_emit(obs, &ev, states);
+		ev.message = NULL;
+		ev.status = PROTOBUF_C_ERROR_OK;
+	}
 	if (OBS_WANTS_AT(obs, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
 			 protobuf_c_grpc__status_level((ProtobufCErrorCode) status))) {
 		ev.kind = PROTOBUF_C_GRPC_EVENT_CALL_ENDED;
@@ -780,15 +791,32 @@ call_message_error_text(Call *c, int status, ProtobufCGrpcLogLevel level, const 
 	}
 }
 
+/* A validator refused a message of the call: a request is the caller's doing, a
+ * warning; a response is somebody's bug, an error. */
+static void
+call_validation_failed(Call *c, bool response, int status, const char *text)
+{
+	ProtobufCGrpcLogLevel level = response ? PROTOBUF_C_GRPC_LOG_ERROR : PROTOBUF_C_GRPC_LOG_WARN;
+
+	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED, level)) {
+		ProtobufCGrpcEvent ev;
+
+		call_event_init(c, &ev, PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED, level);
+		ev.status = (ProtobufCErrorCode) status;
+		ev.message = text;
+		ev.response = response;
+		call_emit(c, &ev);
+	}
+}
+
 /* A message could not be taken (why: c->err_why, or the validator's words in
- * c->val_msg: a request that a caller got wrong is a warning, not an error). */
+ * c->val_msg: the message that a validator refused is a request on a server, a
+ * response on a client). */
 static void
 call_message_error(Call *c, int status)
 {
 	if (c->val_msg != NULL)
-		call_message_error_text(c, status, c->is_server ? PROTOBUF_C_GRPC_LOG_WARN
-								: PROTOBUF_C_GRPC_LOG_ERROR,
-					c->val_msg);
+		call_validation_failed(c, !c->is_server, status, c->val_msg);
 	else
 		call_message_error_text(c, status, PROTOBUF_C_GRPC_LOG_ERROR,
 					c->err_why != NULL ? c->err_why : "bad message");
@@ -1768,8 +1796,7 @@ server_response_refused(Call *c, const ProtobufCMessage *msg)
 
 	if (protobuf_c_grpc__validators_run(c->vresp, msg, &f) == 0)
 		return false;
-	call_message_error_text(c, f.status, PROTOBUF_C_GRPC_LOG_ERROR,
-				f.message != NULL ? f.message : "invalid response");
+	call_validation_failed(c, true, f.status, f.message != NULL ? f.message : "invalid response");
 	server_finish(c, f.status, f.message != NULL ? f.message : "invalid response");
 	free(f.message);
 	return true;
@@ -2931,7 +2958,7 @@ client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 			 * cancel, which keeps the text: the call owns it */
 			free(c->val_msg);
 			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid request");
-			call_message_error_text(c, f.status, PROTOBUF_C_GRPC_LOG_WARN, c->val_msg);
+			call_validation_failed(c, false, f.status, c->val_msg);
 			call_cancel_with(c, f.status, c->val_msg);
 			return;
 		}
@@ -3334,7 +3361,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 				 t->request_headers[hi].name != NULL
 				 ? t->request_headers[hi].name : "(null)");
 			count_instant_failure(obs, d, index,
-					      PROTOBUF_C_ERROR_INVALID_ARGUMENT, text);
+					      PROTOBUF_C_ERROR_INVALID_ARGUMENT, text, false);
 			protobuf_c_grpc__refuse_requests(data->requests);
 			protobuf_c_grpc__fail_unstarted(
 				t, NULL, NULL, m, data,
@@ -3349,7 +3376,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		if (protobuf_c_grpc__validators_run(cs->validators[index].req, input, &f) != 0) {
 			const char *text = f.message != NULL ? f.message : "invalid request";
 
-			count_instant_failure(obs, d, index, f.status, text);
+			count_instant_failure(obs, d, index, f.status, text, true);
 			protobuf_c_grpc__refuse_requests(data->requests);
 			protobuf_c_grpc__fail_unstarted(t, NULL, NULL, m, data, f.status, text);
 			free(f.message);
@@ -3368,7 +3395,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			snprintf(text, sizeof text, "%s (backing off)", why->text);
 		else
 			snprintf(text, sizeof text, "connection failed; backing off");
-		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE, text);
+		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE, text, false);
 		protobuf_c_grpc__refuse_requests(data->requests);
 		protobuf_c_grpc__fail_unstarted_why(
 			t, o->on_call_done, o->user_data, m, data,
@@ -3377,7 +3404,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	}
 	if (conn == NULL || conn->ng == NULL || m->name == NULL || d->name == NULL) {
 		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE,
-				      "no connection");
+				      "no connection", false);
 		protobuf_c_grpc__refuse_requests(data->requests);
 		protobuf_c_grpc__fail_unstarted(
 			t, NULL, NULL, m, data,
@@ -3389,7 +3416,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c = call_new(conn, 0);
 	if (path == NULL || c == NULL) {
 		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
-				      "out of memory");
+				      "out of memory", false);
 		free(path);
 		if (c != NULL)
 			call_unref(c);

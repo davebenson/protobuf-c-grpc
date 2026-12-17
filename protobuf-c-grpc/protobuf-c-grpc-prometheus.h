@@ -127,6 +127,8 @@ ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_new_client(
  *   grpc_{server,client}_started_total{grpc_type,grpc_service,grpc_method}
  *   grpc_{server,client}_handled_total{...,grpc_code}   (codes with calls, and OK)
  *   grpc_{server,client}_msg_received_total, grpc_{server,client}_msg_sent_total
+ *   grpc_{server,client}_msg_received_invalid_total, grpc_{server,client}_msg_sent_invalid_total
+ *       (messages that a validator refused: protobuf-c-grpc-validator.h)
  *   grpc_{server,client}_handling_seconds_{bucket,sum,count}   (histogram)
  *   grpc_{server,client}_msg_{received,sent}_bytes_{bucket,sum,count}   (histograms of
  *       message sizes: the protobuf, after decompression)

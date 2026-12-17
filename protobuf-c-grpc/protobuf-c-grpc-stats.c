@@ -17,6 +17,7 @@
 
 typedef struct {
 	uint64_t started, completed, failed, inbound, outbound;
+	uint64_t invalid_in, invalid_out;
 	uint64_t total_ns, max_ns;	/* only for the timed observers */
 } Counters;
 
@@ -48,6 +49,8 @@ fill_totals(ProtobufCGrpcStats *s, const Counters *c, bool timed)
 	s->failed = c->failed;
 	s->inbound = c->inbound;
 	s->outbound = c->outbound;
+	s->invalid_inbound = c->invalid_in;
+	s->invalid_outbound = c->invalid_out;
 }
 
 /* The per-method counters of the "default" observers. A call's cookie is a
@@ -196,6 +199,8 @@ table_snapshot(const MethodTable *t, ProtobufCGrpcStats *s)
 			m->failed = c->failed;
 			m->inbound = c->inbound;
 			m->outbound = c->outbound;
+			m->invalid_inbound = c->invalid_in;
+			m->invalid_outbound = c->invalid_out;
 			m->total_duration_ns = c->total_ns;
 			m->max_duration_ns = c->max_ns;
 			n++;
@@ -258,6 +263,18 @@ stats_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 			counters_duration(&s->total, ev->duration_ns);
 			if (m != NULL)
 				counters_duration(m, ev->duration_ns);
+		}
+		break;
+	case PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED:
+		/* a server's requests and a client's responses are what came in */
+		if (s->is_server != (ev->response != 0)) {
+			s->total.invalid_in++;
+			if (m != NULL)
+				m->invalid_in++;
+		} else {
+			s->total.invalid_out++;
+			if (m != NULL)
+				m->invalid_out++;
 		}
 		break;
 	case PROTOBUF_C_GRPC_EVENT_CONN_OPENED:
@@ -337,6 +354,7 @@ stock_new(bool is_server, bool per_method, bool timed)
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) |
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED) |
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_SENT) |
+		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED) |
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_OPENED) |
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_CLOSED);
 
@@ -495,6 +513,10 @@ protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *s)
 		    (unsigned long long) s->outbound,
 		    (unsigned long long) s->connections_opened,
 		    (unsigned long long) s->connections_closed);
+	if (s->invalid_inbound != 0 || s->invalid_outbound != 0)
+		text_printf(&t, ", %llu invalid in, %llu invalid out",
+			    (unsigned long long) s->invalid_inbound,
+			    (unsigned long long) s->invalid_outbound);
 	if (!s->is_server)
 		text_printf(&t, ", %llu connection attempts failed",
 			    (unsigned long long) s->connect_failures);
@@ -514,6 +536,10 @@ protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *s)
 			    (unsigned long long) m->failed,
 			    (unsigned long long) m->inbound,
 			    (unsigned long long) m->outbound);
+		if (m->invalid_inbound != 0 || m->invalid_outbound != 0)
+			text_printf(&t, ", %llu invalid in, %llu invalid out",
+				    (unsigned long long) m->invalid_inbound,
+				    (unsigned long long) m->invalid_outbound);
 		if (s->has_timings)
 			text_timings(&t, m->completed, m->total_duration_ns,
 				     m->max_duration_ns);

@@ -68,7 +68,7 @@ make_validator(ProtobufCGrpcValidatorFactory *self, bool server, const ProtobufC
 
 static ProtobufCGrpcValidatorFactory factory = { make_validator };
 
-/* what an observer of message errors is told: a refused request is a warning of the server */
+/* what an observer of validation failures is told: a refused request is a warning of the server */
 static int n_msg_errors, n_warn;
 static char last_error[80];
 
@@ -76,7 +76,8 @@ static void
 on_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 {
 	(void) self;
-	test_assert(ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR);
+	test_assert(ev->kind == PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED);
+	test_assert(ev->is_server && !ev->response && ev->service != NULL);
 	n_msg_errors++;
 	if (ev->level == PROTOBUF_C_GRPC_LOG_WARN)
 		n_warn++;
@@ -85,8 +86,34 @@ on_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 }
 
 static ProtobufCGrpcObserver observer = {
-	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR), 0, on_event, NULL, NULL,
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED), 0, on_event, NULL, NULL,
 	PROTOBUF_C_GRPC_LOG_DEBUG };
+
+/* a tracer, which is given every call and hears of what the call does, the refusals too */
+static int n_traced_failed, n_traced_started;
+
+static void
+on_trace(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	test_assert(ev->state != NULL);			/* the events of a call have its state */
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_STARTED)
+		n_traced_started++;
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED)
+		n_traced_failed++;
+}
+
+static ProtobufCGrpcObserver tracer = {
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED), 0, on_trace, NULL, NULL,
+	PROTOBUF_C_GRPC_LOG_DEBUG };
+
+static ProtobufCGrpcObserver *
+get_tracer(void *data, const ProtobufCGrpcCallInfo *call)
+{
+	(void) data; (void) call;
+	return &tracer;
+}
 
 /* ---- the Greeter ---- */
 
@@ -190,6 +217,7 @@ static ProtobufCAsyncSvc *svc;
 static int ticks, phase;
 static ProtobufCGrpcIoSystem *tio;
 static void *tick_timer;
+static ProtobufCGrpcObserver *stats;
 
 static void
 finish(Result *r, const ProtobufCError *error)
@@ -278,6 +306,26 @@ check(void)
 	/* the observer was told of the two refusals (the SayHello and the stream), as warnings */
 	test_assert(n_msg_errors == 2 && n_warn == 2);
 	test_assert(strcmp(last_error, "name is bad") == 0);
+	/* the traced calls heard of them: the five calls began, two were refused */
+	test_assert(n_traced_started == 5 && n_traced_failed == 2);
+	/* and the statistics counted them: as received messages, of SayHello and of Collect */
+	{
+		ProtobufCGrpcStats *st = protobuf_c_grpc_server_get_stats(server);
+		size_t i, found = 0;
+
+		test_assert(st != NULL);
+		test_assert(st->invalid_inbound == 2 && st->invalid_outbound == 0);
+		for (i = 0; i < st->n_methods; i++) {
+			const char *name = st->methods[i].method->name;
+			int want = strcmp(name, "SayHello") == 0 || strcmp(name, "Collect") == 0;
+
+			test_assert(st->methods[i].invalid_inbound == (uint64_t) (want ? 1 : 0));
+			test_assert(st->methods[i].invalid_outbound == 0);
+			found += (size_t) want;
+		}
+		test_assert(found == 2);
+		protobuf_c_grpc_server_free_stats(server, st);
+	}
 	/* handlers: SayHello "ann", SayHelloMany, both Collects (not the refused SayHello) */
 	test_assert(handler_calls == 4);
 	test_assert(collected == 2 + 2);		/* "a", "b" before the bad one; "a", "b" of the good call */
@@ -327,11 +375,16 @@ main(void)
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.validator_factory = &factory;
+	so.get_optional_tracer = get_tracer;
 	{
-		static ProtobufCGrpcObserver *observers[1] = { &observer };
+		static ProtobufCGrpcObserver *observers[2];
 
+		stats = protobuf_c_grpc_stats_observer_new_server_default();
+		test_assert(stats != NULL);
+		observers[0] = &observer;
+		observers[1] = stats;
 		so.observers = observers;
-		so.n_observers = 1;
+		so.n_observers = 2;
 	}
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
@@ -355,6 +408,7 @@ main(void)
 	collect(&res[4], fine);
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
+	protobuf_c_grpc_stats_observer_free(stats);
 	test_assert(phase == 1);
 	test_assert(n_destroyed == n_made);		/* the server let its validators go */
 	return 0;

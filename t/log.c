@@ -618,6 +618,22 @@ test_limits_and_format(void)
 	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, big, sizeof big);
 	HAS(big, " INFO call_ended side=server conn=7 stream=3 status=OK");
 	HAS(big, "msg=\"a \\\"quoted\\\"\\nmessage\"");
+	/* a refused message: what was refused, the validator's status and words */
+	ev.kind = PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED;
+	ev.level = PROTOBUF_C_GRPC_LOG_WARN;
+	ev.status = PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	ev.message = "name: too short (string.min_len)";
+	ev.response = 0;
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, big, sizeof big);
+	HAS(big, " WARN validation_failed side=server");
+	HAS(big, "status=INVALID_ARGUMENT of=request");
+	HAS(big, "msg=\"name: too short (string.min_len)\"");
+	ev.response = 1;
+	ev.level = PROTOBUF_C_GRPC_LOG_ERROR;
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
+	HAS(big, "\"event\":\"validation_failed\"");
+	HAS(big, "\"of\":\"response\"");
+	HAS(big, "\"status\":\"INVALID_ARGUMENT\"");
 	puts("log: limits and format ok");
 }
 

@@ -224,8 +224,11 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *
 		field_headers(&f, ev->headers, ev->n_headers);
 	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_REJECTED ||
-	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR)
+	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR ||
+	    ev->kind == PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED)
 		field_str(&f, "status", protobuf_c_grpc_status_name(ev->status));
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED)
+		field_str(&f, "of", ev->response ? "response" : "request");
 	if (ev->kind == PROTOBUF_C_GRPC_EVENT_GOAWAY || ev->kind == PROTOBUF_C_GRPC_EVENT_STREAM_RESET) {
 		field_str(&f, "by", ev->remote ? "peer" : "local");
 		if (ev->kind == PROTOBUF_C_GRPC_EVENT_STREAM_RESET || ev->remote)

@@ -25,6 +25,7 @@ typedef struct Method {
 	const ProtobufCSvcMethodDescriptor *desc;
 	const char *type;
 	Counter started, msg_in, msg_out, count, sum_ns;
+	Counter invalid_in, invalid_out;	/* messages that a validator refused */
 	Counter codes[N_CODES];
 	Counter *buckets;		/* n_bounds + 1: the last is +Inf */
 	/* message sizes: [0] received, [1] sent */
@@ -570,6 +571,17 @@ pu_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 		if (m != NULL)
 			pu_end(c, ev, cookie, m);
 		break;
+	case PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED:
+		m = cookie_method(c, cookie);
+		if (m == NULL)
+			break;
+		/* a server's requests and a client's responses are what came in */
+		if ((c->role == &p->role[ROLE_SERVER]) != (ev->response != 0))
+			atomic_fetch_add_explicit(&m->invalid_in, 1, memory_order_relaxed);
+		else
+			atomic_fetch_add_explicit(&m->invalid_out, 1, memory_order_relaxed);
+		inner_event(c, ev, m);
+		break;
 	case PROTOBUF_C_GRPC_EVENT_CONN_OPENED:
 		atomic_fetch_add_explicit(&c->role->opened, 1, memory_order_relaxed);
 		inner_event(c, ev, NULL);
@@ -841,13 +853,15 @@ emit_histogram(Buf *b, const char *name, const double *bounds, size_t n_bounds,
 /* what is said of each method, in this order */
 typedef enum {
 	F_STARTED, F_HANDLED, F_MSG_RECEIVED, F_MSG_SENT, F_SECONDS,
-	F_RECEIVED_BYTES, F_SENT_BYTES, F_RECEIVED_WIRE, F_SENT_WIRE, N_FAMILIES
+	F_RECEIVED_BYTES, F_SENT_BYTES, F_RECEIVED_WIRE, F_SENT_WIRE, F_INVALID_RECEIVED, F_INVALID_SENT,
+	N_FAMILIES
 } FamilyId;
 
 static const char *const family_suffix[N_FAMILIES] = {
 	"started_total", "handled_total", "msg_received_total", "msg_sent_total",
 	"handling_seconds", "msg_received_bytes", "msg_sent_bytes",
-	"msg_received_wire_bytes_total", "msg_sent_wire_bytes_total"
+	"msg_received_wire_bytes_total", "msg_sent_wire_bytes_total",
+	"msg_received_invalid_total", "msg_sent_invalid_total"
 };
 
 /* ---- gRFC A66: the metrics as values, in OpenTelemetry's terms ---- */
@@ -1139,6 +1153,12 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 		case F_RECEIVED_WIRE:
 			snprintf(help, sizeof help, "Total bytes of messages received by the %s (%s) as they came: compressed if they were, without the 5 bytes of framing.", who, in_what);
 			break;
+		case F_INVALID_RECEIVED:
+			snprintf(help, sizeof help, "Total number of messages received by the %s (%s) that a validator refused.", who, in_what);
+			break;
+		case F_INVALID_SENT:
+			snprintf(help, sizeof help, "Total number of messages that the %s (%s) was to send and a validator refused.", who, out_what);
+			break;
 		default:
 			snprintf(help, sizeof help, "Total bytes of messages sent by the %s (%s) as they went: compressed if they were, without the 5 bytes of framing.", who, out_what);
 			break;
@@ -1180,6 +1200,8 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 					const Counter *c = f == F_STARTED ? &m->started
 						: f == F_MSG_RECEIVED ? &m->msg_in
 						: f == F_MSG_SENT ? &m->msg_out
+						: f == F_INVALID_RECEIVED ? &m->invalid_in
+						: f == F_INVALID_SENT ? &m->invalid_out
 						: f == F_RECEIVED_WIRE ? &m->wire_sum[0]
 						: &m->wire_sum[1];
 

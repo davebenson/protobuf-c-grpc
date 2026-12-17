@@ -17,7 +17,7 @@ protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind)
 		"conn_opened", "conn_closed", "connect_failed", "goaway", "keepalive",
 		"drain", "protocol_error", "call_started", "call_ended", "call_rejected",
 		"stream_reset", "message_received", "message_sent", "message_error",
-		"call_headers"
+		"call_headers", "validation_failed"
 	};
 
 	return (unsigned) kind < PROTOBUF_C_GRPC_EVENT_N_KINDS ? names[kind] : "?";

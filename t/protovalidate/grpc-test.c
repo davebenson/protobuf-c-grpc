@@ -280,6 +280,25 @@ tick(void *unused)
 	tio->timer_start(tio, tick_timer, 20);
 }
 
+/* VALIDATION_FAILED events, by side and by what was refused: [is_server][response] */
+static int n_failed_ev[2][2], n_failed_warn[2][2];
+
+static void
+on_failed(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	test_assert(ev->kind == PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED);
+	test_assert(ev->service != NULL && ev->message != NULL && ev->status != PROTOBUF_C_ERROR_OK);
+	n_failed_ev[ev->is_server ? 1 : 0][ev->response ? 1 : 0]++;
+	if (ev->level == PROTOBUF_C_GRPC_LOG_WARN)
+		n_failed_warn[ev->is_server ? 1 : 0][ev->response ? 1 : 0]++;
+}
+
+static ProtobufCGrpcObserver failed_observer = {
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED), 0, on_failed, NULL, NULL,
+	PROTOBUF_C_GRPC_LOG_DEBUG };
+static ProtobufCGrpcObserver *failed_observers[1] = { &failed_observer };
+
 /* the factory finds validators by the type of a method's messages */
 static void
 test_factory(const ProtobufCValidatorTable *tables)
@@ -358,6 +377,8 @@ main(void)
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.validator_factory = f;
+	so.observers = failed_observers;
+	so.n_observers = 1;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
@@ -375,6 +396,8 @@ main(void)
 	test_assert(server_b != NULL);
 	test_assert(protobuf_c_grpc_server_listen(server_b, "127.0.0.1", port_b) == 0);
 	co.validator_factory = fx;
+	co.observers = failed_observers;
+	co.n_observers = 1;
 	co.io = test_loop_new_io(loop);
 	client_xa = protobuf_c_grpc_client_new(&co);			/* to A */
 	test_assert(client_xa != NULL);
@@ -403,6 +426,13 @@ main(void)
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
 	test_assert(phase == 1);
+	/* A refused two requests, B refused its own responses (two calls), X refused two requests
+	 * (one that did not go at all, one in a stream) and one response. Requests are the
+	 * caller's doing (warnings), responses a bug (errors). */
+	test_assert(n_failed_ev[1][0] == 2 && n_failed_warn[1][0] == 2);
+	test_assert(n_failed_ev[1][1] == 2 && n_failed_warn[1][1] == 0);
+	test_assert(n_failed_ev[0][0] == 2 && n_failed_warn[0][0] == 2);
+	test_assert(n_failed_ev[0][1] == 1 && n_failed_warn[0][1] == 0);
 	protobuf_c_grpc_protovalidate_factory_free(f);
 	protobuf_c_grpc_protovalidate_factory_free(fb);
 	protobuf_c_grpc_protovalidate_factory_free(fx);

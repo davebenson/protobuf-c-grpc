@@ -26,8 +26,11 @@
  *    and a stream of requests is cancelled at the first;
  *  - a client's responses: one that fails ends the call with the validator's status.
  *
- * A message that is refused is also a MESSAGE_ERROR event (protobuf-c-grpc-events.h) with
- * the validator's words: WARN for a request that a caller got wrong, ERROR for a response.
+ * A message that is refused is a VALIDATION_FAILED event (protobuf-c-grpc-events.h) with
+ * the validator's status and words, and whether it was a response: WARN for a request that
+ * a caller got wrong, ERROR for a response. The statistics count them
+ * (`invalid_inbound` and `invalid_outbound`), and so does Prometheus; a traced call
+ * hears of them; the log writes them.
  */
 #ifndef PROTOBUF_C_GRPC_VALIDATOR_H
 #define PROTOBUF_C_GRPC_VALIDATOR_H

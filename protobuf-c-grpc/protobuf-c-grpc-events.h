@@ -91,6 +91,15 @@ typedef enum ProtobufCGrpcEventKind {
 	 *  them (not the `:status`, `grpc-status` or `grpc-message`, which are
 	 *  `call_ended`'s). A server tells only those that its handler set. */
 	PROTOBUF_C_GRPC_EVENT_CALL_HEADERS,
+	/** A validator (protobuf-c-grpc-validator.h) refused a message: `response` says if it
+	 *  was a response (else a request), `status` is the validator's and `message` its
+	 *  words. A request that a server or a client is to send is a WARN (the caller got it
+	 *  wrong), a response that a server is to send is an ERROR (its own bug), and a
+	 *  response that a client received is an ERROR too (the server's); on a server, a
+	 *  request that fails here is the caller's, so also a WARN. The call then ends with
+	 *  the status, in its CALL_ENDED. (A client's request that is refused before its call
+	 *  has begun is told after CALL_STARTED, as the call fails at once.) */
+	PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED,
 
 	PROTOBUF_C_GRPC_EVENT_N_KINDS
 } ProtobufCGrpcEventKind;
@@ -158,12 +167,15 @@ typedef struct ProtobufCGrpcEvent {
 	uint64_t bytes_in, bytes_out;
 	size_t message_bytes, wire_bytes;
 	/**
-	 * For the events of a call (CALL_STARTED, MESSAGE_*, CALL_ENDED, MESSAGE_ERROR,
+	 * For the events of a call (CALL_STARTED, MESSAGE_*, CALL_ENDED, MESSAGE_ERROR, VALIDATION_FAILED,
 	 * STREAM_RESET): a pointer to a pointer of this observer's, which lives as long
 	 * as the call and starts out NULL. It is how the statistics keep their cookie
 	 * of a call. NULL for the other events.
 	 */
 	void **state;
+	/** VALIDATION_FAILED: the message that was refused was a response, not a request.
+	 *  (Added after the members above: 0 for the events of other kinds.) */
+	int response;
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;

@@ -23,6 +23,7 @@ One line for each event, as text (the default) or JSON lines
     2026-12-16T14:42:51.192Z INFO call_ended side=server conn=1 stream=3 method=example.Greeter/SayHello status=NOT_FOUND dur=38.0us msgs_in=1 msgs_out=0 bytes_in=6 bytes_out=0 msg="no such person"
     2026-12-16T14:42:51.212Z WARN call_rejected side=server conn=1 stream=9 path=/example.Nope/SayHello status=UNIMPLEMENTED msg="unknown service"
     2026-12-16T14:42:51.212Z ERROR message_error side=server conn=1 stream=11 method=example.Greeter/SayHello status=RESOURCE_EXHAUSTED msg="message larger than max_message_size"
+    2026-12-16T14:42:52.480Z WARN validation_failed side=server conn=1 stream=13 method=example.Greeter/SayHello status=INVALID_ARGUMENT of=request msg="name: value length must be at least 3 characters (string.min_len)"
     {"time":"2026-12-16T14:42:51.192Z","level":"INFO","event":"call_ended","side":"server","conn":1,"stream":3,"method":"example.Greeter/SayHello","status":"NOT_FOUND","duration_ns":38000,...}
 
 What is not known is left out. `min_level` (INFO unless you set it; DEBUG writes
@@ -46,7 +47,8 @@ WARN up, a JSON one with everything to a file or a collector.
 | `call_rejected` | a server turned a request away before it was a call of a method: a bad path or content type, an unknown service or method, an unknown encoding | `path`, `status`, `message` | WARN |
 | `stream_reset` | RST_STREAM sent or received | `remote`, `http2_error`, `message`, `stream_id` | DEBUG for the peer's CANCEL, else WARN |
 | `message_received`, `message_sent` | each message | `message_bytes` (as protobuf), `wire_bytes` | DEBUG |
-| `message_error` | a message could not be taken: too large, would not decompress, would not parse, an encoding that is not known; or a validator refused it (protobuf-c-grpc-validator.h) | `status`, `message` (the reason, or the validator's words) | ERROR (WARN for a request that a validator refused) |
+| `message_error` | a message could not be taken: too large, would not decompress, would not parse, an encoding that is not known | `status`, `message` (the reason) | ERROR |
+| `validation_failed` | a validator refused a message (protobuf-c-grpc-validator.h): a request that a server received or a client was to send, or a response that a server was to send or a client received. The call ends with the validator's status. | `status`, `message` (the validator's words), `response` (else it was a request) | WARN for a request (the caller's doing), ERROR for a response (a bug) |
 | `call_headers` | the response's headers (`"initial"`) or trailers (`"trailers"`) came, or are being sent; only for a traced call, or if an observer asks | `headers`, `message` | DEBUG |
 
 A call that an authenticator turns down begins and ends like any other, with
@@ -134,7 +136,7 @@ want warnings hears nothing of them. The events are those of the call:
 `call_started` (with the request's headers), `message_received`, `message_sent`,
 `call_headers` (the response's: a server's are those that its handler set, a
 client's as they came, `"initial"` and `"trailers"`; a server's trailers follow
-its `call_ended`), `stream_reset`, `message_error` and `call_ended`. Connection
+its `call_ended`), `stream_reset`, `message_error`, `validation_failed` and `call_ended`. Connection
 events are not of a call, and the tracer does not get them.
 
 Without `get_optional_tracer` tracing costs a pointer test for every call; with

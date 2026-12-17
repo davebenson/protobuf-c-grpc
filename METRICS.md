@@ -27,7 +27,12 @@ method, with the durations if the snapshot has them:
     server: 7 calls (0 pending, 7 completed, 1 failed), 9 in, 8 out; 1 connections opened, 0 closed
       example.Greeter/SayHello: 0 pending, 5 completed (1 failed), 5 in, 4 out, total 1.2 ms, mean 240.0 us, max 600.0 us
 
-The format is meant for people, and may change.
+The format is meant for people, and may change. Messages that a validator refused
+(protobuf-c-grpc-validator.h) are counted in `invalid_inbound` (those received: a
+server's requests, a client's responses) and `invalid_outbound` (those that were to be
+sent: a server's responses, a client's requests), in total and per method, and the
+text adds `, 2 invalid in, 0 invalid out` when there are any. The call fails with the
+validator's status, so it is also one of the `failed`.
 
 ## Reading the counters
 
@@ -131,6 +136,7 @@ each method of the services they have (the labels are `grpc_type` (`unary`,
 | `_started_total` | calls begun |
 | `_handled_total{grpc_code}` | calls ended, by status (`OK` always, the others once they have happened) |
 | `_msg_received_total`, `_msg_sent_total` | messages (a server receives requests, a client responses) |
+| `_msg_received_invalid_total`, `_msg_sent_invalid_total` | of those, the messages that a validator refused (a server's requests and a client's responses are received; a server's responses and a client's requests are sent) |
 | `_handling_seconds` | a histogram of the duration of calls, with `_bucket{le}`, `_sum` and `_count` |
 | `_msg_received_bytes`, `_msg_sent_bytes` | histograms of the sizes of messages, as protobuf (after decompression, or before compression); `_sum` is the total bytes |
 | `_msg_received_wire_bytes_total`, `_msg_sent_wire_bytes_total` | the bytes of those messages as they travelled: smaller where compression helped, so `1 - wire / sum` is its saving. Without the 5 bytes of gRPC framing |

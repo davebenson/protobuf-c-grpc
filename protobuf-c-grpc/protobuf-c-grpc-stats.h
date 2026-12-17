@@ -78,6 +78,11 @@ typedef struct ProtobufCGrpcMethodStats {
 	 *  the `completed` calls, which with their number makes the mean, and
 	 *  the longest. Both 0 unless the snapshot's `has_timings` is true. */
 	uint64_t total_duration_ns, max_duration_ns;
+	/** Messages that a validator refused (protobuf-c-grpc-validator.h): those received
+	 *  (a server's requests, a client's responses) and those that were to be sent (a server's
+	 *  responses, a client's requests). A call fails with the validator's status, so it is
+	 *  also one of the `failed` ones. */
+	uint64_t invalid_inbound, invalid_outbound;
 } ProtobufCGrpcMethodStats;
 
 /**
@@ -99,6 +104,8 @@ typedef struct ProtobufCGrpcStats {
 	/* Calls and messages, over all methods; see ProtobufCGrpcMethodStats. */
 	uint64_t pending, completed, failed, inbound, outbound;
 	uint64_t total_duration_ns, max_duration_ns;
+	/** Messages that a validator refused, in total: see ProtobufCGrpcMethodStats. */
+	uint64_t invalid_inbound, invalid_outbound;
 
 	/**
 	 * Connections, as the I/O system delivers them: for a server those it

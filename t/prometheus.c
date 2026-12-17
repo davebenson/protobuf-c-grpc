@@ -397,6 +397,10 @@ check_text(void)
 	HAS(t, "grpc_server_handled_total{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\",grpc_code=\"OK\"} 2\n");
 	HAS(t, "grpc_server_handled_total{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\",grpc_code=\"NOT_FOUND\"} 1\n");
 	HAS(t, "grpc_server_msg_received_total{grpc_type=\"client_stream\"," GS ",grpc_method=\"Collect\"} 2\n");
+	/* nothing was refused by a validator: the families are there, at 0 */
+	HAS(t, "# TYPE grpc_server_msg_received_invalid_total counter\n");
+	HAS(t, "grpc_server_msg_received_invalid_total{grpc_type=\"client_stream\"," GS ",grpc_method=\"Collect\"} 0\n");
+	HAS(t, "grpc_server_msg_sent_invalid_total{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"} 0\n");
 	HAS(t, "grpc_server_msg_sent_total{grpc_type=\"server_stream\"," GS ",grpc_method=\"SayHelloMany\"} 3\n");
 	/* a method that had no call is there, at zero, with only the OK code */
 	HAS(t, "grpc_server_started_total{grpc_type=\"unary\"," GS ",grpc_method=\"SayHello\"}");
