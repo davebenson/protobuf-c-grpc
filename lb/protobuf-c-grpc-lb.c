@@ -491,3 +491,74 @@ protobuf_c_grpc_lb_policy_pick_first_new(void)
 	p->base.destroy = pf_destroy;
 	return &p->base;
 }
+
+void
+protobuf_c_grpc_lb_subchannel_connect(ProtobufCGrpcLbSubchannel *sc)
+{
+	if (sc->s.sub.state == SUBCHANNEL_IDLE)
+		(void) protobuf_c_grpc__subchannel_acquire(&sc->s.sub);
+}
+
+/* ---- round_robin ---- */
+
+typedef struct {
+	ProtobufCGrpcLbPolicy base;		/* first */
+	ProtobufCGrpcLbSubchannel *const *subs;
+	size_t n;
+	size_t next;				/* where the next search begins */
+} RoundRobin;
+
+static void
+rr_update(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *const *subs, size_t n)
+{
+	RoundRobin *p = (RoundRobin *) self;
+
+	p->subs = subs;
+	p->n = n;
+	if (p->next >= n)
+		p->next = 0;
+}
+
+static ProtobufCGrpcLbSubchannel *
+rr_pick(ProtobufCGrpcLbPolicy *self)
+{
+	RoundRobin *p = (RoundRobin *) self;
+	ProtobufCGrpcLbSubchannel *connecting = NULL;
+	size_t i;
+
+	for (i = 0; i < p->n; i++)
+		protobuf_c_grpc_lb_subchannel_connect(p->subs[i]);
+	for (i = 0; i < p->n; i++) {
+		size_t at = (p->next + i) % p->n;
+		ProtobufCGrpcLbSubchannel *sc = p->subs[at];
+		ProtobufCGrpcLbState st = protobuf_c_grpc_lb_subchannel_state(sc);
+
+		if (st == PROTOBUF_C_GRPC_LB_READY) {
+			p->next = (at + 1) % p->n;
+			return sc;
+		}
+		if (connecting == NULL && st == PROTOBUF_C_GRPC_LB_CONNECTING)
+			connecting = sc;
+	}
+	return connecting;			/* the call waits for it; NULL: all are backing off */
+}
+
+static void
+rr_destroy(ProtobufCGrpcLbPolicy *self)
+{
+	free(self);
+}
+
+ProtobufCGrpcLbPolicy *
+protobuf_c_grpc_lb_policy_round_robin_new(void)
+{
+	RoundRobin *p = calloc(1, sizeof *p);
+
+	if (p == NULL)
+		return NULL;
+	p->base.name = "round_robin";
+	p->base.update = rr_update;
+	p->base.pick = rr_pick;
+	p->base.destroy = rr_destroy;
+	return &p->base;
+}

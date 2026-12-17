@@ -112,6 +112,10 @@ typedef struct ProtobufCGrpcLbSubchannel ProtobufCGrpcLbSubchannel;
 ProtobufCGrpcLbState protobuf_c_grpc_lb_subchannel_state(const ProtobufCGrpcLbSubchannel *subchannel);
 const ProtobufCGrpcLbAddress *protobuf_c_grpc_lb_subchannel_address(const ProtobufCGrpcLbSubchannel *subchannel);
 
+/** Start connecting an idle subchannel (a policy that spreads calls wants its subchannels ready before they are
+ *  picked). Nothing if it is not idle. */
+void protobuf_c_grpc_lb_subchannel_connect(ProtobufCGrpcLbSubchannel *subchannel);
+
 typedef struct ProtobufCGrpcLbPolicy ProtobufCGrpcLbPolicy;
 
 /** Chooses where a call goes. */
@@ -128,6 +132,11 @@ struct ProtobufCGrpcLbPolicy {
 
 /** gRPC's `pick_first`: the first address that is not backing off, kept until it fails. NULL if out of memory. */
 ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_pick_first_new(void);
+
+/** gRPC's `round_robin`: the calls go to the subchannels that are ready, one after the other, in the order of the
+ *  resolver. All the subchannels are connected as soon as there is a call; while none is ready, a call waits on one
+ *  that is connecting. NULL if out of memory. */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_new(void);
 
 /* ------------------------------------------------------------------ */
 /* The client */

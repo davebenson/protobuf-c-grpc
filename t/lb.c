@@ -175,6 +175,39 @@ main(void)
 	test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
 
 	protobuf_c_grpc_client_free(client);
+
+	/* round_robin: the ready subchannels in turn */
+	{
+		ProtobufCGrpcClient *rr;
+		char seq[8];
+		int i;
+
+		res = protobuf_c_grpc_lb_resolver_static_new(ab, 2);
+		test_assert(res != NULL);
+		lo.resolver = res;
+		lo.policy = protobuf_c_grpc_lb_policy_round_robin_new();
+		test_assert(lo.policy != NULL);
+		rr = protobuf_c_grpc_lb_client_new(&lo);
+		test_assert(rr != NULL);
+		r = call(rr, loop);		/* both are connecting: this one waits for the first */
+		test_assert(r.code == 0);
+		for (i = 0; i < 6; i++) {
+			r = call(rr, loop);
+			test_assert(r.code == 0);
+			seq[i] = r.who[0];
+		}
+		for (i = 1; i < 6; i++)
+			test_assert(seq[i] != seq[i - 1]);
+		test_assert(protobuf_c_grpc_lb_subchannel_state(protobuf_c_grpc_lb_client_subchannel(rr, 1))
+			    == PROTOBUF_C_GRPC_LB_READY);
+		list[0] = ab[1];
+		test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 1) == 0);
+		for (i = 0; i < 3; i++) {
+			r = call(rr, loop);
+			test_assert(r.code == 0 && strcmp(r.who, "B") == 0);
+		}
+		protobuf_c_grpc_client_free(rr);
+	}
 	protobuf_c_grpc_server_free(sa);
 	protobuf_c_grpc_server_free(sb);
 	test_loop_run(loop);
