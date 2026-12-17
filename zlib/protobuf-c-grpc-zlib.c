@@ -1,16 +1,29 @@
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc-zlib.h"
 
-/* data: the windowBits: 15+16 for gzip, 15 for zlib */
-#define WBITS_GZIP (15 + 16)
+/* windowBits: 15+16 for gzip, 15 for zlib */
+#define WBITS_GZIP_FLAG 16
+#define WBITS_GZIP (15 + 16)		/* what is read: gzip, any window; or zlib's format, any window */
 #define WBITS_ZLIB 15
 
+typedef struct {
+	int level, wbits, mem_level, strategy;	/* as deflateInit2() has them */
+} Settings;
+
+/* A compressor made here: its settings after the struct that the library sees. */
+typedef struct {
+	ProtobufCGrpcCompressor base;		/* must be first */
+	Settings settings;
+	int gzip;
+} ZCompressor;
+
 static int
-zcompress(void *data, const uint8_t *in, size_t in_len,
-	  uint8_t **out, size_t *out_len)
+compress_with(const Settings *st, const uint8_t *in, size_t in_len,
+	      uint8_t **out, size_t *out_len)
 {
 	z_stream zs;
 	uLong bound;
@@ -20,8 +33,8 @@ zcompress(void *data, const uint8_t *in, size_t in_len,
 	memset(&zs, 0, sizeof zs);
 	if (in_len > 0xffffffffu)
 		return PROTOBUF_C_GRPC_COMPRESS_ERROR;
-	if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
-			 (int) (intptr_t) data, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+	if (deflateInit2(&zs, st->level, Z_DEFLATED, st->wbits, st->mem_level,
+			 st->strategy) != Z_OK)
 		return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 	bound = deflateBound(&zs, (uLong) in_len);
 	buf = malloc(bound ? bound : 1);
@@ -46,7 +59,14 @@ zcompress(void *data, const uint8_t *in, size_t in_len,
 }
 
 static int
-zdecompress(void *data, const uint8_t *in, size_t in_len, size_t max_out_len,
+zcompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
+	  uint8_t **out, size_t *out_len)
+{
+	return compress_with(&((ZCompressor *) self)->settings, in, in_len, out, out_len);
+}
+
+static int
+decompress_with(int wbits, const uint8_t *in, size_t in_len, size_t max_out_len,
 	    uint8_t **out, size_t *out_len)
 {
 	z_stream zs;
@@ -57,7 +77,7 @@ zdecompress(void *data, const uint8_t *in, size_t in_len, size_t max_out_len,
 	memset(&zs, 0, sizeof zs);
 	if (in_len > 0xffffffffu)
 		return PROTOBUF_C_GRPC_COMPRESS_ERROR;
-	if (inflateInit2(&zs, (int) (intptr_t) data) != Z_OK)
+	if (inflateInit2(&zs, wbits) != Z_OK)
 		return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 	/* start from a guess; grow, never past max_out_len (+1 byte, to tell
 	 * "exactly max_out_len" from "more") */
@@ -120,10 +140,124 @@ zdecompress(void *data, const uint8_t *in, size_t in_len, size_t max_out_len,
 	return 0;
 }
 
-const ProtobufCGrpcCompressor protobuf_c_grpc_zlib_gzip = {
-	"gzip", (void *) (intptr_t) WBITS_GZIP, zcompress, zdecompress
+static int
+zdecompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
+	    uint8_t **out, size_t *out_len)
+{
+	return decompress_with(((ZCompressor *) self)->gzip ? WBITS_GZIP : WBITS_ZLIB, in, in_len,
+			       max_out_len, out, out_len);
+}
+
+/* ---- the static ones: the default settings, no state ---- */
+
+static const Settings default_gzip = { Z_DEFAULT_COMPRESSION, WBITS_GZIP, 8, Z_DEFAULT_STRATEGY };
+static const Settings default_deflate = { Z_DEFAULT_COMPRESSION, WBITS_ZLIB, 8, Z_DEFAULT_STRATEGY };
+
+static int
+gzip_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
+	      uint8_t **out, size_t *out_len)
+{
+	(void) self;
+	return compress_with(&default_gzip, in, in_len, out, out_len);
+}
+
+static int
+deflate_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
+		 uint8_t **out, size_t *out_len)
+{
+	(void) self;
+	return compress_with(&default_deflate, in, in_len, out, out_len);
+}
+
+static int
+gzip_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
+		uint8_t **out, size_t *out_len)
+{
+	(void) self;
+	return decompress_with(WBITS_GZIP, in, in_len, max_out_len, out, out_len);
+}
+
+static int
+deflate_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
+		   uint8_t **out, size_t *out_len)
+{
+	(void) self;
+	return decompress_with(WBITS_ZLIB, in, in_len, max_out_len, out, out_len);
+}
+
+ProtobufCGrpcCompressor protobuf_c_grpc_zlib_gzip = {
+	"gzip", gzip_compress, gzip_decompress, NULL
 };
 
-const ProtobufCGrpcCompressor protobuf_c_grpc_zlib_deflate = {
-	"deflate", (void *) (intptr_t) WBITS_ZLIB, zcompress, zdecompress
+ProtobufCGrpcCompressor protobuf_c_grpc_zlib_deflate = {
+	"deflate", deflate_compress, deflate_decompress, NULL
 };
+
+/* ---- the ones that are made ---- */
+
+static void
+zdestroy(ProtobufCGrpcCompressor *self)
+{
+	free(self);
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zlib_new(const ProtobufCGrpcZlibOptions *options)
+{
+	ZCompressor *z;
+	ProtobufCGrpcZlibOptions o;
+	int window;
+
+	memset(&o, 0, sizeof o);
+	if (options != NULL) {
+		size_t n = options->struct_size < sizeof o ? options->struct_size : sizeof o;
+
+		if (n < offsetof(ProtobufCGrpcZlibOptions, level))
+			return NULL;
+		memcpy(&o, options, n);
+	}
+	window = o.window_bits != 0 ? o.window_bits : 15;
+	if (window < 9 || window > 15 || o.mem_level < 0 || o.mem_level > 9 ||
+	    (o.format != PROTOBUF_C_GRPC_ZLIB_GZIP && o.format != PROTOBUF_C_GRPC_ZLIB_DEFLATE))
+		return NULL;
+	if (o.level < -1 || o.level > 9)
+		return NULL;
+	z = calloc(1, sizeof *z);
+	if (z == NULL)
+		return NULL;
+	z->gzip = o.format == PROTOBUF_C_GRPC_ZLIB_GZIP;
+	z->base.name = z->gzip ? "gzip" : "deflate";
+	z->base.compress = zcompress;
+	z->base.decompress = zdecompress;
+	z->base.destroy = zdestroy;
+	z->settings.level = o.level_set || o.level != 0 ? o.level : Z_DEFAULT_COMPRESSION;
+	z->settings.wbits = z->gzip ? window + WBITS_GZIP_FLAG : window;
+	z->settings.mem_level = o.mem_level != 0 ? o.mem_level : 8;
+	z->settings.strategy = o.strategy;
+	return &z->base;
+}
+
+static ProtobufCGrpcCompressor *
+new_at_level(ProtobufCGrpcZlibFormat format, int level)
+{
+	ProtobufCGrpcZlibOptions o;
+
+	memset(&o, 0, sizeof o);
+	o.struct_size = sizeof o;
+	o.format = format;
+	o.level = level;
+	o.level_set = 1;
+	return protobuf_c_grpc_compressor_zlib_new(&o);
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zlib_gzip_new(int level)
+{
+	return new_at_level(PROTOBUF_C_GRPC_ZLIB_GZIP, level);
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zlib_deflate_new(int level)
+{
+	return new_at_level(PROTOBUF_C_GRPC_ZLIB_DEFLATE, level);
+}

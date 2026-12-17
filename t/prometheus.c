@@ -525,7 +525,7 @@ run_scenario(unsigned styles)
 	so.n_observers = 1;
 #ifdef PROM_TEST_ZLIB
 	{
-		static const ProtobufCGrpcCompressor *const list[] = { &protobuf_c_grpc_zlib_gzip };
+		static ProtobufCGrpcCompressor *const list[] = { &protobuf_c_grpc_zlib_gzip };
 
 		so.compressors = list;
 		so.n_compressors = 1;

@@ -16,8 +16,12 @@
 extern "C" {
 #endif
 
-/** "snappy". Static, shareable across threads. */
-extern const ProtobufCGrpcCompressor protobuf_c_grpc_snappy;
+/** A compressor ("snappy": it has no level to set) that belongs to the server or client that
+ *  it is given to; NULL if out of memory. */
+ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_snappy_new(void);
+
+/** "snappy". Static: nothing to free, shareable across clients, servers and threads. */
+extern ProtobufCGrpcCompressor protobuf_c_grpc_snappy;
 
 #ifdef __cplusplus
 }

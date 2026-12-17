@@ -44,8 +44,9 @@ mean keeping a copy of the request): the modes negotiate instead.
 - [ ] The learned list is kept for the life of the client; forget it if the
   server's list changes (it changes only when a response lists others, which is
   done), or after a time, if servers behind one address differ.
-- [ ] **Levels and limits**: a level for each plugin (zlib, zstd), a minimum
-  size per algorithm.
+- [x] **Levels**: a compressor is made with its settings (`protobuf_c_grpc_compressor_zlib_new()`
+  and the others) and owned by the server or client. Left: a minimum size per algorithm, and a
+  reusable stream or context in a compressor, to save the setup of each message.
 - [ ] Check zstd and snappy (and gzip, again) against implementations that read
   them; only gzip has been checked, against grpc-go.
 

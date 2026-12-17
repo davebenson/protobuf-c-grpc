@@ -53,7 +53,8 @@ struct ProtobufCGrpcClient {
 	char *authority;
 	char *scheme;
 	char *user_agent;			/* as sent */
-	const ProtobufCGrpcCompressor **compressors;	/* a copy */
+	ProtobufCGrpcCompressor **compressors;	/* a copy of the list: the compressors are the client's */
+	bool owns_compressors;			/* set once it is made: they are destroyed with it */
 	ProtobufCGrpc__AcceptState accept;	/* what the server accepts, learned */
 	ProtobufCGrpcConnOptions options;	/* authority/scheme filled in */
 	uint64_t backoff_initial_ms, backoff_max_ms, connect_timeout_ms;
@@ -147,6 +148,8 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	if (o.io == NULL || o.host == NULL)
 		return NULL;
 	if (o.thread_safe && o.io->post == NULL)
+		return NULL;
+	if (protobuf_c_grpc__compressors_check(o.compressors, o.n_compressors) != 0)
 		return NULL;
 	/* credentials would travel in the clear */
 	if (o.credentials != NULL && o.credentials->get == NULL)
@@ -264,6 +267,7 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	c->credentials = o.credentials;
 	if (c->credentials != NULL && c->credentials->ref != NULL)
 		c->credentials->ref(c->credentials);	/* else transferred */
+	c->owns_compressors = true;	/* nothing can fail now: they are ours */
 	c->state = C_IDLE;
 	return c;
 }
@@ -363,6 +367,8 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 	free(c->authority);
 	free(c->scheme);
 	free(c->user_agent);
+	if (c->owns_compressors)
+		protobuf_c_grpc__compressors_destroy(c->compressors, c->options.n_compressors);
 	free(c->compressors);
 	if (c->finalized != NULL)
 		*c->finalized = true;

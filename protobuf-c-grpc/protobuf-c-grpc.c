@@ -162,7 +162,7 @@ struct Call {
 	bool in_msg;
 	bool msg_compressed;		/* the framing byte of the message in `msg` */
 	/* compression: what the peer's messages are in, what ours are in */
-	const ProtobufCGrpcCompressor *in_comp, *out_comp;
+	ProtobufCGrpcCompressor *in_comp, *out_comp;
 	bool bad_encoding;		/* the peer's `grpc-encoding` is unknown to us */
 	uint64_t accept_mask;		/* of options.compressors, what the peer's
 					 * `grpc-accept-encoding` lists */
@@ -1081,13 +1081,13 @@ call_resume_producer(Call *c)
 
 #define DEFAULT_COMPRESSION_MIN_SIZE 64
 
-static const ProtobufCGrpcCompressor *
+static ProtobufCGrpcCompressor *
 conn_find_compressor(const ProtobufCGrpcConn *conn, const uint8_t *name, size_t len)
 {
 	size_t i;
 
 	for (i = 0; i < conn->options.n_compressors; i++) {
-		const ProtobufCGrpcCompressor *k = conn->options.compressors[i];
+		ProtobufCGrpcCompressor *k = conn->options.compressors[i];
 
 		if (k != NULL && strlen(k->name) == len && memcmp(k->name, name, len) == 0)
 			return k;
@@ -1137,7 +1137,7 @@ accept_mask_of(const ProtobufCGrpcConn *conn, const uint8_t *v, size_t len)
  * `mode` is that of the call, DEFAULT for the connection's. `known` is whether
  * the other end has told us what it accepts, `mask` what.
  */
-static const ProtobufCGrpcCompressor *
+static ProtobufCGrpcCompressor *
 choose_compressor(const ProtobufCGrpcConn *conn, ProtobufCGrpcCompressionMode mode,
 		  bool known, uint64_t mask)
 {
@@ -1182,6 +1182,44 @@ server_decide_compression(Call *c)
 		pthread_mutex_unlock(&c->meta->mu);
 	}
 	c->out_comp = choose_compressor(c->conn, mode, c->accept_seen, c->accept_mask);
+}
+
+/* Are these usable as the compressors of a server or client: each has a name (not
+ * "identity", no commas or spaces) and its functions, and no two have the same
+ * name? 0, or -1. */
+int
+protobuf_c_grpc__compressors_check(ProtobufCGrpcCompressor *const *list, size_t n)
+{
+	size_t i, j;
+
+	if (n > 0 && list == NULL)
+		return -1;
+	for (i = 0; i < n; i++) {
+		const ProtobufCGrpcCompressor *k = list[i];
+		const char *p;
+
+		if (k == NULL || k->name == NULL || k->name[0] == 0 || k->compress == NULL ||
+		    k->decompress == NULL || strcmp(k->name, "identity") == 0)
+			return -1;
+		for (p = k->name; *p != 0; p++)
+			if (*p == ',' || *p == ' ' || *p == '\t')
+				return -1;
+		for (j = 0; j < i; j++)
+			if (strcmp(list[j]->name, k->name) == 0)
+				return -1;
+	}
+	return 0;
+}
+
+/* The owner is done with them. */
+void
+protobuf_c_grpc__compressors_destroy(ProtobufCGrpcCompressor *const *list, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (list[i] != NULL && list[i]->destroy != NULL)
+			list[i]->destroy(list[i]);
 }
 
 /* "gzip,deflate,identity", or NULL if there are no compressors */
@@ -1256,7 +1294,7 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 		packed = malloc(size ? size : 1);
 		if (packed != NULL) {
 			protobuf_c_message_pack(msg, packed);
-			if (c->out_comp->compress(c->out_comp->data, packed, size,
+			if (c->out_comp->compress(c->out_comp, packed, size,
 						  &zipped, &zsize) != 0 ||
 			    ((zsize >= size && !(write_flags & PROTOBUF_C_GRPC_WRITE_COMPRESS))) ||
 			    zsize > 0xffffffffu) {
@@ -1474,7 +1512,7 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 				uint8_t *plain = NULL;
 				size_t plain_len = 0;
 
-				rv = c->in_comp->decompress(c->in_comp->data, c->msg,
+				rv = c->in_comp->decompress(c->in_comp, c->msg,
 							    c->msg_len,
 							    c->conn->max_message_size,
 							    &plain, &plain_len);

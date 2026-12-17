@@ -261,7 +261,9 @@ struct ProtobufCGrpcServer {
 	ProtobufCGrpcSecureTransportSystem *sts;
 	ProtobufCGrpcConnOptions conn_options;
 	char *server_header;		/* conn_options.server_header's */
-	const ProtobufCGrpcCompressor **compressors;	/* conn_options's */
+	ProtobufCGrpcCompressor **compressors;	/* conn_options's: the server's, to destroy with it */
+	size_t n_compressors;
+	bool owns_compressors;		/* set once the server is made */
 	ConnPump *conns;
 	ConnPump *dirty;		/* those of them to flush */
 	size_t n_conns;
@@ -287,6 +289,10 @@ struct ProtobufCGrpcServer {
 int protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server);
 
 /* server.c */
+/* The compressors of a server or client: usable (names that differ), and owned by it
+ * (given to the options; see protobuf-c-grpc-compress.h). */
+int protobuf_c_grpc__compressors_check(ProtobufCGrpcCompressor *const *list, size_t n);
+void protobuf_c_grpc__compressors_destroy(ProtobufCGrpcCompressor *const *list, size_t n);
 void protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server);
 void protobuf_c_grpc__server_release_auth(ProtobufCGrpcServer *server);
 void protobuf_c_grpc__server_shared_unref(ServerShared *shared);

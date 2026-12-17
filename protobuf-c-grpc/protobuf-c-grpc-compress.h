@@ -5,13 +5,13 @@
  * requests in `grpc-encoding` and the algorithms it can read in
  * `grpc-accept-encoding`; a server does the same for its responses. A message
  * that is compressed has its first framing byte set. The same plugin does both
- * directions, and serves clients and servers alike: give the same
- * ProtobufCGrpcCompressor to a ProtobufCGrpcClientOptions or
- * ProtobufCGrpcServerOptions.
+ * directions, and serves clients and servers alike (one compressor to one of them: see
+ * ProtobufCGrpcCompressor).
  *
  * What a plugin does is only to compress and decompress a buffer: the library
  * does the headers, the framing, the limits and the choice of what to send.
- * protobuf-c-grpc-zlib.h has "gzip" and "deflate".
+ * protobuf-c-grpc-zlib.h has "gzip" and "deflate", protobuf-c-grpc-zstd.h "zstd" and
+ * protobuf-c-grpc-snappy.h "snappy", each made with a constructor that takes its settings.
  *
  * The order of the compressors an end is given is their priority, best first:
  * the one it would like to send in, among those the other end accepts. Each
@@ -37,25 +37,35 @@ extern "C" {
 #define PROTOBUF_C_GRPC_COMPRESS_TOO_LARGE	(-2)	/* more than max_out_len */
 
 /**
- * One algorithm. Instances are not copied: they must live as long as what they
- * were given to (static ones are the usual). The functions may be called from
- * several threads at once (the library calls them without a lock), so they
- * must not share mutable state through `data` unless they protect it.
+ * One algorithm, with the settings of one instance (a level, say): an object made by a
+ * constructor of a plugin (protobuf_c_grpc_compressor_zlib_new() and its siblings), or one of
+ * your own that has this struct as its first member, as the plugins do.
+ *
+ * A server or client that is given compressors owns them from then on: it calls `destroy`
+ * (if there is one) when it is freed, so a compressor is given to one server or client and
+ * not shared (a program with both makes two). If protobuf_c_grpc_server_new() or
+ * protobuf_c_grpc_client_new() fails, nothing was taken. A compressor that has no `destroy`
+ * (the static ones, protobuf_c_grpc_zlib_gzip and the like) is never freed, so any number of
+ * servers and clients may be given it. The options that name no owner, those of the sans-I/O
+ * connections (protobuf-c-grpc-conn.h), borrow: the compressors must outlive the connection.
+ *
+ * The functions may be called from several threads at once (the library calls them without
+ * a lock), so a compressor that keeps state (a stream to reuse, say) must protect it.
  */
-typedef struct ProtobufCGrpcCompressor {
+typedef struct ProtobufCGrpcCompressor ProtobufCGrpcCompressor;
+struct ProtobufCGrpcCompressor {
 	/** The name that goes in `grpc-encoding`: "gzip", "deflate", "zstd", ...
 	 *  Lower case, no commas or spaces; not "identity" (that is no
-	 *  compression and is always understood). */
+	 *  compression and is always understood). The compressors of one server or
+	 *  client have names that differ: it is refused otherwise. */
 	const char *name;
-	/** Passed to the functions below. */
-	void *data;
 	/**
 	 * Compress `in` (`in_len` may be 0). On success return 0 and set `*out`
 	 * to a buffer from malloc() that the library frees, and `*out_len`.
 	 * Otherwise return PROTOBUF_C_GRPC_COMPRESS_ERROR: the library then
 	 * sends the message as it is.
 	 */
-	int (*compress)(void *data, const uint8_t *in, size_t in_len,
+	int (*compress)(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
 			uint8_t **out, size_t *out_len);
 	/**
 	 * Decompress `in`. On success return 0 and set `*out` (malloc()ed, freed
@@ -65,9 +75,11 @@ typedef struct ProtobufCGrpcCompressor {
 	 * gigabytes: this is the guard against that.) Corrupt input is
 	 * PROTOBUF_C_GRPC_COMPRESS_ERROR.
 	 */
-	int (*decompress)(void *data, const uint8_t *in, size_t in_len,
+	int (*decompress)(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
 			  size_t max_out_len, uint8_t **out, size_t *out_len);
-} ProtobufCGrpcCompressor;
+	/** Optional: free the compressor, when its server or client is freed. */
+	void (*destroy)(ProtobufCGrpcCompressor *self);
+};
 
 /**
  * Whether, and when, to send compressed. In the options of a client, a sync

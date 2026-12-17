@@ -230,7 +230,7 @@ main(int argc, char **argv)
 	opts.server_header = "libuv-server";
 #ifdef HAVE_ZLIB
 	{	/* reads them all, best first; answers in the best that the client reads */
-		static const ProtobufCGrpcCompressor *const known[] = {
+		static ProtobufCGrpcCompressor *const known[] = {
 			&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate,
 #ifdef HAVE_ZSTD
 			&protobuf_c_grpc_zstd,

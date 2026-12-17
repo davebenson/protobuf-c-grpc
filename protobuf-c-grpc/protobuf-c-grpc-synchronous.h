@@ -80,7 +80,7 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	/** As ProtobufCGrpcClientOptions::user_agent. */
 	const char *user_agent;
 	/** As the same-named members of ProtobufCGrpcClientOptions. */
-	const ProtobufCGrpcCompressor *const *compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;

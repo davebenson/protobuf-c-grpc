@@ -35,36 +35,35 @@
 
 typedef struct Algo {
 	ProtobufCGrpcCompressor k;
-	const ProtobufCGrpcCompressor *real;
+	ProtobufCGrpcCompressor *real;
 	int compressed, decompressed;
 } Algo;
 
 static int
-count_compress(void *data, const uint8_t *in, size_t n, uint8_t **out, size_t *out_len)
+count_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, uint8_t **out, size_t *out_len)
 {
-	Algo *a = data;
+	Algo *a = (Algo *) self;
 
 	a->compressed++;
-	return a->real->compress(a->real->data, in, n, out, out_len);
+	return a->real->compress(a->real, in, n, out, out_len);
 }
 
 static int
-count_decompress(void *data, const uint8_t *in, size_t n, size_t max,
+count_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, size_t max,
 		 uint8_t **out, size_t *out_len)
 {
-	Algo *a = data;
+	Algo *a = (Algo *) self;
 
 	a->decompressed++;
-	return a->real->decompress(a->real->data, in, n, max, out, out_len);
+	return a->real->decompress(a->real, in, n, max, out, out_len);
 }
 
 static void
-algo_init(Algo *a, const ProtobufCGrpcCompressor *real)
+algo_init(Algo *a, ProtobufCGrpcCompressor *real)
 {
 	memset(a, 0, sizeof *a);
 	a->real = real;
 	a->k.name = real->name;
-	a->k.data = a;
 	a->k.compress = count_compress;
 	a->k.decompress = count_decompress;
 }
@@ -177,7 +176,7 @@ static Example__Greeter_AsyncSvc greeter;
 typedef struct Side {
 	Algo algo[MAX_ALGOS];			/* in priority order: best first */
 	size_t n;
-	const ProtobufCGrpcCompressor *list[MAX_ALGOS];
+	ProtobufCGrpcCompressor *list[MAX_ALGOS];
 	ProtobufCGrpcCompressionMode mode;	/* of the options */
 	size_t max_message_size;		/* of a server */
 } Side;
@@ -215,7 +214,7 @@ typedef struct Run {
 } Run;
 
 static void
-side_init(Side *s, size_t n, const ProtobufCGrpcCompressor *const *real,
+side_init(Side *s, size_t n, ProtobufCGrpcCompressor *const *real,
 	  ProtobufCGrpcCompressionMode mode)
 {
 	size_t i;
@@ -395,12 +394,254 @@ run_calls(Run *r, Side *cs, Side *ss, const Spec *specs, size_t n)
 #define DELTA(r, call, field, alg) \
 	((r)->snap[call].field[alg] - ((call) > 0 ? (r)->snap[(call) - 1].field[alg] : 0))
 
+/* ---- the constructors: levels, windows, and what is refused ---- */
+
+static size_t
+packed_size(ProtobufCGrpcCompressor *c, const uint8_t *text, size_t n)
+{
+	uint8_t *z = NULL, *back = NULL;
+	size_t zlen = 0, backlen = 0;
+
+	test_assert(c->compress(c, text, n, &z, &zlen) == 0);
+	test_assert(c->decompress(c, z, zlen, n, &back, &backlen) == 0);
+	test_assert(backlen == n && memcmp(back, text, n) == 0);
+	free(z);
+	free(back);
+	return zlen;
+}
+
+static void
+test_constructors(void)
+{
+	static uint8_t text[20000];
+	ProtobufCGrpcZlibOptions zo;
+	ProtobufCGrpcCompressor *fast, *best, *stored, *small_window, *gz, *df;
+	uint8_t *z = NULL, *back = NULL;
+	size_t i, zlen = 0, backlen = 0;
+
+	/* text that compresses by degrees: words from a small vocabulary, with some noise */
+	for (i = 0; i < sizeof text; i++)
+		text[i] = (uint8_t) ("abcdefghij"[(i * i / 7 + i / 13) % 10] ^ ((i % 97) == 0 ? 1 : 0));
+	fast = protobuf_c_grpc_compressor_zlib_gzip_new(1);
+	best = protobuf_c_grpc_compressor_zlib_gzip_new(9);
+	test_assert(fast != NULL && best != NULL);
+	test_assert(strcmp(fast->name, "gzip") == 0 && fast->destroy != NULL);
+	test_assert(packed_size(best, text, sizeof text) <= packed_size(fast, text, sizeof text));
+	/* level 0 stores: bigger than the text; -1 is the default one */
+	stored = protobuf_c_grpc_compressor_zlib_gzip_new(0);
+	test_assert(stored != NULL && packed_size(stored, text, sizeof text) > sizeof text);
+	/* a small window compresses less, and still reads back */
+	memset(&zo, 0, sizeof zo);
+	zo.struct_size = sizeof zo;
+	zo.window_bits = 9;
+	zo.mem_level = 1;
+	small_window = protobuf_c_grpc_compressor_zlib_new(&zo);
+	test_assert(small_window != NULL);
+	test_assert(packed_size(small_window, text, sizeof text) >= packed_size(best, text, sizeof text));
+	/* gzip reads gzip and not the zlib format, and the other way round */
+	gz = protobuf_c_grpc_compressor_zlib_gzip_new(-1);
+	df = protobuf_c_grpc_compressor_zlib_deflate_new(6);
+	test_assert(gz != NULL && df != NULL && strcmp(df->name, "deflate") == 0);
+	test_assert(gz->compress(gz, text, 100, &z, &zlen) == 0);
+	test_assert(df->decompress(df, z, zlen, 100, &back, &backlen) != 0);
+	test_assert(gz->decompress(gz, z, zlen, 100, &back, &backlen) == 0 && backlen == 100);
+	free(z);
+	free(back);
+	packed_size(df, text, sizeof text);
+	/* what zlib does not have: refused */
+	test_assert(protobuf_c_grpc_compressor_zlib_gzip_new(10) == NULL);
+	test_assert(protobuf_c_grpc_compressor_zlib_gzip_new(-2) == NULL);
+	zo.window_bits = 8;
+	test_assert(protobuf_c_grpc_compressor_zlib_new(&zo) == NULL);
+	zo.window_bits = 16;
+	test_assert(protobuf_c_grpc_compressor_zlib_new(&zo) == NULL);
+	zo.window_bits = 0;
+	zo.format = (ProtobufCGrpcZlibFormat) 7;
+	test_assert(protobuf_c_grpc_compressor_zlib_new(&zo) == NULL);
+	/* the static ones have nothing to free */
+	test_assert(protobuf_c_grpc_zlib_gzip.destroy == NULL && protobuf_c_grpc_zlib_deflate.destroy == NULL);
+	fast->destroy(fast);
+	best->destroy(best);
+	stored->destroy(stored);
+	small_window->destroy(small_window);
+	gz->destroy(gz);
+	df->destroy(df);
+#ifdef HAVE_ZSTD
+	{
+		ProtobufCGrpcCompressor *z1 = protobuf_c_grpc_compressor_zstd_new(1);
+		ProtobufCGrpcCompressor *z19 = protobuf_c_grpc_compressor_zstd_new(19);
+		ProtobufCGrpcCompressor *neg = protobuf_c_grpc_compressor_zstd_new(-5);
+
+		test_assert(z1 != NULL && z19 != NULL && neg != NULL);
+		packed_size(z19, text, sizeof text);
+		packed_size(z1, text, sizeof text);
+		packed_size(neg, text, sizeof text);
+		test_assert(protobuf_c_grpc_compressor_zstd_new(1000) == NULL);
+		z1->destroy(z1);
+		z19->destroy(z19);
+		neg->destroy(neg);
+	}
+#endif
+#ifdef HAVE_SNAPPY
+	{
+		ProtobufCGrpcCompressor *sn = protobuf_c_grpc_compressor_snappy_new();
+
+		test_assert(sn != NULL && strcmp(sn->name, "snappy") == 0);
+		packed_size(sn, text, sizeof text);
+		sn->destroy(sn);
+	}
+#endif
+	puts("compress: constructors ok");
+}
+
+/* ---- ownership: a server or client frees its compressors; none that it refuses ---- */
+
+typedef struct {
+	ProtobufCGrpcCompressor k;		/* must be first */
+	int *destroyed;
+} Owned;
+
+static int
+owned_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, uint8_t **out, size_t *len)
+{
+	(void) self; (void) in; (void) n; (void) out; (void) len;
+	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
+}
+
+static int
+owned_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, size_t max,
+		 uint8_t **out, size_t *len)
+{
+	(void) self; (void) in; (void) n; (void) max; (void) out; (void) len;
+	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
+}
+
+static void
+owned_destroy(ProtobufCGrpcCompressor *self)
+{
+	Owned *o = (Owned *) self;
+
+	(*o->destroyed)++;
+	free(o);
+}
+
+static ProtobufCGrpcCompressor *
+owned_new(const char *name, int *destroyed)
+{
+	Owned *o = calloc(1, sizeof *o);
+
+	test_assert(o != NULL);
+	o->k.name = name;
+	o->k.compress = owned_compress;
+	o->k.decompress = owned_decompress;
+	o->k.destroy = owned_destroy;
+	o->destroyed = destroyed;
+	return &o->k;
+}
+
+static void
+test_ownership(void)
+{
+	int d = 0;
+	ProtobufCGrpcCompressor *list[3];
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClient *client;
+	TestLoop *loop = test_loop_new();
+	Owned bad_name = { { "identity", owned_compress, owned_decompress, NULL }, &d };
+	Owned no_name = { { NULL, owned_compress, owned_decompress, NULL }, &d };
+	Owned comma = { { "a,b", owned_compress, owned_decompress, NULL }, &d };
+	ProtobufCGrpcCompressor *refused[1];
+
+	/* a server frees what it was given, once, when it is freed */
+	list[0] = owned_new("one", &d);
+	list[1] = owned_new("two", &d);
+	so.compressors = list;
+	so.n_compressors = 2;
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL && d == 0);
+	protobuf_c_grpc_server_free(server);
+	test_assert(d == 2);
+	/* two with one name: refused, and nothing was taken */
+	d = 0;
+	list[0] = owned_new("same", &d);
+	list[1] = owned_new("same", &d);
+	so.compressors = list;
+	so.n_compressors = 2;
+	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(d == 0);
+	list[0]->destroy(list[0]);
+	list[1]->destroy(list[1]);
+	test_assert(d == 2);
+	/* a different failure: nothing was taken either */
+	d = 0;
+	list[0] = owned_new("one", &d);
+	so.compressors = list;
+	so.n_compressors = 1;
+	so.thread_safe = true;		/* needs an I/O system with post() */
+	test_assert(protobuf_c_grpc_server_new(&so) == NULL && d == 0);
+	so.thread_safe = false;
+	list[0]->destroy(list[0]);
+	/* what is not a compressor: no name, "identity", a comma, no list */
+	refused[0] = &bad_name.k;
+	so.compressors = refused;
+	so.n_compressors = 1;
+	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	refused[0] = &no_name.k;
+	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	refused[0] = &comma.k;
+	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	so.compressors = NULL;
+	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	/* the static ones may be given to any number of servers */
+	refused[0] = &protobuf_c_grpc_zlib_gzip;
+	so.compressors = refused;
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL);
+	protobuf_c_grpc_server_free(server);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL);
+	protobuf_c_grpc_server_free(server);
+
+	/* a client likewise */
+	d = 0;
+	list[0] = owned_new("one", &d);
+	list[1] = owned_new("two", &d);
+	co.host = "127.0.0.1";
+	co.port = 1;
+	co.io = test_loop_new_io(loop);
+	co.compressors = list;
+	co.n_compressors = 2;
+	client = protobuf_c_grpc_client_new(&co);
+	test_assert(client != NULL && d == 0);
+	protobuf_c_grpc_client_free(client);
+	test_assert(d == 2);
+	d = 0;
+	list[0] = owned_new("same", &d);
+	list[1] = owned_new("same", &d);
+	co.io = test_loop_new_io(loop);
+	test_assert(protobuf_c_grpc_client_new(&co) == NULL && d == 0);
+	list[0]->destroy(list[0]);
+	list[1]->destroy(list[1]);
+	test_assert(d == 2);
+	{
+		ProtobufCGrpcIoSystem *io = co.io;
+
+		if (io->destroy != NULL)
+			io->destroy(io);
+	}
+	test_loop_run(loop);
+	test_assert(test_loop_close(loop) == 0);
+	puts("compress: ownership ok");
+}
+
 int
 main(void)
 {
-	const ProtobufCGrpcCompressor *G = &protobuf_c_grpc_zlib_gzip;
-	const ProtobufCGrpcCompressor *D = &protobuf_c_grpc_zlib_deflate;
-	const ProtobufCGrpcCompressor *gd[2], *dg[2], *only_g[1], *only_d[1];
+	ProtobufCGrpcCompressor *G = &protobuf_c_grpc_zlib_gzip;
+	ProtobufCGrpcCompressor *D = &protobuf_c_grpc_zlib_deflate;
+	ProtobufCGrpcCompressor *gd[2], *dg[2], *only_g[1], *only_d[1];
 	Side cs, ss;
 	Run r;
 
@@ -409,13 +650,15 @@ main(void)
 	only_g[0] = G;
 	only_d[0] = D;
 	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	test_constructors();
+	test_ownership();
 
 	/* the plugin by itself: a round trip, the limit, and corrupt data */
 	{
 		uint8_t *z = NULL, *back = NULL;
 		size_t zlen = 0, backlen = 0;
 		uint8_t text[5000];
-		const ProtobufCGrpcCompressor *const all[] = {
+		ProtobufCGrpcCompressor *const all[] = {
 			&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate,
 #ifdef HAVE_ZSTD
 			&protobuf_c_grpc_zstd,
@@ -428,25 +671,25 @@ main(void)
 
 		memset(text, 'x', sizeof text);
 		for (k = 0; k < sizeof all / sizeof all[0]; k++) {
-			const ProtobufCGrpcCompressor *c = all[k];
+			ProtobufCGrpcCompressor *c = all[k];
 
-			test_assert(c->compress(c->data, text, sizeof text, &z, &zlen) == 0);
+			test_assert(c->compress(c, text, sizeof text, &z, &zlen) == 0);
 			test_assert(zlen < sizeof text / 4);	/* snappy is the weakest, at about 1/20 */
-			test_assert(c->decompress(c->data, z, zlen, sizeof text, &back, &backlen) == 0);
+			test_assert(c->decompress(c, z, zlen, sizeof text, &back, &backlen) == 0);
 			test_assert(backlen == sizeof text && memcmp(back, text, backlen) == 0);
 			free(back);
 			/* exactly the limit passes, one less does not */
-			test_assert(c->decompress(c->data, z, zlen, sizeof text - 1, &back, &backlen)
+			test_assert(c->decompress(c, z, zlen, sizeof text - 1, &back, &backlen)
 				    == PROTOBUF_C_GRPC_COMPRESS_TOO_LARGE);
-			test_assert(c->decompress(c->data, z, zlen - 3, sizeof text, &back, &backlen)
+			test_assert(c->decompress(c, z, zlen - 3, sizeof text, &back, &backlen)
 				    == PROTOBUF_C_GRPC_COMPRESS_ERROR);	/* cut short */
 			z[zlen / 2] ^= 0x55;
-			if (c->decompress(c->data, z, zlen, sizeof text, &back, &backlen) == 0)
+			if (c->decompress(c, z, zlen, sizeof text, &back, &backlen) == 0)
 				free(back);	/* a flipped byte may still be valid data */
 			free(z);
 			/* nothing at all */
-			test_assert(c->compress(c->data, text, 0, &z, &zlen) == 0);
-			test_assert(c->decompress(c->data, z, zlen, 10, &back, &backlen) == 0 && backlen == 0);
+			test_assert(c->compress(c, text, 0, &z, &zlen) == 0);
+			test_assert(c->decompress(c, z, zlen, 10, &back, &backlen) == 0 && backlen == 0);
 			free(z);
 			free(back);
 		}
@@ -678,7 +921,7 @@ main(void)
 
 	/* the other plugins, forced, over a call both ways, and the limit too */
 	{
-		const ProtobufCGrpcCompressor *others[] = {
+		ProtobufCGrpcCompressor *others[] = {
 #ifdef HAVE_ZSTD
 			&protobuf_c_grpc_zstd,
 #endif
@@ -692,7 +935,7 @@ main(void)
 		for (k = 0; others[k] != NULL; k++) {
 			static const Spec one[] = { { 10000, M_DEF } };
 			static const Spec big[] = { { 1024 * 1024, M_DEF } };
-			const ProtobufCGrpcCompressor *only[1];
+			ProtobufCGrpcCompressor *only[1];
 
 			only[0] = others[k];
 			side_init(&cs, 1, only, M_FORCE);

@@ -294,13 +294,16 @@ struct ProtobufCGrpcServerOptions {
 	 * understood for what is received, announced in `grpc-accept-encoding` (a
 	 * message in another one is refused: UNIMPLEMENTED), and, of those the other
 	 * end accepts, the first is what is sent. The array is copied; the
-	 * compressors themselves must outlive the server. `compression` says
+	 * compressors are the server's from then on (its `destroy` is called when it is freed:
+	 * see ProtobufCGrpcCompressor), so one is not given to two servers or clients, and
+	 * nothing is taken if protobuf_c_grpc_server_new() fails. Two with the same
+	 * name are refused (NULL). `compression` says
 	 * when to send compressed (AUTO if 0); for a server it is the responses, only to a client that has
 	 * listed one in `grpc-accept-encoding` (FORCE is AUTO). Messages shorter than
 	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
 	 * that compression would not make smaller.
 	 */
-	const ProtobufCGrpcCompressor *const *compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
@@ -507,13 +510,16 @@ typedef struct ProtobufCGrpcClientOptions {
 	 * understood for what is received, announced in `grpc-accept-encoding` (a
 	 * message in another one is refused: UNIMPLEMENTED), and, of those the other
 	 * end accepts, the first is what is sent. The array is copied; the
-	 * compressors themselves must outlive the client. `compression` says
+	 * compressors are the client's from then on (its `destroy` is called when it is freed:
+	 * see ProtobufCGrpcCompressor), so one is not given to two clients or servers, and
+	 * nothing is taken if protobuf_c_grpc_client_new() fails. Two with the same
+	 * name are refused (NULL). `compression` says
 	 * when to send compressed (AUTO if 0); for a client it is the requests, with a caller able to
 	 * say otherwise for a call (`compression`). Messages shorter than
 	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
 	 * that compression would not make smaller.
 	 */
-	const ProtobufCGrpcCompressor *const *compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;

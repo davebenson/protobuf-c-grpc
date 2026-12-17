@@ -149,6 +149,21 @@ the core does not depend on zlib; `protobuf-c-grpc-zlib` has `gzip` and
 `deflate`, `protobuf-c-grpc-zstd` has `zstd`, `protobuf-c-grpc-snappy` has `snappy`
 (raw blocks). One plugin serves clients and servers, in both directions.
 
+A compressor is an object with its settings, made by a constructor and then owned by
+the server or client that it is given to, which frees it (no compressor is shared: a program
+with both makes two):
+
+    ProtobufCGrpcCompressor *gz = protobuf_c_grpc_compressor_zlib_gzip_new(1);   /* fast */
+    ProtobufCGrpcCompressor *zs = protobuf_c_grpc_compressor_zstd_new(19);
+    ProtobufCGrpcCompressor *list[] = { zs, gz };       /* best first */
+    co.compressors = list;  co.n_compressors = 2;
+
+`protobuf_c_grpc_compressor_zlib_new()` takes a `ProtobufCGrpcZlibOptions` (format, level,
+window size, memory level, strategy). Two with the same name are refused (`client_new()` and
+`server_new()` return NULL, and take nothing). The static `protobuf_c_grpc_zlib_gzip`,
+`protobuf_c_grpc_zlib_deflate`, `protobuf_c_grpc_zstd` and `protobuf_c_grpc_snappy`, at the
+default level, have nothing to free and may be given to any number of servers and clients.
+
 * **Receiving:** `compressors` in the client and server options are what is
   understood; they go out in `grpc-accept-encoding`. A message in an encoding
   that is not among them is answered with `UNIMPLEMENTED`, as when a message is

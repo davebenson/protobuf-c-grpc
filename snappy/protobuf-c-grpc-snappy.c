@@ -5,12 +5,12 @@
 #include "protobuf-c-grpc/protobuf-c-grpc-snappy.h"
 
 static int
-sn_compress(void *data, const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)
+sn_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)
 {
 	size_t n = snappy_max_compressed_length(in_len);
 	uint8_t *buf = malloc(n ? n : 1);
 
-	(void) data;
+	(void) self;
 	if (buf == NULL)
 		return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 	if (snappy_compress((const char *) in, in_len, (char *) buf, &n) != SNAPPY_OK) {
@@ -23,13 +23,13 @@ sn_compress(void *data, const uint8_t *in, size_t in_len, uint8_t **out, size_t 
 }
 
 static int
-sn_decompress(void *data, const uint8_t *in, size_t in_len, size_t max_out_len,
+sn_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
 	      uint8_t **out, size_t *out_len)
 {
 	size_t n;
 	uint8_t *buf;
 
-	(void) data;
+	(void) self;
 	/* the length is in the block's header: no need to allocate to know */
 	if (snappy_uncompressed_length((const char *) in, in_len, &n) != SNAPPY_OK)
 		return PROTOBUF_C_GRPC_COMPRESS_ERROR;
@@ -49,6 +49,26 @@ sn_decompress(void *data, const uint8_t *in, size_t in_len, size_t max_out_len,
 	return 0;
 }
 
-const ProtobufCGrpcCompressor protobuf_c_grpc_snappy = {
-	"snappy", NULL, sn_compress, sn_decompress
+ProtobufCGrpcCompressor protobuf_c_grpc_snappy = {
+	"snappy", sn_compress, sn_decompress, NULL
 };
+
+static void
+sn_destroy(ProtobufCGrpcCompressor *self)
+{
+	free(self);
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_snappy_new(void)
+{
+	ProtobufCGrpcCompressor *c = calloc(1, sizeof *c);
+
+	if (c == NULL)
+		return NULL;
+	c->name = "snappy";
+	c->compress = sn_compress;
+	c->decompress = sn_decompress;
+	c->destroy = sn_destroy;
+	return c;
+}

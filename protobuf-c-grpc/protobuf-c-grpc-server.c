@@ -535,6 +535,8 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 	free(server->services);
 	free(server->reflection);
 	free(server->server_header);
+	if (server->owns_compressors)
+		protobuf_c_grpc__compressors_destroy(server->compressors, server->n_compressors);
 	free(server->compressors);
 	protobuf_c_grpc__obs_free(&server->obs);
 }
@@ -554,6 +556,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	    (o.io == NULL && o.secure_transport != NULL))
 		return NULL;
 	if (o.thread_safe && (o.io == NULL || o.io->post == NULL))
+		return NULL;
+	if (protobuf_c_grpc__compressors_check(o.compressors, o.n_compressors) != 0)
 		return NULL;
 	server = calloc(1, sizeof(*server));
 	if (server == NULL)
@@ -623,6 +627,7 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 		       o.n_compressors * sizeof *server->compressors);
 		server->conn_options.compressors = server->compressors;
 		server->conn_options.n_compressors = o.n_compressors;
+		server->n_compressors = o.n_compressors;
 	}
 	server->conn_options.max_request_header_bytes = o.max_request_header_bytes;
 	server->conn_options.compression = o.compression;
@@ -676,6 +681,7 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 		if (o.auth->ref != NULL)
 			o.auth->ref(o.auth);	/* else ownership is transferred */
 	}
+	server->owns_compressors = true;	/* nothing can fail now: they are ours */
 	return server;
 }
 

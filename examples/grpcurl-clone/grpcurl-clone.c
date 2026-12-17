@@ -323,7 +323,7 @@ any_resolve(void *unused, const char *type_name)
 /* What any client here can read, best first; -use-compression sends gzip,
  * -compression NAME that one (the first of the list), without waiting to
  * hear what the server reads. */
-static const ProtobufCGrpcCompressor *const readable[] = {
+static ProtobufCGrpcCompressor *const readable[] = {
 	&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate,
 #ifdef HAVE_ZSTD
 	&protobuf_c_grpc_zstd,
@@ -335,7 +335,7 @@ static const ProtobufCGrpcCompressor *const readable[] = {
 #define N_READABLE (sizeof readable / sizeof readable[0])
 
 /* the compressor of -compression (NULL: no such, or none asked) */
-static const ProtobufCGrpcCompressor *
+static ProtobufCGrpcCompressor *
 find_compressor(const char *name)
 {
 	size_t i;
@@ -347,11 +347,11 @@ find_compressor(const char *name)
 }
 
 /* the list, with that of -compression first (ranked first, so what is sent) */
-static const ProtobufCGrpcCompressor *const *
+static ProtobufCGrpcCompressor *const *
 compression_order(const char *name)
 {
-	static const ProtobufCGrpcCompressor *order[N_READABLE];
-	const ProtobufCGrpcCompressor *first = find_compressor(name);
+	static ProtobufCGrpcCompressor *order[N_READABLE];
+	ProtobufCGrpcCompressor *first = find_compressor(name);
 	size_t i, n = 0;
 
 	if (first != NULL)

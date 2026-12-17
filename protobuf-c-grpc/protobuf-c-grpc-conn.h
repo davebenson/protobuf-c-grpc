@@ -86,13 +86,14 @@ typedef struct ProtobufCGrpcConnOptions {
 	 * understood for what is received, announced in `grpc-accept-encoding` (a
 	 * message in another one is refused: UNIMPLEMENTED), and, of those the other
 	 * end accepts, the first is what is sent. The array is copied; the
-	 * compressors themselves must outlive the connection. `compression` says
+	 * compressors themselves stay yours and must outlive the connection (unlike those of a
+	 * server or client, which own theirs). `compression` says
 	 * when to send compressed (AUTO if 0); a client's requests, or a server's responses (see
 	 * ProtobufCGrpcClientOptions and ProtobufCGrpcServerOptions). Messages shorter than
 	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
 	 * that compression would not make smaller.
 	 */
-	const ProtobufCGrpcCompressor *const *compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;

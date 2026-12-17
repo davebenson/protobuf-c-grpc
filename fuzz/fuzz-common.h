@@ -240,7 +240,7 @@ static void
 fuzz_conn_options(ProtobufCGrpcConnOptions *o)
 {
 #ifdef FUZZ_ZLIB
-	static const ProtobufCGrpcCompressor *const list[] = {
+	static ProtobufCGrpcCompressor *const list[] = {
 		&protobuf_c_grpc_zlib_gzip, &protobuf_c_grpc_zlib_deflate };
 #endif
 

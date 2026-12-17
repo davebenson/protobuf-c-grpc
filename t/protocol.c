@@ -1295,20 +1295,20 @@ headers_case(int mode, const ProtobufCGrpcHeader *hdrs, size_t n_hdrs,
 
 /* compressors that are only names: the calls here are too short to compress */
 static int
-fake_compress(void *d, const uint8_t *in, size_t n, uint8_t **out, size_t *len)
+fake_compress(ProtobufCGrpcCompressor *d, const uint8_t *in, size_t n, uint8_t **out, size_t *len)
 {
 	(void) d; (void) in; (void) n; (void) out; (void) len;
 	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 }
 
 static int
-fake_decompress(void *d, const uint8_t *in, size_t n, size_t max, uint8_t **out, size_t *len)
+fake_decompress(ProtobufCGrpcCompressor *d, const uint8_t *in, size_t n, size_t max, uint8_t **out, size_t *len)
 {
 	(void) d; (void) in; (void) n; (void) max; (void) out; (void) len;
 	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 }
 
-static const ProtobufCGrpcCompressor fake_gzip = { "gzip", NULL, fake_compress, fake_decompress };
+static ProtobufCGrpcCompressor fake_gzip = { "gzip", fake_compress, fake_decompress, NULL };
 
 /* Make `n` calls, one after another, with the compression `mode` and the one
  * compressor "gzip", to a raw server that says in `accept[i]` what it accepts in
@@ -1324,7 +1324,7 @@ learning_case(ProtobufCGrpcCompressionMode mode, const char *const *accept,
 	ProtobufCGrpcConn *ours;
 	ProtobufCGrpcConnOptions o;
 	ProtobufCAsyncSvc *svc;
-	const ProtobufCGrpcCompressor *list[1];
+	ProtobufCGrpcCompressor *list[1];
 	Loopback__Req req = LOOPBACK__REQ__INIT;
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	Raw r;
