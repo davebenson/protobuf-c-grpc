@@ -77,6 +77,8 @@ typedef struct CallState {
 
 enum { ROLE_SERVER = 0, ROLE_CLIENT = 1 };
 
+#define MAX_CONST_LABELS 16
+
 struct ProtobufCGrpcPrometheus {
 	pthread_mutex_t mu;		/* the lists of services */
 	double *bounds;
@@ -87,6 +89,11 @@ struct ProtobufCGrpcPrometheus {
 	uint64_t start_unix_ns;		/* of the registry */
 	double *otel_lat, *otel_size;
 	size_t n_otel_lat, n_otel_size;
+	/* the constant labels: copies, and as text for the text format (`,k="v",k2="v2"`, or "") */
+	char *const_names[MAX_CONST_LABELS], *const_values[MAX_CONST_LABELS];
+	ProtobufCGrpcMetricLabel consts[MAX_CONST_LABELS];
+	size_t n_consts;
+	char *const_text;
 	Role role[2];
 };
 
@@ -245,6 +252,112 @@ otel_status(ProtobufCGrpcPrometheus *p, OtelMethod *om, unsigned code)
 	return s;
 }
 
+/* ---- constant labels ---- */
+
+static void
+free_const_labels(ProtobufCGrpcPrometheus *p)
+{
+	size_t i;
+
+	for (i = 0; i < p->n_consts; i++) {
+		free(p->const_names[i]);
+		free(p->const_values[i]);
+	}
+	p->n_consts = 0;
+	free(p->const_text);
+	p->const_text = NULL;
+}
+
+/* a Prometheus label name that is not one of ours */
+static int
+const_label_name_ok(const char *s)
+{
+	static const char *const reserved[] = {
+		"grpc_type", "grpc_service", "grpc_method", "grpc_code", "grpc_target", "grpc_status", "le"
+	};
+	size_t i;
+
+	if (s == NULL || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z') || s[0] == '_'))
+		return 0;
+	if (s[0] == '_' && s[1] == '_')
+		return 0;
+	for (i = 0; s[i] != 0; i++)
+		if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') ||
+		      (s[i] >= '0' && s[i] <= '9') || s[i] == '_'))
+			return 0;
+	for (i = 0; i < sizeof reserved / sizeof reserved[0]; i++)
+		if (strcmp(s, reserved[i]) == 0)
+			return 0;
+	return 1;
+}
+
+/* the text of a label value: backslash, double quote and newline are escaped */
+static size_t
+label_value_text(const char *s, char *out)
+{
+	size_t n = 0;
+
+	for (; *s != 0; s++) {
+		if (*s == '\\' || *s == '"' || *s == '\n') {
+			if (out != NULL) {
+				out[n] = '\\';
+				out[n + 1] = *s == '\n' ? 'n' : *s;
+			}
+			n += 2;
+		} else {
+			if (out != NULL)
+				out[n] = *s;
+			n++;
+		}
+	}
+	return n;
+}
+
+/* 0, or -1: a label that is not usable (or a name twice), or no memory */
+static int
+const_labels_set(ProtobufCGrpcPrometheus *p, const ProtobufCGrpcPrometheusOptions *o)
+{
+	size_t i, j, total = 1;
+	char *t;
+
+	if (o->struct_size < offsetof(ProtobufCGrpcPrometheusOptions, n_const_labels) + sizeof o->n_const_labels ||
+	    o->n_const_labels == 0)
+		return 0;
+	if (o->n_const_labels > MAX_CONST_LABELS || o->const_labels == NULL)
+		return -1;
+	for (i = 0; i < o->n_const_labels; i++) {
+		if (!const_label_name_ok(o->const_labels[i].name) || o->const_labels[i].value == NULL)
+			return -1;
+		for (j = 0; j < i; j++)
+			if (strcmp(o->const_labels[j].name, o->const_labels[i].name) == 0)
+				return -1;
+		p->const_names[i] = strdup(o->const_labels[i].name);
+		p->const_values[i] = strdup(o->const_labels[i].value);
+		p->n_consts = i + 1;
+		if (p->const_names[i] == NULL || p->const_values[i] == NULL)
+			return -1;
+		p->consts[i].name = p->const_names[i];
+		p->consts[i].value = p->const_values[i];
+		total += 1 + strlen(p->const_names[i]) + 2 + label_value_text(p->const_values[i], NULL) + 1;
+	}
+	t = p->const_text = malloc(total);
+	if (t == NULL)
+		return -1;
+	for (i = 0; i < p->n_consts; i++) {
+		size_t nl = strlen(p->const_names[i]);
+
+		*t++ = ',';
+		memcpy(t, p->const_names[i], nl);
+		t += nl;
+		*t++ = '=';
+		*t++ = '"';
+		t += label_value_text(p->const_values[i], t);
+		*t++ = '"';
+	}
+	*t = 0;
+	return 0;
+}
+
 ProtobufCGrpcPrometheus *
 protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 {
@@ -287,7 +400,9 @@ protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 		p->n_otel_size = osn;
 	}
 	if (p->bounds == NULL || p->size_bounds == NULL || p->otel_lat == NULL ||
-	    p->otel_size == NULL || pthread_mutex_init(&p->mu, NULL) != 0) {
+	    p->otel_size == NULL || pthread_mutex_init(&p->mu, NULL) != 0 ||
+	    (options != NULL && const_labels_set(p, options) != 0)) {
+		free_const_labels(p);
 		free(p->bounds);
 		free(p->size_bounds);
 		free(p->otel_lat);
@@ -313,6 +428,7 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 
 	if (p == NULL)
 		return;
+	free_const_labels(p);
 	for (r = 0; r < 2; r++) {
 		ServiceEntry *e = p->role[r].head;
 
@@ -714,6 +830,7 @@ typedef struct {
 	char *p;
 	size_t n, cap;
 	int oom;
+	const char *consts;		/* the constant labels, as `,k="v"...`, or "" */
 } Buf;
 
 static void
@@ -796,6 +913,20 @@ sample_head(Buf *b, const char *name, const char *suffix,
 	buf_str(b, "\",grpc_method=\"");
 	buf_label_value(b, m->desc->name != NULL ? m->desc->name : "");
 	buf_str(b, "\"");
+	buf_str(b, b->consts);
+}
+
+/* A sample that has no labels of gRPC: the constant ones only, if there are any. */
+static void
+plain_sample(Buf *b, const char *name, uint64_t value)
+{
+	buf_str(b, name);
+	if (b->consts[0] != 0) {
+		buf_str(b, "{");
+		buf_str(b, b->consts + 1);	/* without the comma that starts it */
+		buf_str(b, "}");
+	}
+	buf_printf(b, " %llu\n", (unsigned long long) value);
 }
 
 /* Text that reads back as `v` (printf's %g stops at six digits: it would make
@@ -931,12 +1062,14 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 
 			for (i = 0; i < e->svc->n_methods; i++) {
 				OtelMethod *om = &e->methods[i];
-				ProtobufCGrpcMetricLabel labels[3];
+				ProtobufCGrpcMetricLabel labels[MAX_CONST_LABELS + 3];
 				size_t n_labels = 0;
 
 				snprintf(method, sizeof method, "%s/%s",
 					 e->svc->name != NULL ? e->svc->name : "",
 					 e->svc->methods[i].name != NULL ? e->svc->methods[i].name : "");
+				for (code = 0; code < p->n_consts; code++)	/* the constant ones, first */
+					labels[n_labels++] = p->consts[code];
 				labels[n_labels].name = "grpc.method";
 				labels[n_labels++].value = method;
 				if (client) {
@@ -1217,16 +1350,15 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 	snprintf(help, sizeof help, "Total number of connections %s.",
 		 which == ROLE_SERVER ? "accepted by the server" : "made by the client");
 	family(b, name, "counter", help);
-	buf_printf(b, "%s %llu\n", name, (unsigned long long) load(&role->opened));
+	plain_sample(b, name, load(&role->opened));
 	snprintf(name, sizeof name, "grpc_%s_connections_closed_total", who);
 	snprintf(help, sizeof help, "Total number of connections of the %s that ended.", who);
 	family(b, name, "counter", help);
-	buf_printf(b, "%s %llu\n", name, (unsigned long long) load(&role->closed));
+	plain_sample(b, name, load(&role->closed));
 	if (which == ROLE_CLIENT) {
 		family(b, "grpc_client_connect_failures_total", "counter",
 		       "Total number of connection attempts of the client that failed or timed out.");
-		buf_printf(b, "grpc_client_connect_failures_total %llu\n",
-			   (unsigned long long) load(&role->connect_failed));
+		plain_sample(b, "grpc_client_connect_failures_total", load(&role->connect_failed));
 	}
 }
 
@@ -1234,6 +1366,7 @@ char *
 protobuf_c_grpc_prometheus_render(ProtobufCGrpcPrometheus *p)
 {
 	Buf b = {0};
+	b.consts = p->const_text != NULL ? p->const_text : "";
 
 	pthread_mutex_lock(&p->mu);
 	render_role(&b, p, ROLE_SERVER);

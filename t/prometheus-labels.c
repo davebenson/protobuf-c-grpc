@@ -1,0 +1,174 @@
+/*
+ * The constant labels of a Prometheus registry (ProtobufCGrpcPrometheusOptions::const_labels): on every
+ * sample of the text format, with their values escaped, on the connection counters that have no other
+ * label, and as attributes of the data points of the OpenTelemetry style; and what is refused. Driven by
+ * events made by hand, as the server would tell them.
+ */
+#include "t/test-assert.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-prometheus.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-stats.h"
+#include "greeter.svc.pb-c.h"
+
+static void
+fire(ProtobufCGrpcObserver *o, ProtobufCGrpcEventKind kind, void **state, ProtobufCErrorCode status,
+     uint64_t ns)
+{
+	ProtobufCGrpcEvent ev;
+
+	memset(&ev, 0, sizeof ev);
+	ev.struct_size = sizeof ev;
+	ev.kind = kind;
+	ev.is_server = 1;
+	ev.state = state;
+	ev.service = &example__greeter__svc_descriptor;
+	ev.method_index = 0;
+	ev.status = status;
+	ev.duration_ns = ns;
+	ev.message_bytes = ev.wire_bytes = 10;
+	test_assert(o->interest & PROTOBUF_C_GRPC_EVENT_BIT(kind));
+	o->event(o, &ev);
+}
+
+static int n_points, n_points_with_env;
+
+static void v_begin(void *d, const char *n, const char *u, const char *h, int hist) { (void) d; (void) n; (void) u; (void) h; (void) hist; }
+
+static void
+note_labels(const ProtobufCGrpcMetricLabel *l, size_t n)
+{
+	size_t i;
+	int env = 0;
+
+	n_points++;
+	for (i = 0; i < n; i++)
+		if (strcmp(l[i].name, "env") == 0 && strcmp(l[i].value, "prod") == 0)
+			env = 1;
+	n_points_with_env += env;
+}
+
+static void
+v_counter(void *d, const ProtobufCGrpcMetricLabel *l, size_t n, uint64_t v)
+{
+	(void) d; (void) v;
+	note_labels(l, n);
+}
+
+static void
+v_histogram(void *d, const ProtobufCGrpcMetricLabel *l, size_t n, const double *b, size_t nb,
+	    const uint64_t *c, uint64_t count, double sum)
+{
+	(void) d; (void) b; (void) nb; (void) c; (void) count; (void) sum;
+	note_labels(l, n);
+}
+
+#define HAS(text, what) do { \
+		if (strstr((text), (what)) == NULL) { \
+			fprintf(stderr, "missing: %s\nin:\n%s\n", (what), (text)); \
+			test_assert(0); \
+		} \
+	} while (0)
+
+int
+main(void)
+{
+	ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+	static const ProtobufCGrpcMetricLabel ok[2] = { { "env", "prod" }, { "note", "a\"b\\c\nd" } };
+	ProtobufCGrpcPrometheus *prom;
+	ProtobufCGrpcObserver *o;
+	ProtobufCGrpcMetricVisitor vis = { NULL, v_begin, v_counter, v_histogram };
+	void *a = NULL;
+	char *text;
+
+	/* what is refused */
+	{
+		static const ProtobufCGrpcMetricLabel dup[2] = { { "env", "a" }, { "env", "b" } };
+		static const ProtobufCGrpcMetricLabel bad_names[][1] = {
+			{ { "grpc_method", "x" } }, { { "le", "x" } }, { { "__x", "x" } }, { { "1a", "x" } },
+			{ { "a-b", "x" } }, { { "", "x" } }, { { NULL, "x" } }, { { "a", NULL } }, { { "grpc_code", "x" } }
+		};
+		ProtobufCGrpcMetricLabel many[17];
+		size_t i;
+
+		po.const_labels = dup;
+		po.n_const_labels = 2;
+		test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+		for (i = 0; i < sizeof bad_names / sizeof bad_names[0]; i++) {
+			po.const_labels = bad_names[i];
+			po.n_const_labels = 1;
+			test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+		}
+		for (i = 0; i < 17; i++) {
+			static char names[17][8];
+
+			snprintf(names[i], sizeof names[i], "l%zu", i);
+			many[i].name = names[i];
+			many[i].value = "v";
+		}
+		po.const_labels = many;
+		po.n_const_labels = 17;
+		test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+		po.n_const_labels = 16;
+		prom = protobuf_c_grpc_prometheus_new(&po);
+		test_assert(prom != NULL);			/* sixteen is the most */
+		protobuf_c_grpc_prometheus_free(prom);
+		po.const_labels = NULL;
+		po.n_const_labels = 1;
+		test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	}
+
+	/* the text, and the OTel style, with the labels */
+	po.const_labels = ok;
+	po.n_const_labels = 2;
+	po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GO_GRPC | PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;
+	prom = protobuf_c_grpc_prometheus_new(&po);
+	test_assert(prom != NULL);
+	o = protobuf_c_grpc_prometheus_observer_new_server(prom);
+	test_assert(o != NULL && o->attached(o, 1, NULL) == 0);
+	test_assert(o->service_added(o, &example__greeter__svc_descriptor) == 0);
+	fire(o, PROTOBUF_C_GRPC_EVENT_CONN_OPENED, NULL, 0, 0);
+	fire(o, PROTOBUF_C_GRPC_EVENT_CALL_STARTED, &a, 0, 0);
+	fire(o, PROTOBUF_C_GRPC_EVENT_MESSAGE_RECEIVED, &a, 0, 0);
+	fire(o, PROTOBUF_C_GRPC_EVENT_CALL_ENDED, &a, PROTOBUF_C_ERROR_OK, 3000000);
+	text = protobuf_c_grpc_prometheus_render(prom);
+	test_assert(text != NULL);
+	/* labels of gRPC, then ours, with the value escaped */
+#define CONSTS ",env=\"prod\",note=\"a\\\"b\\\\c\\nd\""
+#define GS "grpc_type=\"unary\",grpc_service=\"example.Greeter\",grpc_method=\"SayHello\""
+	HAS(text, "grpc_server_started_total{" GS CONSTS "} 1\n");
+	HAS(text, "grpc_server_msg_received_total{" GS CONSTS "} 1\n");
+	HAS(text, "grpc_server_handled_total{" GS CONSTS ",grpc_code=\"OK\"} 1\n");
+	HAS(text, "grpc_server_handling_seconds_bucket{" GS CONSTS ",le=\"0.005\"} 1\n");
+	HAS(text, "grpc_server_handling_seconds_count{" GS CONSTS "} 1\n");
+	/* the counters of connections have no other labels: ours only */
+	HAS(text, "grpc_server_connections_opened_total{env=\"prod\",note=\"a\\\"b\\\\c\\nd\"} 1\n");
+	HAS(text, "grpc_server_connections_closed_total{env=\"prod\",note=\"a\\\"b\\\\c\\nd\"} 0\n");
+	free(text);
+	test_assert(protobuf_c_grpc_prometheus_visit_otel(prom, &vis) == 0);
+	test_assert(n_points > 0 && n_points == n_points_with_env);
+	protobuf_c_grpc_stats_observer_free(o);
+	protobuf_c_grpc_prometheus_free(prom);
+
+	/* none: as before */
+	po.const_labels = NULL;
+	po.n_const_labels = 0;
+	prom = protobuf_c_grpc_prometheus_new(&po);
+	test_assert(prom != NULL);
+	o = protobuf_c_grpc_prometheus_observer_new_server(prom);
+	test_assert(o != NULL && o->attached(o, 1, NULL) == 0);
+	test_assert(o->service_added(o, &example__greeter__svc_descriptor) == 0);
+	fire(o, PROTOBUF_C_GRPC_EVENT_CONN_OPENED, NULL, 0, 0);
+	text = protobuf_c_grpc_prometheus_render(prom);
+	test_assert(text != NULL);
+	HAS(text, "grpc_server_connections_opened_total 1\n");
+	HAS(text, "grpc_server_started_total{" GS "} 0\n");
+	free(text);
+	protobuf_c_grpc_stats_observer_free(o);
+	protobuf_c_grpc_prometheus_free(prom);
+	puts("prometheus-labels: ok");
+	return 0;
+}

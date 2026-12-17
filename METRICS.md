@@ -151,6 +151,18 @@ method has three histograms and a dozen counters for a server, as many for a
 client: with many methods, that is a lot of series, which Prometheus' relabeling
 can drop (`metric_relabel_configs`) where they are not wanted.
 
+**Which process is it?** The endpoint does not name its process in the labels, as Prometheus
+exporters do not: the server that scrapes it adds `instance` (the address it scraped) and `job` itself. For labels of
+your own on every series (`env`, `region`, the name of a replica), give `const_labels` in the options of the registry:
+they are written after the labels of gRPC on every sample, including the counters of connections, and are
+attributes of every data point that the OTLP exporter sends. A name is a Prometheus label name, is not one of
+`grpc_type`, `grpc_service`, `grpc_method`, `grpc_code`, `grpc_target`, `grpc_status` or `le`, and a registry has at most 16
+(`protobuf_c_grpc_prometheus_new()` returns NULL for others).
+
+    static const ProtobufCGrpcMetricLabel labels[] = { { "env", "prod" }, { "region", "eu-west" } };
+    po.const_labels = labels;
+    po.n_const_labels = 2;
+
 ### gRPC's OpenTelemetry names (gRFC A66)
 
 grpc-go, grpc-java and gRPC C++ export their own
@@ -194,8 +206,11 @@ vendor's endpoint), instead of waiting to be scraped:
 It exports every `interval_ms` (60 s by default, OpenTelemetry's), on the loop
 of the I/O system in `co`, with the library's own client, so `co` takes TLS
 (`secure_transport`), call `credentials` and `compressors` like any client; the
-resource has `service.name` (`service_name`, else `unknown_service`) and the
-`resource_attributes` you give; `headers` go with every export (an API key).
+resource has `service.name` (`service_name`, else `unknown_service`), the standard
+`service.namespace`, `service.instance.id` and `service.version` if you give `service_namespace`,
+`service_instance_id` and `service_version`, and the other `resource_attributes` you give. **Set the
+instance id** when you run several replicas of one service (a host or pod name, a UUID): with none, the backend cannot tell them apart,
+and may merge their series or let them overwrite each other; `headers` go with every export (an API key).
 The temporality is cumulative, so an export that is lost, or skipped because
 the last one is still going, costs nothing: the next one has it all. The
 metrics are those listed above, with OpenTelemetry's own names (`grpc.server.call.duration`,

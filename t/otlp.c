@@ -188,6 +188,9 @@ check_request(void)
 	res = req->resource_metrics[0]->resource;
 	test_assert(strcmp(attr(res->attributes, res->n_attributes, "service.name"), "otlp-test") == 0);
 	test_assert(strcmp(attr(res->attributes, res->n_attributes, "deployment.environment"), "test") == 0);
+	test_assert(strcmp(attr(res->attributes, res->n_attributes, "service.namespace"), "test-ns") == 0);
+	test_assert(strcmp(attr(res->attributes, res->n_attributes, "service.instance.id"), "replica-7") == 0);
+	test_assert(strcmp(attr(res->attributes, res->n_attributes, "service.version"), "1.2.3") == 0);
 	test_assert(req->resource_metrics[0]->n_scope_metrics == 1);
 	test_assert(strcmp(req->resource_metrics[0]->scope_metrics[0]->scope->name, "protobuf-c-grpc") == 0);
 
@@ -204,6 +207,9 @@ check_request(void)
 
 		test_assert(method != NULL && pt->value_case ==
 			    OPENTELEMETRY__PROTO__METRICS__V1__NUMBER_DATA_POINT__VALUE_AS_INT);
+		/* the registry's constant label is an attribute of every data point */
+		test_assert(attr(pt->attributes, pt->n_attributes, "env") != NULL &&
+			    strcmp(attr(pt->attributes, pt->n_attributes, "env"), "staging") == 0);
 		test_assert(pt->start_time_unix_nano != 0 && pt->start_time_unix_nano <= pt->time_unix_nano);
 		if (strcmp(method, "example.Greeter/SayHello") == 0)
 			test_assert(pt->as_int == 3);
@@ -222,6 +228,8 @@ check_request(void)
 		size_t k;
 
 		test_assert(status != NULL && pt->n_explicit_bounds == 41 && pt->n_bucket_counts == 42);
+		test_assert(attr(pt->attributes, pt->n_attributes, "env") != NULL &&
+			    strcmp(attr(pt->attributes, pt->n_attributes, "env"), "staging") == 0);
 		for (k = 0; k < pt->n_bucket_counts; k++)
 			total += pt->bucket_counts[k];
 		test_assert(total == pt->count && pt->_sum_case ==
@@ -392,6 +400,12 @@ main(void)
 	}
 
 	po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;
+	{
+		static const ProtobufCGrpcMetricLabel consts[1] = { { "env", "staging" } };
+
+		po.const_labels = consts;
+		po.n_const_labels = 1;
+	}
 	prom = protobuf_c_grpc_prometheus_new(&po);
 	test_assert(prom != NULL);
 	loop = test_loop_new();
@@ -436,6 +450,9 @@ main(void)
 	oo.registry = prom;
 	oo.client = &co;
 	oo.service_name = "otlp-test";
+	oo.service_namespace = "test-ns";
+	oo.service_instance_id = "replica-7";
+	oo.service_version = "1.2.3";
 	oo.resource_attributes = attrs;
 	oo.n_resource_attributes = 1;
 	oo.headers = headers;

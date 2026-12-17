@@ -63,6 +63,12 @@ typedef enum {
 	PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL = 2
 } ProtobufCGrpcPrometheusStyle;
 
+/** A label: a name and a value (the attributes of OpenTelemetry's data points are the same). */
+typedef struct ProtobufCGrpcMetricLabel {
+	const char *name;
+	const char *value;
+} ProtobufCGrpcMetricLabel;
+
 /** Options; see the note about options structs in protobuf-c-grpc.h. */
 typedef struct ProtobufCGrpcPrometheusOptions {
 	/** sizeof(ProtobufCGrpcPrometheusOptions). */
@@ -93,6 +99,17 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 	size_t n_otel_buckets;
 	const double *otel_size_buckets;
 	size_t n_otel_size_buckets;
+	/**
+	 * Labels that every series has, whatever the method: `env`, `region`, the name of a replica...
+	 * They are written on every sample of the text format (after the labels of gRPC), and are
+	 * attributes of every data point of what the OTLP exporter sends. Copied. Not what Prometheus
+	 * adds itself when it scrapes (`instance`, `job`). At most 16; a name is a Prometheus label
+	 * name (letters, digits and `_`, not starting with a digit or `__`), is not one of
+	 * the labels of gRPC (`grpc_type`, `grpc_service`, `grpc_method`, `grpc_code`, `grpc_target`,
+	 * `grpc_status`) or `le`, and appears once: `protobuf_c_grpc_prometheus_new()` returns NULL otherwise.
+	 */
+	const ProtobufCGrpcMetricLabel *const_labels;
+	size_t n_const_labels;
 } ProtobufCGrpcPrometheusOptions;
 
 #define PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT \
@@ -149,12 +166,6 @@ char *protobuf_c_grpc_prometheus_render(ProtobufCGrpcPrometheus *prom);
 
 /* ------------------------------------------------------------------ */
 /* The metrics as values, for other exporters (see protobuf-c-grpc-otlp.h) */
-
-/** An attribute of a data point: gRPC's, as OpenTelemetry names them (`grpc.method`). */
-typedef struct ProtobufCGrpcMetricLabel {
-	const char *name;
-	const char *value;
-} ProtobufCGrpcMetricLabel;
 
 /**
  * Receives the metrics of the GRPC_OTEL style (gRFC A66; the registry must

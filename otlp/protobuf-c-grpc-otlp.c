@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -136,6 +137,7 @@ struct ProtobufCGrpcOtlpExporter {
 	void *timer;
 	uint64_t interval_ms, timeout_ms;
 	char *service_name;
+	char *service_namespace, *service_instance_id, *service_version;	/* or NULL */
 	ProtobufCGrpcOtlpAttribute *attrs;	/* deep copies */
 	size_t n_attrs;
 	ProtobufCGrpcHeader *headers;
@@ -383,14 +385,25 @@ build_request(ProtobufCGrpcOtlpExporter *ex, Arena *a)
 	sm->metrics = (Metric **) vec_arena(a, &b.metrics);
 	free(b.metrics.p);
 	free(b.points.p);
-	/* the resource: service.name, then the others */
-	n = 1 + ex->n_attrs;
+	/* the resource: service.name, the standard ones that are set, then the others */
+	n = 1 + (ex->service_namespace != NULL) + (ex->service_instance_id != NULL) +
+	    (ex->service_version != NULL) + ex->n_attrs;
 	res->attributes = aalloc(a, n * sizeof(*res->attributes));
 	if (scope->name == NULL || sm->metrics == NULL || res->attributes == NULL)
 		return NULL;
-	res->attributes[0] = make_kv(a, "service.name", ex->service_name);
-	for (i = 0; i < ex->n_attrs; i++)
-		res->attributes[1 + i] = make_kv(a, ex->attrs[i].key, ex->attrs[i].value);
+	{
+		size_t k = 0;
+
+		res->attributes[k++] = make_kv(a, "service.name", ex->service_name);
+		if (ex->service_namespace != NULL)
+			res->attributes[k++] = make_kv(a, "service.namespace", ex->service_namespace);
+		if (ex->service_instance_id != NULL)
+			res->attributes[k++] = make_kv(a, "service.instance.id", ex->service_instance_id);
+		if (ex->service_version != NULL)
+			res->attributes[k++] = make_kv(a, "service.version", ex->service_version);
+		for (i = 0; i < ex->n_attrs; i++)
+			res->attributes[k++] = make_kv(a, ex->attrs[i].key, ex->attrs[i].value);
+	}
 	for (i = 0; i < n; i++)
 		if (res->attributes[i] == NULL)
 			return NULL;
@@ -527,6 +540,9 @@ exporter_release(ProtobufCGrpcOtlpExporter *ex)
 	}
 	free(ex->headers);
 	free(ex->service_name);
+	free(ex->service_namespace);
+	free(ex->service_instance_id);
+	free(ex->service_version);
 	free(ex);
 }
 
@@ -564,6 +580,15 @@ protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
 	ex->data = options->data;
 	if (ex->service_name == NULL)
 		goto fail;
+	if (options->struct_size >= offsetof(ProtobufCGrpcOtlpOptions, service_version) + sizeof options->service_version) {
+		if ((options->service_namespace != NULL &&
+		     (ex->service_namespace = strdup(options->service_namespace)) == NULL) ||
+		    (options->service_instance_id != NULL &&
+		     (ex->service_instance_id = strdup(options->service_instance_id)) == NULL) ||
+		    (options->service_version != NULL &&
+		     (ex->service_version = strdup(options->service_version)) == NULL))
+			goto fail;
+	}
 	if (options->n_resource_attributes > 0) {
 		ex->attrs = calloc(options->n_resource_attributes, sizeof(*ex->attrs));
 		if (ex->attrs == NULL)
@@ -573,6 +598,11 @@ protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
 			ex->attrs[i].value = strdup(options->resource_attributes[i].value);
 			ex->n_attrs = i + 1;
 			if (ex->attrs[i].key == NULL || ex->attrs[i].value == NULL)
+				goto fail;
+			/* a key that a field of the options says already */
+			if ((ex->service_namespace != NULL && strcmp(ex->attrs[i].key, "service.namespace") == 0) ||
+			    (ex->service_instance_id != NULL && strcmp(ex->attrs[i].key, "service.instance.id") == 0) ||
+			    (ex->service_version != NULL && strcmp(ex->attrs[i].key, "service.version") == 0))
 				goto fail;
 		}
 	}

@@ -1260,6 +1260,16 @@ if(BUILD_TESTS)
     add_test(NAME prometheus-${backend} COMMAND test-prometheus-${backend})
     set_tests_properties(prometheus-${backend} PROPERTIES TIMEOUT 60)
 
+    if("${backend}" STREQUAL "poll")	# the constant labels: no loop is run
+      add_executable(test-prometheus-labels t/prometheus-labels.c
+        ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+      target_include_directories(test-prometheus-labels PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/t
+        ${CMAKE_CURRENT_BINARY_DIR}/examples)
+      target_link_libraries(test-prometheus-labels protobuf-c-grpc-prometheus protobuf-c-grpc)
+      add_test(NAME prometheus-labels COMMAND test-prometheus-labels)
+    endif()
+
     if(TARGET protobuf-c-grpc-otlp)
       add_executable(test-otlp-${backend} t/otlp.c
         t/loop-backend-${backend}.c

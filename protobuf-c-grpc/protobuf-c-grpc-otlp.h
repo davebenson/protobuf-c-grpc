@@ -77,6 +77,16 @@ typedef struct ProtobufCGrpcOtlpOptions {
 	 *  collector's message, if any. */
 	ProtobufCGrpcOtlpResultFn on_export;
 	void *data;
+	/**
+	 * The standard attributes of a service, `service.namespace`, `service.instance.id` and
+	 * `service.version`, of the resource (copied; NULL: not sent). The instance id is what tells
+	 * the replicas of one service apart (a host name, a pod name, a UUID): replicas that share a
+	 * `service_name` and have none can be taken for one by the backend. A `resource_attributes` that
+	 * has the key of one of these that is set makes protobuf_c_grpc_otlp_exporter_new() fail.
+	 */
+	const char *service_namespace;
+	const char *service_instance_id;
+	const char *service_version;
 } ProtobufCGrpcOtlpOptions;
 
 #define PROTOBUF_C_GRPC_OTLP_OPTIONS_INIT \
