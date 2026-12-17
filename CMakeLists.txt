@@ -202,7 +202,6 @@ find_package(Threads REQUIRED)
 add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc.c
   protobuf-c-grpc/protobuf-c-grpc-error.c
-  protobuf-c-grpc/protobuf-c-grpc-status.c
   protobuf-c-grpc/protobuf-c-grpc-unix.c
   protobuf-c-grpc/protobuf-c-grpc-streams.c
   protobuf-c-grpc/protobuf-c-grpc-svc.c
@@ -258,7 +257,6 @@ install(TARGETS protobuf-c-grpc
 install(FILES
   protobuf-c-grpc/protobuf-c-grpc.h
   protobuf-c-grpc/protobuf-c-grpc-error.h
-  protobuf-c-grpc/protobuf-c-grpc-status.h
   protobuf-c-grpc/protobuf-c-grpc-streams.h
   protobuf-c-grpc/protobuf-c-grpc-svc.h
   protobuf-c-grpc/protobuf-c-grpc-describe.h
@@ -288,10 +286,20 @@ if(PROTOBUF_C_HAS_FEATURES)
     registry/protobuf-c-registry-parse.c
     registry/protobuf-c-registry-build.c
     registry/protobuf-c-registry-descriptors.c
-    registry/protobuf-c-registry-reflection.c)
+    registry/protobuf-c-registry-reflection.c
+    protobuf-c-grpc/protobuf-c-grpc-status.c
+    protobuf-c-grpc/google/rpc/error_details.pb-c.c
+    protobuf-c-grpc/google/protobuf/duration.pb-c.c)
+  set_source_files_properties(protobuf-c-grpc/google/rpc/error_details.pb-c.c
+    protobuf-c-grpc/google/protobuf/duration.pb-c.c PROPERTIES COMPILE_OPTIONS "-w")
   install(FILES protobuf-c-grpc/protobuf-c-registry.h
     protobuf-c-grpc/protobuf-c-registry-reflection.h
+    protobuf-c-grpc/protobuf-c-grpc-status.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+  install(FILES protobuf-c-grpc/google/rpc/error_details.pb-c.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc/google/rpc)
+  install(FILES protobuf-c-grpc/google/protobuf/duration.pb-c.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc/google/protobuf)
 endif()
 install(FILES protobuf-c-grpc/protobuf-c-grpc-features.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
@@ -960,11 +968,12 @@ if(BUILD_TESTS)
   target_include_directories(test-idmap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME idmap COMMAND test-idmap)
 
-  add_executable(test-status t/status.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c)
-  target_include_directories(test-status PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/t
-    ${CMAKE_CURRENT_BINARY_DIR}/examples)
-  target_link_libraries(test-status protobuf-c-grpc)
-  add_test(NAME status COMMAND test-status)
+  if(PROTOBUF_C_HAS_FEATURES)
+    add_executable(test-status t/status.c)
+    target_include_directories(test-status PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/t)
+    target_link_libraries(test-status protobuf-c-grpc)
+    add_test(NAME status COMMAND test-status)
+  endif()
 
   add_executable(test-basic-auth t/basic-auth.c)
   target_link_libraries(test-basic-auth protobuf-c-grpc)

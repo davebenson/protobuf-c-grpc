@@ -1,10 +1,12 @@
 /* google.rpc.Status as a struct, from and to binary protobuf and base64. */
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "protobuf-c-grpc.h"
 #include "protobuf-c-grpc-status.h"
+#include "google/rpc/error_details.pb-c.h"
 
 #define MAX_DETAILS 1024
 #define TYPE_URL_PREFIX "type.googleapis.com/"
@@ -48,63 +50,40 @@ protobuf_c_grpc_status_free(ProtobufCGrpcStatus *status)
 
 	if (status == NULL)
 		return;
-	for (i = 0; i < status->n_details; i++) {
-		free(status->details[i].type_url);
-		free(status->details[i].value);
-	}
+	for (i = 0; i < status->n_details; i++)
+		protobuf_c_message_free_unpacked(status->details[i], NULL);
 	free(status->details);
 	free(status->message);
 	free(status);
 }
 
-/* A detail whose parts are the caller's to give: they are taken, or freed if it fails. */
+/* The message is the status's from now on (or freed if it cannot be kept). */
 static int
-add_detail_owned(ProtobufCGrpcStatus *s, char *type_url, uint8_t *value, size_t value_len)
+add_detail_owned(ProtobufCGrpcStatus *s, ProtobufCMessage *m)
 {
-	ProtobufCGrpcStatusDetail *d = realloc(s->details, (s->n_details + 1) * sizeof *d);
+	ProtobufCMessage **d = realloc(s->details, (s->n_details + 1) * sizeof *d);
 
 	if (d == NULL) {
-		free(type_url);
-		free(value);
+		protobuf_c_message_free_unpacked(m, NULL);
 		return -1;
 	}
 	s->details = d;
-	d[s->n_details].type_url = type_url;
-	d[s->n_details].value = value;
-	d[s->n_details].value_len = value_len;
-	s->n_details++;
+	d[s->n_details++] = m;
 	return 0;
 }
 
-int
-protobuf_c_grpc_status_add_detail(ProtobufCGrpcStatus *status, const char *type_url,
-				  const uint8_t *value, size_t value_len)
-{
-	char *u = dup_n(type_url != NULL ? type_url : "", type_url != NULL ? strlen(type_url) : 0);
-	uint8_t *v = NULL;
-
-	if (u == NULL)
-		return -1;
-	if (value_len > 0) {
-		v = malloc(value_len);
-		if (v == NULL) {
-			free(u);
-			return -1;
-		}
-		memcpy(v, value, value_len);
-	}
-	return add_detail_owned(status, u, v, value_len);
-}
+static const uint8_t no_bytes[1] = { 0 };
 
 int
-protobuf_c_grpc_status_add_message_detail(ProtobufCGrpcStatus *status, const ProtobufCMessage *message)
+protobuf_c_grpc_status_add_detail(ProtobufCGrpcStatus *status, const ProtobufCMessage *message)
 {
-	size_t n, name_len;
+	size_t n;
 	uint8_t *buf = NULL;
-	char *url;
+	ProtobufCMessage *copy;
 
 	if (message == NULL || message->descriptor == NULL || message->descriptor->name == NULL)
 		return -1;
+	/* a copy is the message, serialized and read again */
 	n = protobuf_c_message_get_packed_size(message);
 	if (n > 0) {
 		buf = malloc(n);
@@ -115,34 +94,72 @@ protobuf_c_grpc_status_add_message_detail(ProtobufCGrpcStatus *status, const Pro
 			return -1;
 		}
 	}
-	name_len = strlen(message->descriptor->name);
-	url = malloc(sizeof TYPE_URL_PREFIX + name_len);
-	if (url == NULL) {
-		free(buf);
+	copy = protobuf_c_message_unpack(message->descriptor, NULL, n, buf != NULL ? buf : no_bytes);
+	free(buf);
+	if (copy == NULL)
 		return -1;
-	}
-	memcpy(url, TYPE_URL_PREFIX, sizeof TYPE_URL_PREFIX - 1);
-	memcpy(url + sizeof TYPE_URL_PREFIX - 1, message->descriptor->name, name_len + 1);
-	return add_detail_owned(status, url, buf, n);
+	return add_detail_owned(status, copy);
 }
 
-ProtobufCMessage *
-protobuf_c_grpc_status_get_detail(const ProtobufCGrpcStatus *status, size_t index,
-				  const ProtobufCMessageDescriptor *descriptor)
+const ProtobufCMessage *
+protobuf_c_grpc_status_find_detail(const ProtobufCGrpcStatus *status,
+				   const ProtobufCMessageDescriptor *descriptor)
 {
-	const ProtobufCGrpcStatusDetail *d;
-	const char *name;
-	static const uint8_t none[1] = { 0 };
+	size_t i;
 
-	if (status == NULL || index >= status->n_details || descriptor == NULL || descriptor->name == NULL)
+	if (status == NULL || descriptor == NULL || descriptor->name == NULL)
 		return NULL;
-	d = &status->details[index];
-	name = strrchr(d->type_url, '/');
-	name = name != NULL ? name + 1 : d->type_url;
-	if (strcmp(name, descriptor->name) != 0)
+	for (i = 0; i < status->n_details; i++)
+		if (strcmp(status->details[i]->descriptor->name, descriptor->name) == 0)
+			return status->details[i];
+	return NULL;
+}
+
+/* ---- the standard registry ---- */
+
+static const ProtobufCMessageDescriptor *const standard_types[] = {
+	&google__rpc__error_info__descriptor,
+	&google__rpc__retry_info__descriptor,
+	&google__rpc__debug_info__descriptor,
+	&google__rpc__quota_failure__descriptor,
+	&google__rpc__precondition_failure__descriptor,
+	&google__rpc__bad_request__descriptor,
+	&google__rpc__request_info__descriptor,
+	&google__rpc__resource_info__descriptor,
+	&google__rpc__help__descriptor,
+	&google__rpc__localized_message__descriptor,
+};
+
+ProtobufCRegistry *
+protobuf_c_grpc_status_registry_new(void)
+{
+	ProtobufCRegistry *r = protobuf_c_registry_new(NULL);
+	size_t i;
+
+	if (r == NULL)
 		return NULL;
-	return protobuf_c_message_unpack(descriptor, NULL, d->value_len,
-					 d->value != NULL ? d->value : none);
+	for (i = 0; i < sizeof standard_types / sizeof standard_types[0]; i++)
+		if (!protobuf_c_registry_add_message_deep(r, standard_types[i])) {
+			protobuf_c_registry_free(r);
+			return NULL;
+		}
+	return r;
+}
+
+static pthread_once_t standard_once = PTHREAD_ONCE_INIT;
+static ProtobufCRegistry *standard_registry;
+
+static void
+standard_make(void)
+{
+	standard_registry = protobuf_c_grpc_status_registry_new();
+}
+
+ProtobufCRegistry *
+protobuf_c_grpc_status_standard_registry(void)
+{
+	pthread_once(&standard_once, standard_make);
+	return standard_registry;
 }
 
 /* ---- reading the wire ---- */
@@ -347,14 +364,22 @@ fail:
 }
 
 ProtobufCGrpcStatus *
-protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const char **error)
+protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const ProtobufCRegistry *registry,
+			      const char **error)
 {
 	Reader r = { data, data + len };
 	ProtobufCGrpcStatus *s;
 	const char *why = "malformed status";
+	size_t n_seen = 0;
 
 	if (error == NULL)
 		error = &why;
+	if (registry == NULL)
+		registry = protobuf_c_grpc_status_standard_registry();
+	if (registry == NULL) {
+		*error = "out of memory";
+		return NULL;
+	}
 	s = protobuf_c_grpc_status_new(0, "");
 	if (s == NULL) {
 		*error = "out of memory";
@@ -405,14 +430,25 @@ protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const char **erro
 				char *url;
 				uint8_t *val;
 				size_t vlen;
+				const ProtobufCMessageDescriptor *desc;
+				const char *name;
+				ProtobufCMessage *m;
 
-				if (s->n_details >= MAX_DETAILS) {
+				if (++n_seen > MAX_DETAILS) {
 					*error = "too many details in the status";
 					goto fail;
 				}
 				if (parse_any(d, n, &url, &val, &vlen, error) != 0)
 					goto fail;
-				if (add_detail_owned(s, url, val, vlen) != 0) {
+				/* a detail of a type that we do not know, or that is not that type, is not there */
+				name = strrchr(url, '/');
+				name = name != NULL ? name + 1 : url;
+				desc = protobuf_c_registry_find_message(registry, name);
+				m = desc != NULL ? protobuf_c_message_unpack(desc, NULL, vlen,
+									    val != NULL ? val : no_bytes) : NULL;
+				free(url);
+				free(val);
+				if (m != NULL && add_detail_owned(s, m) != 0) {
 					*error = "out of memory";
 					goto fail;
 				}
@@ -452,36 +488,47 @@ put_varint(uint8_t *p, uint64_t v)
 	return p;
 }
 
+/* The size of an Any that has a type URL and a value of these lengths. */
 static size_t
-any_size(const ProtobufCGrpcStatusDetail *d)
+any_size(size_t url_len, size_t value_len)
 {
-	size_t n = 0, u = strlen(d->type_url);
+	size_t n = 0;
 
-	if (u > 0)
-		n += 1 + varint_size(u) + u;
-	if (d->value_len > 0)
-		n += 1 + varint_size(d->value_len) + d->value_len;
+	if (url_len > 0)
+		n += 1 + varint_size(url_len) + url_len;
+	if (value_len > 0)
+		n += 1 + varint_size(value_len) + value_len;
 	return n;
 }
 
 uint8_t *
 protobuf_c_grpc_status_pack(const ProtobufCGrpcStatus *s, size_t *len)
 {
-	size_t n = 0, i, m = strlen(s->message);
+	size_t n = 0, i, m = strlen(s->message), prefix = sizeof TYPE_URL_PREFIX - 1;
+	size_t *vsize = NULL;
 	uint8_t *buf, *p;
 
+	if (s->n_details > 0) {
+		vsize = malloc(s->n_details * sizeof *vsize);
+		if (vsize == NULL)
+			return NULL;
+	}
 	if (s->code != 0)
 		n += 1 + varint_size((uint64_t) (int64_t) s->code);
 	if (m > 0)
 		n += 1 + varint_size(m) + m;
 	for (i = 0; i < s->n_details; i++) {
-		size_t a = any_size(&s->details[i]);
+		size_t u = prefix + strlen(s->details[i]->descriptor->name), a;
 
+		vsize[i] = protobuf_c_message_get_packed_size(s->details[i]);
+		a = any_size(u, vsize[i]);
 		n += 1 + varint_size(a) + a;
 	}
 	buf = malloc(n ? n : 1);
-	if (buf == NULL)
+	if (buf == NULL) {
+		free(vsize);
 		return NULL;
+	}
 	p = buf;
 	if (s->code != 0) {
 		*p++ = 0x08;
@@ -494,24 +541,23 @@ protobuf_c_grpc_status_pack(const ProtobufCGrpcStatus *s, size_t *len)
 		p += m;
 	}
 	for (i = 0; i < s->n_details; i++) {
-		const ProtobufCGrpcStatusDetail *d = &s->details[i];
-		size_t u = strlen(d->type_url);
+		const char *name = s->details[i]->descriptor->name;
+		size_t nl = strlen(name), u = prefix + nl;
 
 		*p++ = 0x1a;
-		p = put_varint(p, any_size(d));
-		if (u > 0) {
-			*p++ = 0x0a;
-			p = put_varint(p, u);
-			memcpy(p, d->type_url, u);
-			p += u;
-		}
-		if (d->value_len > 0) {
+		p = put_varint(p, any_size(u, vsize[i]));
+		*p++ = 0x0a;
+		p = put_varint(p, u);
+		memcpy(p, TYPE_URL_PREFIX, prefix);
+		memcpy(p + prefix, name, nl);
+		p += u;
+		if (vsize[i] > 0) {
 			*p++ = 0x12;
-			p = put_varint(p, d->value_len);
-			memcpy(p, d->value, d->value_len);
-			p += d->value_len;
+			p = put_varint(p, vsize[i]);
+			p += protobuf_c_message_pack(s->details[i], p);
 		}
 	}
+	free(vsize);
 	*len = n;
 	return buf;
 }
@@ -608,7 +654,8 @@ protobuf_c_grpc_bin_header_decode(const char *text, size_t len, size_t *out_len)
 }
 
 ProtobufCGrpcStatus *
-protobuf_c_grpc_status_unpack_base64(const char *text, size_t len, const char **error)
+protobuf_c_grpc_status_unpack_base64(const char *text, size_t len, const ProtobufCRegistry *registry,
+				     const char **error)
 {
 	size_t n = 0;
 	uint8_t *bytes = protobuf_c_grpc_bin_header_decode(text, len, &n);
@@ -621,7 +668,7 @@ protobuf_c_grpc_status_unpack_base64(const char *text, size_t len, const char **
 		*error = "the status is not base64";
 		return NULL;
 	}
-	s = protobuf_c_grpc_status_unpack(bytes, n, error);
+	s = protobuf_c_grpc_status_unpack(bytes, n, registry, error);
 	free(bytes);
 	return s;
 }
@@ -653,7 +700,6 @@ static void
 status_key_to_string(const ProtobufCErrorDetailKey *key, const void *data, struct ProtobufCBuffer *out)
 {
 	const ProtobufCGrpcStatus *s = data;
-	char text[64];
 	size_t i;
 
 	(void) key;
@@ -662,10 +708,10 @@ status_key_to_string(const ProtobufCErrorDetailKey *key, const void *data, struc
 	out->append(out, 2, (const uint8_t *) ": ");
 	out->append(out, strlen(s->message), (const uint8_t *) s->message);
 	for (i = 0; i < s->n_details; i++) {
-		int k = snprintf(text, sizeof text, " [%zu bytes of ", s->details[i].value_len);
+		const char *name = s->details[i]->descriptor->name;
 
-		out->append(out, (size_t) k, (const uint8_t *) text);
-		out->append(out, strlen(s->details[i].type_url), (const uint8_t *) s->details[i].type_url);
+		out->append(out, 2, (const uint8_t *) " [");
+		out->append(out, strlen(name), (const uint8_t *) name);
 		out->append(out, 1, (const uint8_t *) "]");
 	}
 }

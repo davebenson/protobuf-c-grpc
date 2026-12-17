@@ -105,7 +105,6 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-gateway.c \
 	protobuf-c-grpc/protobuf-c-grpc-log.c \
 	protobuf-c-grpc/protobuf-c-grpc-error.c \
-	protobuf-c-grpc/protobuf-c-grpc-status.c \
 	protobuf-c-grpc/protobuf-c-grpc-unix.c \
 	protobuf-c-grpc/protobuf-c-grpc-streams.c \
 	protobuf-c-grpc/protobuf-c-grpc-svc.c \
@@ -137,8 +136,17 @@ libprotobuf_c_grpc_la_SOURCES += \
 	registry/protobuf-c-registry-parse.c \
 	registry/protobuf-c-registry-build.c \
 	registry/protobuf-c-registry-descriptors.c \
-	registry/protobuf-c-registry-reflection.c
-grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-registry.h protobuf-c-grpc/protobuf-c-registry-reflection.h
+	registry/protobuf-c-registry-reflection.c \
+	protobuf-c-grpc/protobuf-c-grpc-status.c \
+	protobuf-c-grpc/google/rpc/error_details.pb-c.c \
+	protobuf-c-grpc/google/protobuf/duration.pb-c.c
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-registry.h protobuf-c-grpc/protobuf-c-registry-reflection.h \
+	protobuf-c-grpc/protobuf-c-grpc-status.h
+google_rpc_includedir = $(includedir)/protobuf-c-grpc/google/rpc
+google_rpc_include_HEADERS = protobuf-c-grpc/google/rpc/error_details.pb-c.h
+google_protobuf_includedir = $(includedir)/protobuf-c-grpc/google/protobuf
+google_protobuf_include_HEADERS = protobuf-c-grpc/google/protobuf/duration.pb-c.h
+EXTRA_DIST += protobuf-c-grpc/google/rpc/error_details.proto protobuf-c-grpc/google/README.md
 endif
 libprotobuf_c_grpc_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += \
@@ -155,7 +163,6 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc-log.h \
 	protobuf-c-grpc/protobuf-c-grpc-validator.h \
 	protobuf-c-grpc/protobuf-c-grpc-error.h \
-	protobuf-c-grpc/protobuf-c-grpc-status.h \
 	protobuf-c-grpc/protobuf-c-grpc-streams.h \
 	protobuf-c-grpc/protobuf-c-grpc-svc.h \
 	protobuf-c-grpc/protobuf-c-grpc-describe.h \
@@ -459,13 +466,12 @@ EXTRA_DIST += fuzz/fuzz-common.h fuzz/README.md fuzz/corpus
 check_PROGRAMS += t/test-idmap
 TESTS += t/test-idmap
 t_test_idmap_SOURCES = t/idmap.c
-# google.rpc.Status as a struct
-if BUILD_POLL_TESTS
+# google.rpc.Status as a struct (it uses the registry)
+if PBC_FEATURES
 check_PROGRAMS += t/test-status
 TESTS += t/test-status
 t_test_status_SOURCES = t/status.c
-nodist_t_test_status_SOURCES = examples/greeter.pb-c.c examples/greeter.pb-c.h
-t_test_status_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_status_CPPFLAGS = $(AM_CPPFLAGS)
 t_test_status_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 endif
 

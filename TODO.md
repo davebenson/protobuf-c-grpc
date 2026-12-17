@@ -56,10 +56,11 @@ What [grpcurl](https://github.com/fullstorydev/grpcurl) has and
 `examples/grpcurl-clone` does not (its README says what it does):
 
 - [ ] `grpc-status-details-bin`: `ProtobufCGrpcStatus` (`protobuf-c-grpc-status.h`) is a
-  `google.rpc.Status` as a struct, with its `Any` details, read from binary or base64 and packed
-  again, and `protobuf_c_grpc_status_key` makes it a detail of an error. Left: a client that
-  reads the header into the error of a call, print it as grpcurl does, and servers that send it
-  from an error's details; and the types of `google.rpc.error_details` (`ErrorInfo`, `BadRequest`...).
+  `google.rpc.Status` as a struct, its details messages of the types of a registry (the standard
+  `google.rpc.error_details` ones by default; the others are left out), read from binary or base64 and
+  packed again, and `protobuf_c_grpc_status_key` makes it a detail of an error (protobuf-c 1.5.3).
+  Left: a client that reads the header into the error of a call, print it as grpcurl does, and
+  servers that send it from an error's details.
 - [ ] `-format-error`: errors in the output format.
 - [ ] `-protoset-out FILE`: write the descriptors of what was asked about (it
   has them, from reflection, as a descriptor set).

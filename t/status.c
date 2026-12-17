@@ -1,6 +1,7 @@
 /*
  * google.rpc.Status as a struct (protobuf-c-grpc-status.h): from and to binary protobuf
- * and base64, details as messages, what is refused, and as a detail of an error.
+ * and base64, details as messages of the types of a registry (the types that it does not
+ * know are left out), what is refused, and as a detail of an error.
  */
 #define _GNU_SOURCE
 #include "t/test-assert.h"
@@ -10,7 +11,7 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-status.h"
-#include "greeter.pb-c.h"
+#include "protobuf-c-grpc/google/rpc/error_details.pb-c.h"
 
 #define BYTES(...) ((const uint8_t[]) { __VA_ARGS__ })
 
@@ -19,7 +20,7 @@ refused(const uint8_t *data, size_t len)
 {
 	const char *why = NULL;
 
-	test_assert(protobuf_c_grpc_status_unpack(data, len, &why) == NULL);
+	test_assert(protobuf_c_grpc_status_unpack(data, len, NULL, &why) == NULL);
 	test_assert(why != NULL);
 	return why;
 }
@@ -27,48 +28,150 @@ refused(const uint8_t *data, size_t len)
 static void
 test_wire(void)
 {
-	/* code 5, message "gone", one detail: Any { type_url "t/x.Y", value 01 02 } */
-	static const uint8_t wire[] = {
-		0x08, 0x05,
-		0x12, 0x04, 'g', 'o', 'n', 'e',
-		0x1a, 0x0b, 0x0a, 0x05, 't', '/', 'x', '.', 'Y', 0x12, 0x02, 0x01, 0x02
-	};
-	const char *why = NULL;
-	ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(wire, sizeof wire, &why);
-	uint8_t *packed;
-	size_t n;
+	/* a status with an ErrorInfo and a BadRequest, through the wire and back */
+	{
+		Google__Rpc__ErrorInfo info = GOOGLE__RPC__ERROR_INFO__INIT;
+		Google__Rpc__BadRequest__FieldViolation fv = GOOGLE__RPC__BAD_REQUEST__FIELD_VIOLATION__INIT;
+		Google__Rpc__BadRequest__FieldViolation *fvs[1] = { &fv };
+		Google__Rpc__BadRequest br = GOOGLE__RPC__BAD_REQUEST__INIT;
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad");
+		ProtobufCGrpcStatus *t;
+		const char *why = NULL;
+		uint8_t *packed;
+		size_t n;
+		const Google__Rpc__ErrorInfo *got;
+		const Google__Rpc__BadRequest *gotbr;
 
-	test_assert(s != NULL && s->struct_size == sizeof *s);
-	test_assert(s->code == 5 && strcmp(s->message, "gone") == 0 && s->n_details == 1);
-	test_assert(strcmp(s->details[0].type_url, "t/x.Y") == 0);
-	test_assert(s->details[0].value_len == 2 && s->details[0].value[0] == 1 && s->details[0].value[1] == 2);
-	/* and back: the same bytes (fields in order, none that has its default) */
-	packed = protobuf_c_grpc_status_pack(s, &n);
-	test_assert(packed != NULL && n == sizeof wire && memcmp(packed, wire, n) == 0);
-	free(packed);
-	protobuf_c_grpc_status_free(s);
+		info.reason = "STOCKOUT";
+		info.domain = "example.com";
+		fv.field = "name";
+		fv.description = "too short";
+		br.n_field_violations = 1;
+		br.field_violations = fvs;
+		test_assert(s != NULL);
+		test_assert(protobuf_c_grpc_status_add_detail(s, &info.base) == 0);
+		test_assert(protobuf_c_grpc_status_add_detail(s, &br.base) == 0);
+		test_assert(s->n_details == 2 && s->details[0] != &info.base);		/* copies */
+		packed = protobuf_c_grpc_status_pack(s, &n);
+		test_assert(packed != NULL);
+		/* read with the standard registry (the default) */
+		t = protobuf_c_grpc_status_unpack(packed, n, NULL, &why);
+		test_assert(t != NULL && t->code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+		test_assert(strcmp(t->message, "bad") == 0 && t->n_details == 2);
+		got = (const Google__Rpc__ErrorInfo *) protobuf_c_grpc_status_find_detail(
+			t, &google__rpc__error_info__descriptor);
+		test_assert(got != NULL && strcmp(got->reason, "STOCKOUT") == 0 && strcmp(got->domain, "example.com") == 0);
+		gotbr = (const Google__Rpc__BadRequest *) protobuf_c_grpc_status_find_detail(
+			t, &google__rpc__bad_request__descriptor);
+		test_assert(gotbr != NULL && gotbr->n_field_violations == 1);
+		test_assert(strcmp(gotbr->field_violations[0]->field, "name") == 0);
+		test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__help__descriptor) == NULL);
+		/* and packed again, the same bytes */
+		{
+			size_t n2;
+			uint8_t *again = protobuf_c_grpc_status_pack(t, &n2);
 
-	/* nothing at all is code 0 and no message */
-	s = protobuf_c_grpc_status_unpack(wire, 0, NULL);
-	test_assert(s != NULL && s->code == 0 && strcmp(s->message, "") == 0 && s->n_details == 0);
-	packed = protobuf_c_grpc_status_pack(s, &n);
-	test_assert(packed != NULL && n == 0);
-	free(packed);
-	protobuf_c_grpc_status_free(s);
+			test_assert(again != NULL && n2 == n && memcmp(again, packed, n) == 0);
+			free(again);
+		}
+		protobuf_c_grpc_status_free(t);
+		/* a registry that has only BadRequest: the ErrorInfo is not there */
+		{
+			ProtobufCRegistry *only = protobuf_c_registry_new(NULL);
 
-	/* a negative code takes ten bytes, and reads back */
-	s = protobuf_c_grpc_status_new(-3, "neg");
-	test_assert(s != NULL);
-	packed = protobuf_c_grpc_status_pack(s, &n);
-	test_assert(packed != NULL && n == 1 + 10 + 2 + 3);
-	protobuf_c_grpc_status_free(s);
-	s = protobuf_c_grpc_status_unpack(packed, n, NULL);
-	test_assert(s != NULL && s->code == -3 && strcmp(s->message, "neg") == 0);
-	free(packed);
-	protobuf_c_grpc_status_free(s);
+			test_assert(only != NULL);
+			test_assert(protobuf_c_registry_add_message_deep(only, &google__rpc__bad_request__descriptor));
+			t = protobuf_c_grpc_status_unpack(packed, n, only, &why);
+			test_assert(t != NULL && t->n_details == 1);
+			test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__bad_request__descriptor) != NULL);
+			test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__error_info__descriptor) == NULL);
+			protobuf_c_grpc_status_free(t);
+			protobuf_c_registry_free(only);
+		}
+		/* a registry of our own, made from the standard one */
+		{
+			ProtobufCRegistry *mine = protobuf_c_grpc_status_registry_new();
 
-	/* unknown fields are skipped (a varint, a fixed64, a string, a fixed32); the last of a
-	 * scalar wins; a known field of the wrong wire type is unknown; details accumulate */
+			test_assert(mine != NULL);
+			t = protobuf_c_grpc_status_unpack(packed, n, mine, &why);
+			test_assert(t != NULL && t->n_details == 2);
+			protobuf_c_grpc_status_free(t);
+			protobuf_c_registry_free(mine);
+		}
+		free(packed);
+		protobuf_c_grpc_status_free(s);
+	}
+	/* a RetryInfo has a Duration, which the standard registry has too */
+	{
+		Google__Protobuf__Duration d = GOOGLE__PROTOBUF__DURATION__INIT;
+		Google__Rpc__RetryInfo ri = GOOGLE__RPC__RETRY_INFO__INIT;
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_UNAVAILABLE, "later"), *t;
+		const Google__Rpc__RetryInfo *got;
+		char *text;
+
+		d.seconds = 3;
+		d.nanos = 500000000;
+		ri.retry_delay = &d;
+		test_assert(s != NULL && protobuf_c_grpc_status_add_detail(s, &ri.base) == 0);
+		text = protobuf_c_grpc_status_pack_base64(s);
+		test_assert(text != NULL);
+		t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), NULL, NULL);
+		test_assert(t != NULL);
+		got = (const Google__Rpc__RetryInfo *) protobuf_c_grpc_status_find_detail(
+			t, &google__rpc__retry_info__descriptor);
+		test_assert(got != NULL && got->retry_delay != NULL && got->retry_delay->seconds == 3 &&
+			    got->retry_delay->nanos == 500000000);
+		free(text);
+		protobuf_c_grpc_status_free(t);
+		protobuf_c_grpc_status_free(s);
+	}
+	/* details of types nobody knows, one with no type, and a known type whose bytes are not that
+	 * message: all left out, and the status stands */
+	{
+		uint8_t w[160];
+		size_t n = 0;
+		ProtobufCGrpcStatus *s;
+		static const char help_url[] = "type.googleapis.com/google.rpc.Help";
+
+		w[n++] = 0x08; w[n++] = 0x05;				/* code 5 */
+		w[n++] = 0x12; w[n++] = 0x04; memcpy(w + n, "gone", 4); n += 4;
+		w[n++] = 0x1a; w[n++] = 0x0d;				/* an Any of a type that is not known */
+		w[n++] = 0x0a; w[n++] = 0x05; memcpy(w + n, "t/x.Y", 5); n += 5;
+		w[n++] = 0x12; w[n++] = 0x04; w[n++] = 1; w[n++] = 2; w[n++] = 3; w[n++] = 4;
+		w[n++] = 0x1a; w[n++] = 0x00;				/* an Any of nothing */
+		w[n++] = 0x1a; w[n++] = (uint8_t) (2 + (sizeof help_url - 1) + 2 + 3);	/* a Help that is cut short */
+		w[n++] = 0x0a; w[n++] = (uint8_t) (sizeof help_url - 1);
+		memcpy(w + n, help_url, sizeof help_url - 1); n += sizeof help_url - 1;
+		w[n++] = 0x12; w[n++] = 0x03; w[n++] = 0x0a; w[n++] = 0x7f; w[n++] = 'x';
+		s = protobuf_c_grpc_status_unpack(w, n, NULL, NULL);
+		test_assert(s != NULL && s->code == 5 && strcmp(s->message, "gone") == 0 && s->n_details == 0);
+		protobuf_c_grpc_status_free(s);
+		/* what is wrong with the Any itself is wrong with the status: this one is cut short */
+		test_assert(strstr(refused(w, n - 2), "cut short") != NULL);
+	}
+
+	/* nothing at all is code 0 and no message; a negative code takes ten bytes and reads back */
+	{
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(BYTES(0), 0, NULL, NULL), *t;
+		uint8_t *packed;
+		size_t n;
+
+		test_assert(s != NULL && s->code == 0 && strcmp(s->message, "") == 0 && s->n_details == 0);
+		packed = protobuf_c_grpc_status_pack(s, &n);
+		test_assert(packed != NULL && n == 0);
+		free(packed);
+		protobuf_c_grpc_status_free(s);
+		s = protobuf_c_grpc_status_new(-3, "neg");
+		packed = protobuf_c_grpc_status_pack(s, &n);
+		test_assert(packed != NULL && n == 1 + 10 + 2 + 3);
+		protobuf_c_grpc_status_free(s);
+		t = protobuf_c_grpc_status_unpack(packed, n, NULL, NULL);
+		test_assert(t != NULL && t->code == -3 && strcmp(t->message, "neg") == 0);
+		free(packed);
+		protobuf_c_grpc_status_free(t);
+	}
+	/* unknown fields are skipped; the last of a scalar wins; a known field of the wrong wire type
+	 * is unknown */
 	{
 		static const uint8_t odd[] = {
 			0x28, 0x01,				/* field 5: varint */
@@ -78,13 +181,10 @@ test_wire(void)
 			0x08, 0x01, 0x08, 0x07,			/* code, twice */
 			0x12, 0x01, 'a', 0x12, 0x01, 'b',	/* message, twice */
 			0x10, 0x09,				/* field 2 as a varint: unknown */
-			0x1a, 0x00, 0x1a, 0x02, 0x12, 0x00	/* two details, both empty-ish */
 		};
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(odd, sizeof odd, NULL, NULL);
 
-		s = protobuf_c_grpc_status_unpack(odd, sizeof odd, &why);
-		test_assert(s != NULL);
-		test_assert(s->code == 7 && strcmp(s->message, "b") == 0 && s->n_details == 2);
-		test_assert(strcmp(s->details[0].type_url, "") == 0 && s->details[0].value == NULL);
+		test_assert(s != NULL && s->code == 7 && strcmp(s->message, "b") == 0 && s->n_details == 0);
 		protobuf_c_grpc_status_free(s);
 	}
 
@@ -101,10 +201,13 @@ test_wire(void)
 	test_assert(strstr(refused(BYTES(0x12, 0x01, 0xe2), 3), "UTF-8") != NULL);		/* cut short */
 	test_assert(strstr(refused(BYTES(0x1a, 0x03, 0x0a, 0x02, 0xff), 5), "cut short") != NULL);	/* an Any that is */
 	test_assert(strstr(refused(BYTES(0x1a, 0x04, 0x0a, 0x02, 0xff, 0xfe), 6), "UTF-8") != NULL);
-	s = protobuf_c_grpc_status_unpack(BYTES(0x12, 0x04, 0xf0, 0x9f, 0x98, 0x80), 6, NULL);	/* U+1F600 is fine */
-	test_assert(s != NULL && strlen(s->message) == 4);
-	protobuf_c_grpc_status_free(s);
-	/* more details than there is room for */
+	{
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(BYTES(0x12, 0x04, 0xf0, 0x9f, 0x98, 0x80), 6,
+								      NULL, NULL);	/* U+1F600 is fine */
+		test_assert(s != NULL && strlen(s->message) == 4);
+		protobuf_c_grpc_status_free(s);
+	}
+	/* more details than there is room for (even ones that are left out count) */
 	{
 		uint8_t many[2 * 1025];
 		size_t i;
@@ -114,9 +217,7 @@ test_wire(void)
 			many[2 * i + 1] = 0x00;
 		}
 		test_assert(strstr(refused(many, 2 * 1025), "too many") != NULL);
-		s = protobuf_c_grpc_status_unpack(many, 2 * 1024, NULL);
-		test_assert(s != NULL && s->n_details == 1024);
-		protobuf_c_grpc_status_free(s);
+		test_assert(protobuf_c_grpc_status_unpack(many, 2 * 1024, NULL, NULL) != NULL);
 	}
 	puts("status: wire ok");
 }
@@ -133,27 +234,27 @@ test_base64(void)
 	uint8_t *bytes;
 	size_t n, i;
 
-	s = protobuf_c_grpc_status_unpack(wire, sizeof wire, NULL);
+	s = protobuf_c_grpc_status_unpack(wire, sizeof wire, NULL, NULL);
 	test_assert(s != NULL);
 	text = protobuf_c_grpc_status_pack_base64(s);
 	test_assert(text != NULL && strcmp(text, "CAUSBGdvbmU") == 0);
-	t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), &why);
+	t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), NULL, &why);
 	test_assert(t != NULL && t->code == 5 && strcmp(t->message, "gone") == 0);
 	protobuf_c_grpc_status_free(t);
-	t = protobuf_c_grpc_status_unpack_base64("CAUSBGdvbmU=", 12, &why);	/* padded: as well */
+	t = protobuf_c_grpc_status_unpack_base64("CAUSBGdvbmU=", 12, NULL, &why);	/* padded: as well */
 	test_assert(t != NULL && t->code == 5);
 	protobuf_c_grpc_status_free(t);
 	free(text);
 	protobuf_c_grpc_status_free(s);
 	/* what is not base64 */
-	test_assert(protobuf_c_grpc_status_unpack_base64("CAUS BGdvbmU", 12, &why) == NULL);
+	test_assert(protobuf_c_grpc_status_unpack_base64("CAUS BGdvbmU", 12, NULL, &why) == NULL);
 	test_assert(strstr(why, "base64") != NULL);
-	test_assert(protobuf_c_grpc_status_unpack_base64("CAUSBGdvbmU==", 13, &why) == NULL);	/* too much padding */
-	test_assert(protobuf_c_grpc_status_unpack_base64("C", 1, &why) == NULL);		/* 6 bits are no byte */
-	test_assert(protobuf_c_grpc_status_unpack_base64("CAU-", 4, &why) == NULL);		/* the URL alphabet */
-	test_assert(protobuf_c_grpc_status_unpack_base64("=", 1, &why) == NULL);
+	test_assert(protobuf_c_grpc_status_unpack_base64("CAUSBGdvbmU==", 13, NULL, &why) == NULL);	/* too much padding */
+	test_assert(protobuf_c_grpc_status_unpack_base64("C", 1, NULL, &why) == NULL);		/* 6 bits are no byte */
+	test_assert(protobuf_c_grpc_status_unpack_base64("CAU-", 4, NULL, &why) == NULL);		/* the URL alphabet */
+	test_assert(protobuf_c_grpc_status_unpack_base64("=", 1, NULL, &why) == NULL);
 	/* valid base64 of a malformed status: the status's words */
-	test_assert(protobuf_c_grpc_status_unpack_base64("CA", 2, &why) == NULL && strstr(why, "cut short") != NULL);
+	test_assert(protobuf_c_grpc_status_unpack_base64("CA", 2, NULL, &why) == NULL && strstr(why, "cut short") != NULL);
 	/* the helpers, for every length */
 	for (n = 0; n < 12; n++) {
 		uint8_t src[12], *back;
@@ -175,69 +276,28 @@ test_base64(void)
 }
 
 static void
-test_details(void)
+test_as_error_detail(void)
 {
-	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT, *back;
-	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
-	ProtobufCGrpcStatus *s = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad name");
-	ProtobufCGrpcStatus *t;
-	char *text;
-	const char *why;
+	Google__Rpc__LocalizedMessage lm = GOOGLE__RPC__LOCALIZED_MESSAGE__INIT;
+	ProtobufCGrpcStatus *s = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_NOT_FOUND, "no such thing");
+	ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "no such thing");
+	uint8_t pad[200];
+	ProtobufCBufferSimple b = PROTOBUF_C_BUFFER_SIMPLE_INIT(pad);
+	const ProtobufCErrorDetail *d;
 
-	test_assert(s != NULL);
-	req.name = "ann";
-	req.count = 3;
-	reply.message = "hello";
-	test_assert(protobuf_c_grpc_status_add_message_detail(s, &req.base) == 0);
-	test_assert(protobuf_c_grpc_status_add_message_detail(s, &reply.base) == 0);
-	test_assert(protobuf_c_grpc_status_add_detail(s, "type.googleapis.com/other.Thing", BYTES(1, 2, 3), 3) == 0);
-	test_assert(s->n_details == 3);
-	test_assert(strcmp(s->details[0].type_url, "type.googleapis.com/example.HelloRequest") == 0);
-	/* through the header text and back */
-	text = protobuf_c_grpc_status_pack_base64(s);
-	test_assert(text != NULL);
-	t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), &why);
-	free(text);
-	test_assert(t != NULL && t->code == PROTOBUF_C_ERROR_INVALID_ARGUMENT && t->n_details == 3);
-	back = (Example__HelloRequest *) protobuf_c_grpc_status_get_detail(t, 0, &example__hello_request__descriptor);
-	test_assert(back != NULL && strcmp(back->name, "ann") == 0 && back->count == 3);
-	protobuf_c_message_free_unpacked(&back->base, NULL);
-	/* a detail of another type is not that type; nor is one that is not there */
-	test_assert(protobuf_c_grpc_status_get_detail(t, 1, &example__hello_request__descriptor) == NULL);
-	test_assert(protobuf_c_grpc_status_get_detail(t, 2, &example__hello_request__descriptor) == NULL);
-	test_assert(protobuf_c_grpc_status_get_detail(t, 3, &example__hello_request__descriptor) == NULL);
-	/* a detail with an empty message is that message with its defaults */
-	{
-		Example__HelloReply *r;
-		Example__HelloRequest empty = EXAMPLE__HELLO_REQUEST__INIT;
-
-		test_assert(protobuf_c_grpc_status_add_message_detail(t, &empty.base) == 0);
-		back = (Example__HelloRequest *) protobuf_c_grpc_status_get_detail(t, 3, &example__hello_request__descriptor);
-		test_assert(back != NULL && back->count == 0);
-		protobuf_c_message_free_unpacked(&back->base, NULL);
-		r = (Example__HelloReply *) protobuf_c_grpc_status_get_detail(t, 1, &example__hello_reply__descriptor);
-		test_assert(r != NULL && strcmp(r->message, "hello") == 0);
-		protobuf_c_message_free_unpacked(&r->base, NULL);
-	}
-	protobuf_c_grpc_status_free(t);
-
-	/* as a detail of an error, which frees it and can print it */
-	{
-		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_INVALID_ARGUMENT, "bad name");
-		ProtobufCBufferSimple b = PROTOBUF_C_BUFFER_SIMPLE_INIT(((uint8_t[200]) { 0 }));
-		const ProtobufCErrorDetail *d;
-
-		protobuf_c_error_add_detail(&e, &protobuf_c_grpc_status_key, s);
-		test_assert(protobuf_c_error_get_detail(&e, &protobuf_c_grpc_status_key) == s);
-		d = e.details;
-		test_assert(d != NULL && d->key->to_string != NULL);
-		d->key->to_string(d->key, d->data, &b.base);
-		test_assert(b.len > 0 && memmem(b.data, b.len, "INVALID_ARGUMENT: bad name", 26) != NULL);
-		test_assert(memmem(b.data, b.len, "other.Thing", 11) != NULL);
-		PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&b);
-		protobuf_c_error_clear(&e);		/* frees s */
-	}
-	puts("status: details ok");
+	lm.locale = "en-US";
+	lm.message = "nothing here";
+	test_assert(s != NULL && protobuf_c_grpc_status_add_detail(s, &lm.base) == 0);
+	protobuf_c_error_add_detail(&e, &protobuf_c_grpc_status_key, s);
+	test_assert(protobuf_c_error_get_detail(&e, &protobuf_c_grpc_status_key) == s);
+	d = e.details;
+	test_assert(d != NULL && d->key->to_string != NULL);
+	d->key->to_string(d->key, d->data, &b.base);
+	test_assert(b.len > 0 && memmem(b.data, b.len, "NOT_FOUND: no such thing", 24) != NULL);
+	test_assert(memmem(b.data, b.len, "google.rpc.LocalizedMessage", 27) != NULL);
+	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&b);
+	protobuf_c_error_clear(&e);		/* frees s */
+	puts("status: error detail ok");
 }
 
 int
@@ -245,6 +305,6 @@ main(void)
 {
 	test_wire();
 	test_base64();
-	test_details();
+	test_as_error_detail();
 	return 0;
 }

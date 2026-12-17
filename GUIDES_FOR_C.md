@@ -370,7 +370,8 @@ The response closure gets the error too, and a response stream gets it by its
 
 The richer error model (`grpc-status-details-bin`) has its struct, `ProtobufCGrpcStatus`
 (`protobuf-c-grpc-status.h`: a `google.rpc.Status` read from binary or base64 and packed again,
-with its `Any` details as a type URL and bytes, or as messages of a type that you have), but a call does
+with its `Any` details as messages of the types of a registry, the standard error details
+(`ErrorInfo`, `BadRequest`...) by default, and the others left out; protobuf-c 1.5.3), but a call does
 not read or send it yet.
 
 **To improve**
