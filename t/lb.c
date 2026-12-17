@@ -143,6 +143,14 @@ counting_destroy(ProtobufCGrpcLbResolver *self)
 	(void) self;		/* static */
 }
 
+/* a client owns its I/O system: each gets a new one */
+static ProtobufCGrpcClient *
+new_client(ProtobufCGrpcClientOptions *co, ProtobufCGrpcLbOptions *lo, TestLoop *loop)
+{
+	co->io = test_loop_new_io(loop);
+	return protobuf_c_grpc_lb_client_new(lo);
+}
+
 int
 main(void)
 {
@@ -173,10 +181,9 @@ main(void)
 	test_assert(res != NULL);
 	co.host = "greeter.test";
 	co.server_name = NULL;
-	co.io = test_loop_new_io(loop);
 	lo.client = &co;
 	lo.resolver = res;
-	client = protobuf_c_grpc_lb_client_new(&lo);
+	client = new_client(&co, &lo, loop);
 	test_assert(client != NULL);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 2);
 
@@ -237,7 +244,7 @@ main(void)
 		lo.resolver = res;
 		lo.policy = protobuf_c_grpc_lb_policy_round_robin_new();
 		test_assert(lo.policy != NULL);
-		rr = protobuf_c_grpc_lb_client_new(&lo);
+		rr = new_client(&co, &lo, loop);
 		test_assert(rr != NULL);
 		r = call(rr, loop);		/* both are connecting: this one waits for the first */
 		test_assert(r.code == 0);
@@ -270,7 +277,7 @@ main(void)
 		dopt.port = pa;
 		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
 		test_assert(lo.resolver != NULL);
-		dc = protobuf_c_grpc_lb_client_new(&lo);
+		dc = new_client(&co, &lo, loop);
 		test_assert(dc != NULL);
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
 		r = call(dc, loop);
@@ -281,7 +288,7 @@ main(void)
 		dopt.first_wait_ms = 0;
 		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
 		test_assert(lo.resolver != NULL);
-		dc = protobuf_c_grpc_lb_client_new(&lo);
+		dc = new_client(&co, &lo, loop);
 		test_assert(dc != NULL);
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);
 		for (i = 0; i < 100 && protobuf_c_grpc_lb_client_n_subchannels(dc) == 0; i++)
@@ -296,7 +303,7 @@ main(void)
 		dopt.first_wait_ms = 5000;
 		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
 		test_assert(lo.resolver != NULL);
-		dc = protobuf_c_grpc_lb_client_new(&lo);
+		dc = new_client(&co, &lo, loop);
 		test_assert(dc != NULL);
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);
 		r = call(dc, loop);
@@ -315,7 +322,7 @@ main(void)
 		cnt.addr.host = "127.0.0.1";
 		cnt.addr.port = test_free_port();	/* nothing there */
 		lo.resolver = &cnt.base;
-		fc = protobuf_c_grpc_lb_client_new(&lo);
+		fc = new_client(&co, &lo, loop);
 		test_assert(fc != NULL);
 		r = call(fc, loop);
 		test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
@@ -329,7 +336,7 @@ main(void)
 			cnt.addr.port = test_free_port();
 			sc = start(loop, &svc_a, cnt.addr.port);
 			cnt.asked = 0;
-			fc = protobuf_c_grpc_lb_client_new(&lo);
+			fc = new_client(&co, &lo, loop);
 			test_assert(fc != NULL);
 			r = call(fc, loop);
 			test_assert(r.code == 0 && cnt.asked == 0);
