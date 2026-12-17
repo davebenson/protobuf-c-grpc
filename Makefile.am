@@ -65,7 +65,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	reflection/grpc-reflection.proto \
 	t/reflection.c t/reflection/a1.proto t/reflection/a2.proto t/reflection/b1.proto \
 	t/reflection/b2.proto t/reflection/main.proto \
-	protobuf-c-grpc/protobuf-c-grpc-internal.h \
+	protobuf-c-grpc/protobuf-c-grpc-internal.h protobuf-c-grpc/protobuf-c-grpc-subchannel.h \
 	protobuf-c-grpc/protobuf-c-grpc-idmap.h \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
@@ -93,6 +93,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-pump.c \
 	protobuf-c-grpc/protobuf-c-grpc-server.c \
 	protobuf-c-grpc/protobuf-c-grpc-client.c \
+	protobuf-c-grpc/protobuf-c-grpc-subchannel.c \
 	protobuf-c-grpc/protobuf-c-grpc-sync.c \
 	protobuf-c-grpc/protobuf-c-grpc-threadpool.c \
 	poll/protobuf-c-grpc-poll.c \

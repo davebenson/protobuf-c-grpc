@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "protobuf-c-grpc-internal.h"
+#include "protobuf-c-grpc-subchannel.h"
 
 #define DEFAULT_MAX_PENDING 16
 
@@ -39,16 +40,12 @@ dup_or_null(const char *s)
 /* ------------------------------------------------------------------ */
 /* the client */
 
-enum { C_IDLE, C_CONNECTING, C_READY, C_BACKOFF };
-
 struct Op;
 
 struct ProtobufCGrpcClient {
 	ProtobufCGrpcIoSystem *io;
 	ProtobufCGrpcSecureTransportSystem *sts;
 	ProtobufCGrpcCallCredentials *credentials;
-	char *host;
-	unsigned port;
 	char *server_name;
 	char *authority;
 	char *scheme;
@@ -57,18 +54,15 @@ struct ProtobufCGrpcClient {
 	bool owns_compressors;			/* set once it is made: they are destroyed with it */
 	ProtobufCGrpc__AcceptState accept;	/* what the server accepts, learned */
 	ProtobufCGrpcConnOptions options;	/* authority/scheme filled in */
-	uint64_t backoff_initial_ms, backoff_max_ms, connect_timeout_ms;
-	uint64_t backoff_ms;			/* the current backoff delay */
-	ProtobufCGrpc__Failure last_failure;	/* what the last attempt died of */
 
-	int state;
-	ProtobufCGrpcConn *conn;		/* while CONNECTING or READY */
-	ConnPump *pump;
-	void *connect_handle;
-	void *connect_timer, *backoff_timer, *hook;
-	void *call_timer;	/* call deadlines while there is no stream */
-	size_t pending_closes;			/* pumps still closing */
-	ConnPump *draining;	/* connections finishing their last calls */
+	/* the connection: the client's own subchannel, its address, which gives calls their connection;
+	 * `acquire` is what does that, and is the subchannel unless something else (a load balancer)
+	 * has been put in its place */
+	Subchannel sub;
+	SubchannelEnv env;
+	ProtobufCGrpcConn *(*acquire)(void *self);
+	void *acquire_self;
+	void *hook;
 	atomic_int_least64_t last_call_id;
 	ProtobufCGrpc__IdMap calls;	/* under way, whatever connection */
 
@@ -135,12 +129,18 @@ protobuf_c_grpc__client_io(const ProtobufCGrpcClient *client)
 	return client->io;
 }
 
+static int client_setup(void *arg);
+static void client_subchannel_changed(void *arg);
+static ProtobufCGrpcConn *client_default_acquire(void *self);
+
 ProtobufCGrpcClient *
 protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 {
 	ProtobufCGrpcClientOptions o;
 	ProtobufCGrpcClient *c;
 	char text[300];
+	char *host;
+	uint64_t backoff_initial_ms, backoff_max_ms, connect_timeout_ms;
 
 	if (options == NULL ||
 	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
@@ -187,8 +187,7 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	c->obs.tracer_data = o.tracer_data;
 	c->home = pthread_self();
 	c->accepting = true;
-	c->host = dup_or_null(o.host);
-	c->port = o.port;
+	host = dup_or_null(o.host);
 	/* a socket has no name to verify or to say: "localhost", as gRPC does */
 	c->server_name = dup_or_null(o.server_name != NULL ? o.server_name
 				     : protobuf_c_grpc_io_unix_path(o.host) != NULL
@@ -218,13 +217,13 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 			       o.n_compressors * sizeof *c->compressors);
 	}
 	c->vfactory = o.validator_factory;
-	if (c->host == NULL || c->server_name == NULL || c->scheme == NULL ||
+	if (host == NULL || c->server_name == NULL || c->scheme == NULL ||
 	    c->authority == NULL || c->user_agent == NULL ||
 	    (o.n_compressors > 0 && c->compressors == NULL)) {
 		/* io and secure_transport stay with the caller */
 		free(c->compressors);
 		free(c->user_agent);
-		free(c->host);
+		free(host);
 		free(c->server_name);
 		free(c->scheme);
 		free(c->authority);
@@ -250,13 +249,13 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	c->options.n_compressors = o.n_compressors;
 	c->options.compression = o.compression;
 	c->options.compression_min_size = o.compression_min_size;
-	c->backoff_initial_ms = o.initial_backoff_ms ? o.initial_backoff_ms
+	backoff_initial_ms = o.initial_backoff_ms ? o.initial_backoff_ms
 		: DEFAULT_BACKOFF_INITIAL_MS;
-	c->backoff_max_ms = o.max_backoff_ms ? o.max_backoff_ms
+	backoff_max_ms = o.max_backoff_ms ? o.max_backoff_ms
 		: DEFAULT_BACKOFF_MAX_MS;
-	if (c->backoff_max_ms < c->backoff_initial_ms)
-		c->backoff_max_ms = c->backoff_initial_ms;
-	c->connect_timeout_ms = o.connect_timeout_ms ? o.connect_timeout_ms
+	if (backoff_max_ms < backoff_initial_ms)
+		backoff_max_ms = backoff_initial_ms;
+	connect_timeout_ms = o.connect_timeout_ms ? o.connect_timeout_ms
 		: DEFAULT_CONNECT_TIMEOUT_MS;
 	c->max_pending = DEFAULT_MAX_PENDING;
 	c->io = o.io;
@@ -269,61 +268,54 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	if (c->credentials != NULL && c->credentials->ref != NULL)
 		c->credentials->ref(c->credentials);	/* else transferred */
 	c->owns_compressors = true;	/* nothing can fail now: they are ours */
-	c->state = C_IDLE;
+	/* the connection: a subchannel for the address, which gives the calls theirs */
+	c->env.io = c->io;
+	c->env.sts = c->sts;
+	c->env.server_name = c->server_name;
+	c->env.conn_options = &c->options;
+	c->env.calls = &c->calls;
+	c->env.obs = &c->obs;
+	c->env.accept = &c->accept;
+	c->env.backoff_initial_ms = backoff_initial_ms;
+	c->env.backoff_max_ms = backoff_max_ms;
+	c->env.connect_timeout_ms = connect_timeout_ms;
+	c->env.shutting_down = &c->shutting_down;
+	c->env.setup = client_setup;
+	c->env.changed = client_subchannel_changed;
+	c->env.owner = c;
+	protobuf_c_grpc__subchannel_init(&c->sub, &c->env, host, o.port);
+	c->acquire = client_default_acquire;
+	c->acquire_self = &c->sub;
 	return c;
 }
 
-/* timers and the flush hook are created when first needed */
+static ProtobufCGrpcConn *
+client_default_acquire(void *self)
+{
+	return protobuf_c_grpc__subchannel_acquire(self);
+}
 
-static void client_connect_timeout(void *arg);
-static void client_backoff_done(void *arg);
+/* the hook of the loop is made when first needed (by the first connection attempt) */
+
 static void client_hook(void *arg);
-static void client_call_timeout(void *arg);
 
 static int
-client_setup(ProtobufCGrpcClient *c)
+client_setup(void *arg)
 {
+	ProtobufCGrpcClient *c = arg;
+
 	if (c->hook != NULL)
 		return 0;
-	c->connect_timer = c->io->timer_new(c->io, client_connect_timeout, c);
-	c->backoff_timer = c->io->timer_new(c->io, client_backoff_done, c);
-	c->call_timer = c->io->timer_new(c->io, client_call_timeout, c);
 	c->hook = c->io->add_iteration_hook(c->io, client_hook, c);
-	return (c->connect_timer && c->backoff_timer && c->call_timer &&
-		c->hook) ? 0 : -1;
+	return c->hook != NULL ? 0 : -1;
 }
 
 static void
 client_hook(void *arg)
 {
 	ProtobufCGrpcClient *c = arg;
-	int64_t t = -1;
-	ConnPump *p, *next;
 
-	for (p = c->draining; p != NULL; p = next) {
-		next = p->next;
-		protobuf_c_grpc__pump_flush(p);
-	}
-	if (c->pump != NULL)		/* its timer sees to the calls too */
-		protobuf_c_grpc__pump_flush(c->pump);
-	else if (c->conn != NULL)	/* still connecting */
-		t = protobuf_c_grpc__conn_calls_timeout_ns(c->conn);
-	if (c->call_timer == NULL)
-		return;
-	if (t < 0)
-		c->io->timer_stop(c->io, c->call_timer);
-	else
-		c->io->timer_start(c->io, c->call_timer,
-				   t > 0 ? (uint64_t) t / 1000000u + 1 : 0);
-}
-
-static void
-client_call_timeout(void *arg)
-{
-	ProtobufCGrpcClient *c = arg;
-
-	if (c->pump == NULL && c->conn != NULL && !c->shutting_down)
-		protobuf_c_grpc__conn_expire_calls(c->conn);
+	protobuf_c_grpc__subchannel_flush(&c->sub);
 }
 
 static void
@@ -331,7 +323,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 {
 	size_t i;
 
-	if (!c->shutting_down || c->pending_closes > 0 || c->connect_handle != NULL)
+	if (!c->shutting_down || protobuf_c_grpc__subchannel_busy(&c->sub))
 		return;
 	if (c->thread_safe) {
 		size_t pending;
@@ -347,12 +339,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 	protobuf_c_grpc__idmap_clear(&c->queued);
 	if (c->hook != NULL)
 		c->io->remove_iteration_hook(c->io, c->hook);
-	if (c->connect_timer != NULL)
-		c->io->timer_free(c->io, c->connect_timer);
-	if (c->backoff_timer != NULL)
-		c->io->timer_free(c->io, c->backoff_timer);
-	if (c->call_timer != NULL)
-		c->io->timer_free(c->io, c->call_timer);
+	protobuf_c_grpc__subchannel_release(&c->sub);	/* its timers, before the I/O system goes */
 	if (c->io->destroy != NULL)
 		c->io->destroy(c->io);
 	if (c->sts != NULL && c->sts->destroy != NULL)
@@ -363,7 +350,6 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 		protobuf_c_grpc__client_service_free(c->handles[i]);
 	free(c->handles);
 	protobuf_c_grpc__obs_free(&c->obs);
-	free(c->host);
 	free(c->server_name);
 	free(c->authority);
 	free(c->scheme);
@@ -376,217 +362,17 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 	free(c);
 }
 
-/* The next backoff delay: initial, then x1.6 up to the maximum. */
-static uint64_t
-client_next_backoff(ProtobufCGrpcClient *c)
-{
-	if (c->backoff_ms == 0)
-		c->backoff_ms = c->backoff_initial_ms;
-	else
-		c->backoff_ms = c->backoff_ms * 16 / 10;
-	if (c->backoff_ms > c->backoff_max_ms)
-		c->backoff_ms = c->backoff_max_ms;
-	if (c->backoff_ms == 0)
-		c->backoff_ms = 1;
-	return c->backoff_ms;
-}
-
+/* a connection or an attempt is over (what the subchannel says) */
 static void
-client_enter_backoff(ProtobufCGrpcClient *c)
+client_subchannel_changed(void *arg)
 {
-	c->state = C_BACKOFF;
-	if (c->backoff_timer != NULL)
-		c->io->timer_start(c->io, c->backoff_timer, client_next_backoff(c));
-}
-
-static void
-client_backoff_done(void *arg)
-{
-	ProtobufCGrpcClient *c = arg;
-	if (c->state == C_BACKOFF)
-		c->state = C_IDLE;
+	client_finalize_if_done(arg);
 }
 
 const ProtobufCGrpc__Failure *
 protobuf_c_grpc__client_last_failure(const ProtobufCGrpcClient *c)
 {
-	return c->last_failure.has_tls || c->last_failure.has_io ? &c->last_failure : NULL;
-}
-
-/* A connection attempt failed before a pump existed. */
-static void
-client_attempt_failed(ProtobufCGrpcClient *c)
-{
-	ProtobufCGrpcConn *conn = c->conn;
-
-	/* the calls queued behind it, and those made while backing off, are told
-	 * why (what the adapter said was set on the connection) */
-	if (conn != NULL)
-		protobuf_c_grpc__failure_copy(&c->last_failure,
-					       protobuf_c_grpc__conn_failure(conn));
-	if (!c->shutting_down && OBS_WANTS(&c->obs, PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED)) {
-		ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED,
-						   PROTOBUF_C_GRPC_LOG_WARN);
-
-		ev.message = c->last_failure.has_tls || c->last_failure.has_io
-			? c->last_failure.text : "connection failed";
-		protobuf_c_grpc__obs_emit(&c->obs, &ev, NULL);
-	}
-	c->conn = NULL;
-	if (!c->shutting_down)
-		client_enter_backoff(c);
-	else
-		c->state = C_IDLE;
-	/* completes the queued calls with UNAVAILABLE */
-	if (conn != NULL)
-		protobuf_c_grpc_conn_free(conn);
-}
-
-static void
-client_connect_timeout(void *arg)
-{
-	ProtobufCGrpcClient *c = arg;
-
-	if (c->state != C_CONNECTING || c->connect_handle == NULL)
-		return;
-	c->io->cancel_connect(c->io, c->connect_handle);
-	c->connect_handle = NULL;
-	if (c->conn != NULL)
-		protobuf_c_grpc__conn_set_connect_timeout(c->conn, c->host, c->port);
-	client_attempt_failed(c);
-	client_finalize_if_done(c);
-}
-
-static void
-client_pump_closing(ConnPump *p, void *arg)
-{
-	ProtobufCGrpcClient *c = arg;
-
-	/* Stop using the connection before it is freed (freeing completes the
-	 * calls in flight, whose callbacks may start new calls). */
-	if (p != c->pump) {		/* one that was draining */
-		*p->pprev = p->next;
-		if (p->next != NULL)
-			p->next->pprev = p->pprev;
-		return;
-	}
-	c->pump = NULL;
-	if (p->conn != NULL)		/* kept for the calls made from now on */
-		protobuf_c_grpc__failure_copy(&c->last_failure,
-					       protobuf_c_grpc__conn_failure(p->conn));
-	c->conn = NULL;
-	if (c->shutting_down) {
-		c->state = C_IDLE;
-	} else if (p->established) {
-		c->state = C_IDLE;	/* a working connection was lost */
-		c->backoff_ms = 0;
-	} else {
-		client_enter_backoff(c);	/* never got an answer */
-	}
-}
-
-static void
-client_pump_closed(void *arg, bool established)
-{
-	ProtobufCGrpcClient *c = arg;
-	(void) established;
-	c->pending_closes--;
-	client_finalize_if_done(c);
-}
-
-/* The server wants no more calls on this connection: new ones get a new
- * connection, while those under way finish on this one. */
-static void
-client_goaway(void *arg)
-{
-	ProtobufCGrpcClient *c = arg;
-	ConnPump *p = c->pump;
-
-	if (p == NULL || c->shutting_down)
-		return;
-	p->next = c->draining;
-	p->pprev = &c->draining;
-	if (c->draining != NULL)
-		c->draining->pprev = &p->next;
-	c->draining = p;
-	c->pump = NULL;
-	c->conn = NULL;
-	c->state = C_IDLE;
-	c->backoff_ms = 0;
-}
-
-static void
-client_connected(void *arg, void *stream, int error)
-{
-	ProtobufCGrpcClient *c = arg;
-	ProtobufCGrpcSecureTransport *tls = NULL;
-	ConnPump *p;
-
-	c->connect_handle = NULL;
-	if (c->connect_timer != NULL)
-		c->io->timer_stop(c->io, c->connect_timer);
-	if (c->shutting_down) {
-		if (stream != NULL)
-			c->io->stream_close(c->io, stream);
-		client_attempt_failed(c);
-		client_finalize_if_done(c);
-		return;
-	}
-	if (error != 0 || stream == NULL) {
-		if (c->conn != NULL)
-			protobuf_c_grpc__conn_describe_io_failure(
-				c->conn, c->io, error != 0 ? error : EIO,
-				PROTOBUF_C_GRPC_IO_CONNECT, c->host, c->port);
-		client_attempt_failed(c);
-		return;
-	}
-	if (c->sts != NULL) {
-		tls = c->sts->new_client(c->sts, c->server_name);
-		if (tls == NULL) {
-			c->io->stream_close(c->io, stream);
-			client_attempt_failed(c);
-			return;
-		}
-	}
-	p = protobuf_c_grpc__pump_new(c->io, stream, c->conn, tls,
-				       client_pump_closing, client_pump_closed, c);
-	if (p == NULL) {
-		if (tls != NULL)
-			tls->vtable->destroy(tls);
-		client_attempt_failed(c);
-		return;
-	}
-	c->pump = p;
-	memset(&c->last_failure, 0, sizeof c->last_failure);
-	protobuf_c_grpc__conn_set_goaway(c->conn, client_goaway, c);
-	c->pending_closes++;
-	protobuf_c_grpc__conn_opened(c->conn);
-	c->state = C_READY;
-}
-
-static int
-client_start_connect(ProtobufCGrpcClient *c)
-{
-	ProtobufCGrpcConn *conn;
-
-	if (client_setup(c) != 0)
-		return -1;
-	conn = protobuf_c_grpc_conn_client_new(&c->options);
-	if (conn == NULL)
-		return -1;
-	protobuf_c_grpc__conn_set_ids(conn, &c->calls);
-	protobuf_c_grpc__conn_set_obs(conn, &c->obs);
-	protobuf_c_grpc__conn_set_accept_state(conn, &c->accept);	/* kept from one to the next */
-	if (c->io->connect(c->io, c->host, c->port, client_connected, c,
-			   &c->connect_handle) != 0) {
-		protobuf_c_grpc_conn_free(conn);
-		return -1;
-	}
-	c->conn = conn;
-	c->state = C_CONNECTING;
-	if (c->connect_timeout_ms > 0)
-		c->io->timer_start(c->io, c->connect_timer, c->connect_timeout_ms);
-	return 0;
+	return protobuf_c_grpc__subchannel_last_failure(&c->sub);
 }
 
 ProtobufCGrpcConn *
@@ -594,20 +380,7 @@ protobuf_c_grpc__client_acquire_conn(ProtobufCGrpcClient *c)
 {
 	if (c->shutting_down)
 		return NULL;
-	switch (c->state) {
-	case C_CONNECTING:
-	case C_READY:
-		return c->conn;
-	case C_BACKOFF:
-		return NULL;
-	default:
-		break;
-	}
-	if (client_start_connect(c) != 0) {
-		client_enter_backoff(c);
-		return NULL;
-	}
-	return c->conn;
+	return c->acquire(c->acquire_self);
 }
 
 ProtobufCAsyncSvc *
@@ -657,26 +430,7 @@ protobuf_c_grpc_client_free(ProtobufCGrpcClient *c)
 		pthread_mutex_unlock(&c->mu);
 	}
 	c->shutting_down = true;
-	if (c->connect_handle != NULL) {
-		c->io->cancel_connect(c->io, c->connect_handle);
-		c->connect_handle = NULL;
-	}
-	if (c->connect_timer != NULL)
-		c->io->timer_stop(c->io, c->connect_timer);
-	if (c->backoff_timer != NULL)
-		c->io->timer_stop(c->io, c->backoff_timer);
-	if (c->call_timer != NULL)
-		c->io->timer_stop(c->io, c->call_timer);
-	{
-		ConnPump *p;
-
-		for (p = c->draining; p != NULL; p = p->next)
-			protobuf_c_grpc__pump_close(p);
-	}
-	if (c->pump != NULL)
-		protobuf_c_grpc__pump_close(c->pump);
-	else if (c->conn != NULL)
-		client_attempt_failed(c);	/* queued calls, never connected */
+	protobuf_c_grpc__subchannel_shutdown(&c->sub);
 	client_finalize_if_done(c);
 }
 

@@ -223,6 +223,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-pump.c
   protobuf-c-grpc/protobuf-c-grpc-server.c
   protobuf-c-grpc/protobuf-c-grpc-client.c
+  protobuf-c-grpc/protobuf-c-grpc-subchannel.c
   protobuf-c-grpc/protobuf-c-grpc-sync.c
   protobuf-c-grpc/protobuf-c-grpc-threadpool.c
   poll/protobuf-c-grpc-poll.c
