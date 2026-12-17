@@ -363,6 +363,36 @@ struct ProtobufCGrpcServerOptions {
 	 * (`services`) is covered too.
 	 */
 	ProtobufCGrpcValidatorFactory *validator_factory;
+	/**
+	 * Also answer plain HTTP/1.1 requests, which call a unary method with a
+	 * protobuf or a JSON body. Off by default: it is a second front door onto the
+	 * same handlers, with its own parser.
+	 *
+	 * A request is `POST <path>/<Method>`, where `path` is the service's
+	 * (ProtobufCGrpcServiceOptions::path; "/example.Greeter" by default), with a
+	 * `Content-Type` that says how the body is written: `application/json`
+	 * (the canonical JSON mapping), or `application/x-protobuf` (also
+	 * `application/protobuf`, `application/proto` and `application/vnd.google.protobuf`:
+	 * the wire format). The response is in the same, unless `Accept` names another
+	 * of them (the first it lists that this server has, `*` /`*` or none: the
+	 * request's; none that it has: 406). An error is a JSON body
+	 * `{"code": "not_found", "message": "..."}` (the codes of Connect, with its HTTP
+	 * statuses). `grpc-timeout` and `connect-timeout-ms` set the deadline, and the other
+	 * headers (but those of the HTTP/1.1 protocol itself, `grpc-*` and the
+	 * `-bin` ones) are the call's metadata, so authentication, validators and
+	 * observers work as they do for gRPC, and the handler sees the same peer.
+	 *
+	 * Only unary methods: a streaming one is answered with 501. Bodies are
+	 * not compressed (`Content-Encoding` other than identity is 415). The connection
+	 * is told apart from gRPC's by its first bytes, so the same port serves both. With
+	 * TLS, the adapters accept the ALPN protocol "http/1.1" as well as "h2" (but
+	 * the server then does not close a connection that has neither).
+	 *
+	 * Requests are answered one at a time, in order; a request that has not been
+	 * received in full within a minute, or a connection that is idle for two, is
+	 * closed.
+	 */
+	bool http1;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

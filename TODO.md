@@ -122,13 +122,15 @@ how people will first meet it.
 - [ ] **gRPC-Web** ([grpc-web](https://github.com/grpc/grpc-web), and what
   Envoy's filter does): a server that speaks `application/grpc-web` and
   `application/grpc-web-text` itself, for browsers, with the trailers in the body.
-- [ ] **HTTP/JSON transcoding** ([grpc-gateway](https://github.com/grpc-ecosystem/grpc-gateway),
+- [x] **HTTP/JSON** on the server's own port ([grpc-gateway](https://github.com/grpc-ecosystem/grpc-gateway),
   [grpc-http-proxy](https://github.com/mercari/grpc-http-proxy),
-  [grpc-json-proxy](https://github.com/jnewmano/grpc-json-proxy), `google.api.http`
-  of [AIP-127](https://google.aip.dev/127)): `POST /<package.Service>/<Method>` with
-  a JSON body on the server's own port, from the JSON code and the registry; the
-  `google.api.http` mappings later. [cmux](https://github.com/soheilhy/cmux) is
-  how one port serves HTTP/1 and HTTP/2.
+  [cmux](https://github.com/soheilhy/cmux) for the one port): `http1` in the server's options.
+  `POST <path>/<Method>` with a JSON or a protobuf body, answered in either by `Accept`; unary
+  methods only (README: "HTTP/1.1 and JSON"). Left:
+  - [ ] server streaming (an enveloped stream, as Connect does), and compressed bodies
+  - [ ] `google.api.http` mappings ([AIP-127](https://google.aip.dev/127)): REST paths and
+        query parameters, for [grpc-gateway](https://github.com/grpc-ecosystem/grpc-gateway)'s users
+  - [ ] a test over TLS (the adapters offer ALPN `http/1.1`; the path is not exercised yet)
 - [ ] **OpenAPI** for a service, from its descriptors
   ([grpc-swagger](https://github.com/grpc-swagger/grpc-swagger)): a page served
   next to reflection, or a generator.

@@ -232,6 +232,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-stats.c
   protobuf-c-grpc/protobuf-c-grpc-observers.c
   protobuf-c-grpc/protobuf-c-grpc-validator.c
+  protobuf-c-grpc/protobuf-c-grpc-gateway.c
   protobuf-c-grpc/protobuf-c-grpc-log.c
   protobuf-c-grpc/protobuf-c-grpc-idmap.c
   protobuf-c-grpc/protobuf-c-grpc-reflection.c
@@ -1299,6 +1300,16 @@ if(BUILD_TESTS)
         set_tests_properties(protovalidate PROPERTIES TIMEOUT 60)
       endif()
     endif()
+
+    add_executable(test-http1-server-${backend} t/http1-server.c
+      t/loop-backend-${backend}.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+    target_include_directories(test-http1-server-${backend} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t
+      ${CMAKE_CURRENT_BINARY_DIR}/examples)
+    target_link_libraries(test-http1-server-${backend} protobuf-c-grpc-${lib})
+    add_test(NAME http1-server-${backend} COMMAND test-http1-server-${backend})
+    set_tests_properties(http1-server-${backend} PROPERTIES TIMEOUT 120)
 
     add_executable(test-trace-${backend} t/trace.c
       t/loop-backend-${backend}.c

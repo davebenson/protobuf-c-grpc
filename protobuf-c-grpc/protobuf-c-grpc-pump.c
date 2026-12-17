@@ -39,7 +39,14 @@ pump_timer_cb(void *data)
 {
 	ConnPump *p = data;
 	protobuf_c_grpc__pump_mark(p);
-	if (!p->closing && protobuf_c_grpc_conn_handle_expiry(p->conn) < 0)
+	if (p->closing)
+		return;
+	if (p->gw != NULL) {
+		if (protobuf_c_grpc__gateway_handle_expiry(p->gw) < 0)
+			protobuf_c_grpc__pump_close(p);
+		return;
+	}
+	if (protobuf_c_grpc_conn_handle_expiry(p->conn) < 0)
 		protobuf_c_grpc__pump_close(p);
 }
 
@@ -81,7 +88,7 @@ pump_tls_ready(ConnPump *p)
 		return 0;
 	if (!p->alpn_checked) {
 		const char *alpn = p->tls->vtable->alpn(p->tls);
-		if (alpn == NULL || strcmp(alpn, "h2") != 0) {
+		if (!p->http1 && (alpn == NULL || strcmp(alpn, "h2") != 0)) {
 			protobuf_c_grpc__pump_close(p);	/* gRPC needs HTTP/2 */
 			return 0;
 		}
@@ -95,12 +102,66 @@ pump_tls_ready(ConnPump *p)
 	return 1;
 }
 
+/* A server that speaks HTTP/1.1 too tells them apart by how the connection begins:
+ * HTTP/2's preface is "PRI * HTTP/2.0", and no HTTP/1.1 method is PRI. Returns 1 when
+ * it is known (and `p->gw` is set if it is HTTP/1.1), 0 for more bytes, -1 to close. */
+static int
+pump_decide(ConnPump *p, const uint8_t **bytes, size_t *len)
+{
+	static const uint8_t pri[3] = { 'P', 'R', 'I' };
+
+	while (*len > 0 && p->n_sniff < 3) {
+		p->sniff[p->n_sniff++] = **bytes;
+		(*bytes)++;
+		(*len)--;
+		if (p->sniff[p->n_sniff - 1] != pri[p->n_sniff - 1])
+			break;
+	}
+	if (p->n_sniff == 3 && memcmp(p->sniff, pri, 3) == 0) {
+		p->decided = true;		/* HTTP/2: what was held is its beginning */
+	} else if (p->n_sniff > 0 && p->sniff[p->n_sniff - 1] != pri[p->n_sniff - 1]) {
+		p->gw = protobuf_c_grpc__gateway_new(p);
+		if (p->gw == NULL)
+			return -1;
+		p->decided = true;
+	} else {
+		return 0;
+	}
+	return 1;
+}
+
 static int
 pump_conn_read(ConnPump *p, const uint8_t *bytes, size_t len)
 {
 	if (len > 0)
 		p->established = true;
+	if (p->http1 && !p->decided) {
+		int d = pump_decide(p, &bytes, &len);
+
+		if (d <= 0)
+			return d;
+		if (p->gw != NULL) {
+			if (protobuf_c_grpc__gateway_read(p->gw, p->sniff, p->n_sniff) < 0)
+				return -1;
+		} else if (protobuf_c_grpc_conn_read(p->conn, p->sniff, p->n_sniff) < 0) {
+			return -1;
+		}
+	}
+	if (p->gw != NULL)
+		return protobuf_c_grpc__gateway_read(p->gw, bytes, len);
 	return protobuf_c_grpc_conn_read(p->conn, bytes, len);
+}
+
+/* What there is to send to the peer: the connection's, or the gateway's. */
+static ssize_t
+pump_produce(ConnPump *p, uint8_t *buf, size_t len)
+{
+	/* the server's HTTP/2 SETTINGS wait until it is known that the peer speaks HTTP/2 */
+	if (p->http1 && !p->decided)
+		return 0;
+	if (p->gw != NULL)
+		return protobuf_c_grpc__gateway_write(p->gw, buf, len);
+	return protobuf_c_grpc_conn_write(p->conn, buf, len);
 }
 
 static void
@@ -176,7 +237,7 @@ protobuf_c_grpc__pump_flush(ConnPump *p)
 	if (p->closing)
 		return;
 	if (p->tls == NULL) {
-		while ((n = protobuf_c_grpc_conn_write(p->conn, buf, sizeof buf)) > 0)
+		while ((n = pump_produce(p, buf, sizeof buf)) > 0)
 			if (io->stream_write(io, p->stream, buf, (size_t) n) != 0) {
 				protobuf_c_grpc__pump_close(p);
 				return;
@@ -187,7 +248,7 @@ protobuf_c_grpc__pump_flush(ConnPump *p)
 		}
 	} else {
 		if (pump_tls_ready(p)) {
-			while ((n = protobuf_c_grpc_conn_write(p->conn, buf, sizeof buf)) > 0)
+			while ((n = pump_produce(p, buf, sizeof buf)) > 0)
 				if (p->tls->vtable->write_plaintext(p->tls, buf,
 								    (size_t) n) < 0) {
 					pump_tls_failed(p);
@@ -207,7 +268,8 @@ protobuf_c_grpc__pump_flush(ConnPump *p)
 				return;
 			}
 	}
-	t = protobuf_c_grpc_conn_get_timeout_ns(p->conn);
+	t = p->gw != NULL ? protobuf_c_grpc__gateway_get_timeout_ns(p->gw)
+			  : protobuf_c_grpc_conn_get_timeout_ns(p->conn);
 	if (t < 0)
 		io->timer_stop(io, p->timer);
 	else
@@ -231,6 +293,8 @@ pump_closed(void *data)
 	/* off the list for good: freeing the connection may still wake it */
 	protobuf_c_grpc__pump_unmark(p);
 	p->dirty_list = NULL;
+	if (p->gw != NULL)
+		protobuf_c_grpc__gateway_free(p->gw);	/* its calls, which go through p->conn */
 	protobuf_c_grpc_conn_free(p->conn);	/* completes unfinished calls */
 	free(p);
 	if (on_closed != NULL)

@@ -234,6 +234,31 @@ loop. With the `thread_safe` option, a client's calls may be made, and a
 server's responses given, from any thread. See [THREADS.md](THREADS.md), which
 also shows how to run gRPC in a background thread.
 
+## HTTP/1.1 and JSON
+
+A server can also answer plain HTTP/1.1, on the same port as gRPC, to call a unary method from `curl`,
+a script or a browser:
+
+    o.http1 = true;            /* of ProtobufCGrpcServerOptions */
+
+    curl -d '{"name":"ann"}' -H 'Content-Type: application/json' \
+         http://localhost:50051/example.Greeter/SayHello
+
+It is `POST <path>/<Method>`, where the path is the service's (`/example.Greeter`, or what
+`ProtobufCGrpcServiceOptions::path` gave to `protobuf_c_grpc_server_add_service()`). The body
+is JSON (the canonical mapping) or protobuf (`application/x-protobuf`), by `Content-Type`; the
+answer is in the same, unless `Accept` asks for the other. Errors are
+`{"code": "not_found", "message": "..."}`, with the HTTP statuses and code names of
+[Connect](https://connectrpc.com/docs/protocol/). `grpc-timeout` or `connect-timeout-ms` sets the
+deadline, and the other headers are the call's metadata.
+
+It is not a second implementation of calls: each request is made a call of an in-memory client
+connection whose other end is the server's own, so authentication, validators, observers,
+deadlines and the handler's view of the call (peer, headers) are the same as for gRPC. Streaming methods are
+answered with 501, bodies are not compressed, and the connection is off by default because it
+is a second front door with a parser of its own (strict: CRLF only, no folded headers, one
+framing, sizes limited, one request at a time).
+
 ## Server reflection
 
 So that tools such as `grpcurl` can call a server without its `.proto` files:

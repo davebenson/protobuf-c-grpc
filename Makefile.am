@@ -72,7 +72,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
 	t/threads.c t/threads-server.c t/idmap.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/auth.c t/stats.c t/prometheus.c t/otlp.c t/log.c t/trace.c t/validator.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
-	t/protovalidate/checker.proto t/protovalidate/grpc-test.c \
+	t/protovalidate/checker.proto t/protovalidate/grpc-test.c t/http1-server.c \
 	examples/greeter.proto examples/libuv-server.c \
 	examples/libuv-client.c examples/cloud-auth-client.c examples/smoke-test.sh examples/background-rpc.c \
 	stress/stress.proto stress/driver.cc stress/common.c stress/common.h \
@@ -102,6 +102,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-stats.c \
 	protobuf-c-grpc/protobuf-c-grpc-observers.c \
 	protobuf-c-grpc/protobuf-c-grpc-validator.c \
+	protobuf-c-grpc/protobuf-c-grpc-gateway.c \
 	protobuf-c-grpc/protobuf-c-grpc-log.c \
 	protobuf-c-grpc/protobuf-c-grpc-error.c \
 	protobuf-c-grpc/protobuf-c-grpc-unix.c \
@@ -836,6 +837,15 @@ BUILT_SOURCES += t/protovalidate/checker.stamp
 CLEANFILES += t/protovalidate/checker.stamp t/protovalidate/checker.pb-c.c t/protovalidate/checker.pb-c.h t/protovalidate/checker.svc.pb-c.c t/protovalidate/checker.svc.pb-c.h t/protovalidate/checker.protovalidate.pb-c.c t/protovalidate/checker.protovalidate.pb-c.h
 t/protovalidate/checker.stamp: t/protovalidate/checker.proto $(PROTOC_GEN_C_SVC_DEP)
 	$(AM_V_GEN)$(MKDIR_P) t/protovalidate && $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) --plugin=protoc-gen-c-svc=$(PROTOC_GEN_C_SVC) --plugin=protoc-gen-c-protovalidate=$(PV_PLUGIN) -I$(top_srcdir)/t/protovalidate -I$(PV_PROTODIR) --c_out=t/protovalidate --c-svc_out=t/protovalidate --c-protovalidate_out=t/protovalidate checker.proto && touch $@
+endif
+# the HTTP/1.1 front of a server
+if BUILD_POLL_TESTS
+check_PROGRAMS += t/test-http1-server-poll
+TESTS += t/test-http1-server-poll
+t_test_http1_server_poll_SOURCES = t/http1-server.c t/loop-backend-poll.c
+nodist_t_test_http1_server_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_http1_server_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_http1_server_poll_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 endif
 # Prometheus plugin and its endpoint
 if BUILD_UV_TESTS

@@ -503,6 +503,7 @@ server_accepted(void *data, void *stream)
 	server->conns = p;
 	server->n_conns++;
 	p->dirty_list = &server->dirty;
+	p->http1 = server->http1;
 	protobuf_c_grpc__conn_set_wake(conn, server_conn_wake, p);
 	protobuf_c_grpc__pump_mark(p);		/* our SETTINGS */
 	protobuf_c_grpc__conn_opened(conn);
@@ -566,6 +567,7 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	server->obs.release_tracer = o.release_tracer;
 	server->obs.tracer_data = o.tracer_data;
 	server->vfactory = o.validator_factory;
+	server->http1 = o.http1;
 	for (i = 0; i < o.n_services; i++) {
 		if (protobuf_c_grpc_server_add_service(server, o.services[i], NULL) != 0) {
 			protobuf_c_grpc__server_free_registry(server);

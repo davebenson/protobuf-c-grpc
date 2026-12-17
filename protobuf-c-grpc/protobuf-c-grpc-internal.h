@@ -32,6 +32,7 @@ protobuf_c_grpc__copy_options(void *dst, size_t dst_size, const void *src,
 				       (src)->struct_size)
 
 /* The identity of the TLS peer, once the handshake is done (NULL: none). */
+void protobuf_c_grpc__conn_set_loopback(ProtobufCGrpcConn *conn);
 void protobuf_c_grpc__conn_set_peer(ProtobufCGrpcConn *conn, const char *peer);
 /* Where a server connection came from (NULL or len 0: not known); copied. */
 void protobuf_c_grpc__conn_set_remote(ProtobufCGrpcConn *conn, const struct sockaddr_storage *addr,
@@ -95,6 +96,7 @@ const ProtobufCGrpc__Failure *protobuf_c_grpc__client_last_failure(
  * clients. ---- */
 
 typedef struct ConnPump ConnPump;
+typedef struct Gateway Gateway;
 
 struct ConnPump {
 	ProtobufCGrpcIoSystem *io;
@@ -106,6 +108,14 @@ struct ConnPump {
 	bool closing;
 	bool alpn_checked;
 	bool established;		/* application bytes were received */
+	/* A server that answers HTTP/1.1 as well: the first bytes tell which this
+	 * connection speaks. `gw` is the HTTP/1.1 side (then `conn` is only the
+	 * server end of its loopback). */
+	bool http1;			/* the server allows it */
+	bool decided;			/* HTTP/2 or HTTP/1.1 is known */
+	uint8_t sniff[3];
+	unsigned n_sniff;
+	Gateway *gw;
 	/* The stream is closed: on_closing is called before the connection is
 	 * freed (so the owner can stop using it), and on_closed after
 	 * everything has been freed. */
@@ -118,6 +128,19 @@ struct ConnPump {
 	ConnPump **dirty_list;
 	ConnPump *dirty_next, **dirty_pprev;
 };
+
+/* The HTTP/1.1 gateway of a connection (protobuf-c-grpc-gateway.c). It makes each request
+ * a call of a client connection of its own, whose other end is the server connection of
+ * the pump: so what a call does in the server is the same for either protocol. */
+Gateway *protobuf_c_grpc__gateway_new(ConnPump *pump);
+void protobuf_c_grpc__gateway_free(Gateway *g);
+/* bytes of the HTTP/1.1 peer: -1 if the connection is to be closed */
+int protobuf_c_grpc__gateway_read(Gateway *g, const uint8_t *bytes, size_t len);
+/* like protobuf_c_grpc_conn_write(): what to send to the peer; -1: close */
+ssize_t protobuf_c_grpc__gateway_write(Gateway *g, uint8_t *buf, size_t len);
+/* like protobuf_c_grpc_conn_get_timeout_ns() and _handle_expiry() */
+int64_t protobuf_c_grpc__gateway_get_timeout_ns(Gateway *g);
+int protobuf_c_grpc__gateway_handle_expiry(Gateway *g);
 
 /* Put the pump on its owner's list of pumps to flush, if it has one. */
 void protobuf_c_grpc__pump_mark(ConnPump *pump);
@@ -252,6 +275,7 @@ struct ProtobufCGrpcServer {
 	size_t n_listeners;
 	void *hook;
 	bool shutting_down;
+	bool http1;			/* the options' */
 	ServerShared *shared;		/* thread_safe servers only */
 
 	/* optional authenticator; the lower case names of the headers it wants

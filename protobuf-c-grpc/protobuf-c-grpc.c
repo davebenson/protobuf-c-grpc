@@ -38,6 +38,8 @@ typedef struct {
 } PeerAddress;
 
 struct ProtobufCGrpcConn {
+	bool loopback;			/* server end of an HTTP/1.1 gateway's loopback: its calls name
+					 * their service by the descriptor, whatever its path is */
 	nghttp2_conn *ng;
 	bool is_server;
 	ProtobufCGrpcServer *server;
@@ -2699,7 +2701,9 @@ server_on_headers_end(Call *c, bool fin)
 	for (i = 0; srv != NULL && i < srv->n_services; i++) {
 		const ProtobufCSvcDescriptor *d = srv->services[i]->descriptor;
 		const char *sp = srv->service_paths[i];
-		if (strlen(sp) != (size_t) (slash - p) || strncmp(sp, p, (size_t) (slash - p)) != 0)
+		if ((strlen(sp) != (size_t) (slash - p) || strncmp(sp, p, (size_t) (slash - p)) != 0) &&
+		    !(c->conn->loopback && strlen(d->name) == (size_t) (slash - p) - 1 &&
+		      strncmp(d->name, p + 1, (size_t) (slash - p) - 1) == 0))
 			continue;
 		for (j = 0; j < d->n_methods; j++) {
 			if (d->methods[j].name != NULL &&
@@ -4820,6 +4824,12 @@ format_peer_address(PeerAddress *p)
 		else
 			snprintf(p->text, sizeof p->text, "%s:%s", host, port);
 	}
+}
+
+void
+protobuf_c_grpc__conn_set_loopback(ProtobufCGrpcConn *conn)
+{
+	conn->loopback = true;
 }
 
 void
