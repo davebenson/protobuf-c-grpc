@@ -44,6 +44,8 @@ protobuf_c_grpc__subchannel_flush(Subchannel *s)
 		next = p->next;
 		protobuf_c_grpc__pump_flush(p);
 	}
+	if (s->pump != NULL && s->retired && protobuf_c_grpc__conn_is_idle(s->conn))
+		protobuf_c_grpc__pump_close(s->pump);	/* its calls are done */
 	if (s->pump != NULL)		/* its timer sees to the calls too */
 		protobuf_c_grpc__pump_flush(s->pump);
 	else if (s->conn != NULL)	/* still connecting */
@@ -136,7 +138,7 @@ subchannel_attempt_failed(Subchannel *s)
 	if (conn != NULL)
 		protobuf_c_grpc__failure_copy(&s->last_failure,
 					       protobuf_c_grpc__conn_failure(conn));
-	if (!SHUTTING_DOWN(s) && OBS_WANTS(s->env->obs, PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED)) {
+	if (!SHUTTING_DOWN(s) && !s->retired && OBS_WANTS(s->env->obs, PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED)) {
 		ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED,
 						   PROTOBUF_C_GRPC_LOG_WARN);
 
@@ -145,7 +147,7 @@ subchannel_attempt_failed(Subchannel *s)
 		protobuf_c_grpc__obs_emit(s->env->obs, &ev, NULL);
 	}
 	s->conn = NULL;
-	if (!SHUTTING_DOWN(s))
+	if (!SHUTTING_DOWN(s) && !s->retired)
 		subchannel_enter_backoff(s);
 	else
 		s->state = SUBCHANNEL_IDLE;
@@ -255,7 +257,8 @@ subchannel_connected(void *arg, void *stream, int error)
 		return;
 	}
 	if (s->env->sts != NULL) {
-		tls = s->env->sts->new_client(s->env->sts, s->env->server_name);
+		tls = s->env->sts->new_client(s->env->sts, s->server_name != NULL ? s->server_name
+								    : s->env->server_name);
 		if (tls == NULL) {
 			io->stream_close(io, stream);
 			subchannel_attempt_failed(s);
@@ -307,7 +310,7 @@ subchannel_start_connect(Subchannel *s)
 ProtobufCGrpcConn *
 protobuf_c_grpc__subchannel_acquire(Subchannel *s)
 {
-	if (SHUTTING_DOWN(s))
+	if (SHUTTING_DOWN(s) || s->retired)
 		return NULL;
 	switch (s->state) {
 	case SUBCHANNEL_CONNECTING:
@@ -350,4 +353,34 @@ protobuf_c_grpc__subchannel_shutdown(Subchannel *s)
 		protobuf_c_grpc__pump_close(s->pump);
 	else if (s->conn != NULL)
 		subchannel_attempt_failed(s);	/* queued calls, never connected */
+}
+
+void
+protobuf_c_grpc__subchannel_retire(Subchannel *s)
+{
+	ProtobufCGrpcIoSystem *io = s->env->io;
+
+	if (s->retired)
+		return;
+	s->retired = true;
+	if (s->backoff_timer != NULL)
+		io->timer_stop(io, s->backoff_timer);
+	if (s->pump == NULL && s->conn != NULL && s->connect_handle != NULL) {
+		/* an attempt that nobody wants any more: the calls queued on it fail */
+		io->cancel_connect(io, s->connect_handle);
+		s->connect_handle = NULL;
+		if (s->connect_timer != NULL)
+			io->timer_stop(io, s->connect_timer);
+		subchannel_attempt_failed(s);
+	}
+	if (s->pump != NULL && protobuf_c_grpc__conn_is_idle(s->conn))
+		protobuf_c_grpc__pump_close(s->pump);
+	s->state = SUBCHANNEL_IDLE;
+}
+
+bool
+protobuf_c_grpc__subchannel_gone(const Subchannel *s)
+{
+	return s->retired && s->pump == NULL && s->conn == NULL && s->draining == NULL &&
+	       !protobuf_c_grpc__subchannel_busy(s);
 }

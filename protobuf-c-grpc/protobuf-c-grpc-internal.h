@@ -473,6 +473,7 @@ void protobuf_c_grpc__refuse_requests(ProtobufCPushStream *requests);
 
 /* Deadlines (and cancellations) of calls on a connection that has no stream
  * under it yet: ns until the next, or -1; and act on those that are due. */
+bool protobuf_c_grpc__conn_is_idle(const ProtobufCGrpcConn *conn);
 int64_t protobuf_c_grpc__conn_calls_timeout_ns(const ProtobufCGrpcConn *conn);
 void protobuf_c_grpc__conn_expire_calls(ProtobufCGrpcConn *conn);
 

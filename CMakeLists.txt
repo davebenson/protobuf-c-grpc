@@ -526,6 +526,20 @@ if(PROTOVALIDATE_FOUND)
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-protovalidate)
 endif()
+option(WITH_LB "Build the client-side load balancer" ON)
+if(WITH_LB)
+  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c)
+  target_include_directories(protobuf-c-grpc-lb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc)
+  target_link_libraries(protobuf-c-grpc-lb PUBLIC protobuf-c-grpc)
+  target_compile_options(protobuf-c-grpc-lb PRIVATE -Wall -Wextra)
+  set_target_properties(protobuf-c-grpc-lb PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+  install(TARGETS protobuf-c-grpc-lb ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES protobuf-c-grpc/protobuf-c-grpc-lb.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+  grpc_pc(protobuf-c-grpc-lb)
+endif()
 if(ZSTD_FOUND)
   add_library(protobuf-c-grpc-zstd zstd/protobuf-c-grpc-zstd.c)
   target_include_directories(protobuf-c-grpc-zstd PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1212,6 +1226,19 @@ if(BUILD_TESTS)
       add_test(NAME cancel-${backend}
         COMMAND test-cancel-${backend})
       set_tests_properties(cancel-${backend} PROPERTIES TIMEOUT 60)
+
+      if(WITH_LB AND backend STREQUAL "poll")
+        add_executable(test-lb-${backend} t/lb.c
+          t/loop-backend-${backend}.c
+          ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+        target_include_directories(test-lb-${backend} PRIVATE
+          ${CMAKE_CURRENT_SOURCE_DIR}/t
+          ${CMAKE_CURRENT_BINARY_DIR}/examples)
+        target_link_libraries(test-lb-${backend}
+          protobuf-c-grpc-lb protobuf-c-grpc-${lib})
+        add_test(NAME lb-${backend} COMMAND test-lb-${backend})
+        set_tests_properties(lb-${backend} PROPERTIES TIMEOUT 60)
+      endif()
 
       add_executable(test-keepalive-${backend} t/keepalive.c
         t/loop-backend-${backend}.c

@@ -4903,6 +4903,13 @@ protobuf_c_grpc_conn_handle_expiry(ProtobufCGrpcConn *conn)
 	return rv;
 }
 
+/* No call is under way on the connection. */
+bool
+protobuf_c_grpc__conn_is_idle(const ProtobufCGrpcConn *conn)
+{
+	return conn != NULL && conn->idle_since_ns != 0;
+}
+
 int64_t
 protobuf_c_grpc__conn_calls_timeout_ns(const ProtobufCGrpcConn *conn)
 {

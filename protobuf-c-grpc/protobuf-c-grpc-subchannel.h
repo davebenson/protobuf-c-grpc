@@ -41,6 +41,8 @@ typedef struct Subchannel {
 	SubchannelEnv *env;
 	char *host;				/* owned */
 	unsigned port;
+	const char *server_name;		/* of the TLS session, if not the client's: the owner's */
+	bool retired;				/* no more calls: it closes when its calls are done */
 	SubchannelState state;
 	ProtobufCGrpcConn *conn;		/* while CONNECTING or READY */
 	ConnPump *pump;
@@ -75,7 +77,52 @@ bool protobuf_c_grpc__subchannel_busy(const Subchannel *s);
 /* The client is freed: the timers and the host. */
 void protobuf_c_grpc__subchannel_release(Subchannel *s);
 
+/* No more calls are to be given to it: an attempt is ended, and the connection is closed as soon as no call is on it
+ * (the loop's next iteration sees to that). */
+void protobuf_c_grpc__subchannel_retire(Subchannel *s);
+
+/* Retired, and nothing of it is left: it may be freed (after protobuf_c_grpc__subchannel_release()). */
+bool protobuf_c_grpc__subchannel_gone(const Subchannel *s);
+
 /* Why the last attempt failed, or NULL. */
 const ProtobufCGrpc__Failure *protobuf_c_grpc__subchannel_last_failure(const Subchannel *s);
+
+
+/*
+ * What gives the calls of a client their connections. A client has its own subchannel, and so is its own
+ * provider; a load balancer (lb/) makes the client with one of its own, which holds the subchannels of
+ * several addresses. The functions are called on the loop thread.
+ */
+typedef struct ClientProvider {
+	void *self;
+	/* the connection for a new call, which may still be connecting; NULL if there is none now */
+	ProtobufCGrpcConn *(*acquire)(void *self);
+	/* once an iteration of the loop */
+	void (*flush)(void *self);
+	/* the client is freed: stop connecting, close the connections (their calls complete) */
+	void (*shutdown)(void *self);
+	/* is something still closing or connecting? */
+	bool (*busy)(const void *self);
+	/* why the last attempt failed, or NULL */
+	const ProtobufCGrpc__Failure *(*last_failure)(const void *self);
+	/* the client is gone: free `self` */
+	void (*destroy)(void *self);
+} ClientProvider;
+
+/*
+ * A client whose connections come from `provider` (copied; owned by the client from now on, if this succeeds).
+ * The options are those of protobuf_c_grpc_client_new(), with these differences: `host` and `port` do not name a
+ * server to connect to, but only what the client says of itself (`:authority` and the name of the TLS session,
+ * unless `authority` and `server_name` are given); `target` is how it says what it calls (the `grpc.target`
+ * label: "dns:///host:port" if NULL). `*env` is what the provider's subchannels share, valid as long as the client.
+ * NULL on failure, and then nothing was taken.
+ */
+ProtobufCGrpcClient *protobuf_c_grpc__client_new_with_provider(const ProtobufCGrpcClientOptions *options,
+							       const char *target,
+							       const ClientProvider *provider,
+							       SubchannelEnv **env);
+
+/* The provider of a client (to tell which kind it is, and to reach its `self`). */
+const ClientProvider *protobuf_c_grpc__client_provider(const ProtobufCGrpcClient *client);
 
 #endif

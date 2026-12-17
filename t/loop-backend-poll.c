@@ -43,6 +43,12 @@ test_loop_run(TestLoop *l)
 	protobuf_c_grpc_poll_loop_run(l->loop);
 }
 
+void
+test_loop_stop(TestLoop *l)
+{
+	protobuf_c_grpc_poll_loop_stop(l->loop);
+}
+
 int
 test_loop_close(TestLoop *l)
 {

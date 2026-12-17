@@ -1,0 +1,169 @@
+/*
+ * Client-side load balancing: a client that connects to several servers, the addresses of which a *resolver*
+ * says (and tells again, when they change), and gives each call to the connection that a *policy* picks.
+ * Link protobuf-c-grpc-lb. A program that has a load balancer of its own (a proxy, a service mesh, DNS
+ * that does the rounding) uses protobuf_c_grpc_client_new() and none of this.
+ *
+ *     ProtobufCGrpcLbAddress addrs[] = { { "10.0.0.1", 50051 }, { "10.0.0.2", 50051 } };
+ *     ProtobufCGrpcLbResolver *r = protobuf_c_grpc_lb_resolver_static_new(addrs, 2);
+ *
+ *     ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+ *     co.host = "greeter.example.com";                  // what the client calls itself: see below
+ *     co.io = io;
+ *     ProtobufCGrpcLbOptions lo = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
+ *     lo.client = &co;
+ *     lo.resolver = r;
+ *     ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lo);
+ *     ... protobuf_c_grpc_client_get_service(client, ...) as for any client ...
+ *
+ * It is the client of protobuf-c-grpc.h, with its services, callers, statistics and observers: only where its
+ * calls go is different. Each address has a *subchannel*: a connection that is made when a call needs it, and made
+ * again, after a backoff, when it fails. When the resolver tells of new addresses, what the old and the new have
+ * in common is left as it is: an address that is in both (the same host, port and TLS name) keeps its
+ * connection, whatever else changed; one that is no longer there gets no more calls, and its connection is closed
+ * when its calls are done; a new one is connected when a policy asks for it.
+ *
+ * Everything is on the loop thread (of the client's I/O system): resolvers tell it from there.
+ */
+#ifndef PROTOBUF_C_GRPC_LB_H
+#define PROTOBUF_C_GRPC_LB_H
+
+#include <stddef.h>
+
+#include <protobuf-c-grpc/protobuf-c-grpc.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Where a server is. */
+typedef struct ProtobufCGrpcLbAddress {
+	/** What the I/O system connects to: an IP address (the usual), or a name that it resolves. Copied. */
+	const char *host;
+	unsigned port;
+	/** The name that the server's certificate is checked against: NULL is that of the client's options
+	 *  (`server_name`, else the `host` of the client's options). An address with another name is another
+	 *  address: it does not keep the connection of the one that has the same host and port. Copied. */
+	const char *server_name;
+	/** For policies that use it (none yet): 0 is 1. Changing it does not reconnect. */
+	unsigned weight;
+} ProtobufCGrpcLbAddress;
+
+/* ------------------------------------------------------------------ */
+/* Resolvers */
+
+/** What a resolver tells of the addresses; the client gives it to `start`. */
+typedef struct ProtobufCGrpcLbWatcher ProtobufCGrpcLbWatcher;
+
+/**
+ * These are *all* the addresses now, whatever the last list was (order counts: policies take the first as the
+ * best). The client sees what changed: do not tell the changes. No addresses is a list too: the calls fail
+ * (UNAVAILABLE) until there are some. Copies the list. Only on the loop thread.
+ */
+void protobuf_c_grpc_lb_watcher_update(ProtobufCGrpcLbWatcher *watcher,
+				       const ProtobufCGrpcLbAddress *addresses, size_t n);
+
+/** The resolver could not find out. The addresses that there were stay in use. (Kept for the
+ *  failure messages of calls that have no address.) */
+void protobuf_c_grpc_lb_watcher_error(ProtobufCGrpcLbWatcher *watcher, ProtobufCErrorCode code,
+				      const char *message);
+
+typedef struct ProtobufCGrpcLbResolver ProtobufCGrpcLbResolver;
+
+struct ProtobufCGrpcLbResolver {
+	/** How the client says what it calls, in the label `grpc.target` of its metrics ("static:10.0.0.1:50051"):
+	 *  optional, and "lb:" if NULL. */
+	const char *target;
+	/**
+	 * Begin telling `watcher` the addresses, now (before it returns, if you can) and whenever they change, until
+	 * `destroy`. `io` is the client's: for timers. Returns 0, or -1.
+	 */
+	int (*start)(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io,
+		     ProtobufCGrpcLbWatcher *watcher);
+	/** Optional: find out again now, as a connection has failed. */
+	void (*resolve_now)(ProtobufCGrpcLbResolver *self);
+	/** Stop and free: `watcher` is not to be used after this. */
+	void (*destroy)(ProtobufCGrpcLbResolver *self);
+};
+
+/** The addresses of a list that does not change by itself (copied); NULL if out of memory. The client frees it:
+ *  do not use it after the client is freed. */
+ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_new(const ProtobufCGrpcLbAddress *addresses, size_t n);
+
+/** Change what a static resolver says, as a program that has its own source of addresses (a service
+ *  registry's callbacks, say) does; on the loop thread, once the resolver is in use. 0, or -1 if out of memory
+ *  (the old list stays). */
+int protobuf_c_grpc_lb_resolver_static_set(ProtobufCGrpcLbResolver *resolver,
+					   const ProtobufCGrpcLbAddress *addresses, size_t n);
+
+/* ------------------------------------------------------------------ */
+/* Policies */
+
+typedef enum {
+	PROTOBUF_C_GRPC_LB_IDLE,	/**< not connected, and not trying */
+	PROTOBUF_C_GRPC_LB_CONNECTING,
+	PROTOBUF_C_GRPC_LB_READY,
+	PROTOBUF_C_GRPC_LB_BACKOFF	/**< the last attempt failed: waiting to try again */
+} ProtobufCGrpcLbState;
+
+/** The connection of an address, as a policy sees it. */
+typedef struct ProtobufCGrpcLbSubchannel ProtobufCGrpcLbSubchannel;
+
+ProtobufCGrpcLbState protobuf_c_grpc_lb_subchannel_state(const ProtobufCGrpcLbSubchannel *subchannel);
+const ProtobufCGrpcLbAddress *protobuf_c_grpc_lb_subchannel_address(const ProtobufCGrpcLbSubchannel *subchannel);
+
+typedef struct ProtobufCGrpcLbPolicy ProtobufCGrpcLbPolicy;
+
+/** Chooses where a call goes. */
+struct ProtobufCGrpcLbPolicy {
+	const char *name;
+	/** The subchannels that there are now, in the order that the resolver gave them (the array stays valid
+	 *  until the next call of this). Those that were there before are the same objects. */
+	void (*update)(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *const *subchannels, size_t n);
+	/** The subchannel for a new call, or NULL if there is none now (the call fails). A subchannel that is
+	 *  idle is connected by being picked; a call given to one that is connecting waits for it. */
+	ProtobufCGrpcLbSubchannel *(*pick)(ProtobufCGrpcLbPolicy *self);
+	void (*destroy)(ProtobufCGrpcLbPolicy *self);
+};
+
+/** gRPC's `pick_first`: the first address that is not backing off, kept until it fails. NULL if out of memory. */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_pick_first_new(void);
+
+/* ------------------------------------------------------------------ */
+/* The client */
+
+typedef struct ProtobufCGrpcLbOptions {
+	/** sizeof(ProtobufCGrpcLbOptions). */
+	size_t struct_size;
+	/**
+	 * Required: the options of the client, with the differences that `host` and `port` do not say where to connect
+	 * (the resolver does): `host` is the name of the service, which is what the client calls itself (its `:authority`,
+	 * the name of the TLS sessions: both can be given with `authority` and `server_name`), and `port` is not used.
+	 */
+	const ProtobufCGrpcClientOptions *client;
+	/** Required. The client owns it from a successful return: it is freed with the client. If the function fails,
+	 *  nothing was taken. */
+	ProtobufCGrpcLbResolver *resolver;
+	/** NULL: pick_first. Owned as the resolver is. */
+	ProtobufCGrpcLbPolicy *policy;
+	/** The label `grpc.target` of the metrics; NULL: the resolver's. */
+	const char *target;
+} ProtobufCGrpcLbOptions;
+
+#define PROTOBUF_C_GRPC_LB_OPTIONS_INIT { sizeof(ProtobufCGrpcLbOptions) }
+
+/** A client that balances; NULL on failure (the resolver could not start, memory, a bad option). Free it with
+ *  protobuf_c_grpc_client_free(). */
+ProtobufCGrpcClient *protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options);
+
+/** The addresses that the client uses now, in order, as its policy has them; and each one's subchannel
+ *  (NULL for a client that does not balance, or an index that is not there). */
+size_t protobuf_c_grpc_lb_client_n_subchannels(const ProtobufCGrpcClient *client);
+const ProtobufCGrpcLbSubchannel *protobuf_c_grpc_lb_client_subchannel(const ProtobufCGrpcClient *client,
+								      size_t index);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PROTOBUF_C_GRPC_LB_H */

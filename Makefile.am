@@ -50,7 +50,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	stress/dotnet/MinClient/MinClient.csproj stress/dotnet/MinClient/Program.cs \
 	METRICS.md THREADS.md TRANSPORTS.md stress/README.md \
 	libprotobuf-c-grpc.pc.in libprotobuf-c-grpc-uv.pc.in \
-	libprotobuf-c-grpc-openssl.pc.in libprotobuf-c-grpc-zlib.pc.in libprotobuf-c-grpc-zstd.pc.in libprotobuf-c-grpc-protovalidate.pc.in libprotobuf-c-grpc-snappy.pc.in protobuf-c-grpc/protobuf-c-grpc-zstd.h protobuf-c-grpc/protobuf-c-grpc-snappy.h protobuf-c-grpc/protobuf-c-grpc-compress.h t/compress.c libprotobuf-c-grpc-uring.pc.in libprotobuf-c-grpc-epoll.pc.in libprotobuf-c-grpc-password.pc.in libprotobuf-c-grpc-oauth.pc.in libprotobuf-c-grpc-http1.pc.in libprotobuf-c-grpc-gcp.pc.in gcp/service-account-key.proto t/gcp.c examples/gcp-service-account.c \
+	libprotobuf-c-grpc-openssl.pc.in libprotobuf-c-grpc-zlib.pc.in libprotobuf-c-grpc-zstd.pc.in libprotobuf-c-grpc-lb.pc.in libprotobuf-c-grpc-protovalidate.pc.in libprotobuf-c-grpc-snappy.pc.in protobuf-c-grpc/protobuf-c-grpc-zstd.h protobuf-c-grpc/protobuf-c-grpc-snappy.h protobuf-c-grpc/protobuf-c-grpc-compress.h t/compress.c libprotobuf-c-grpc-uring.pc.in libprotobuf-c-grpc-epoll.pc.in libprotobuf-c-grpc-password.pc.in libprotobuf-c-grpc-oauth.pc.in libprotobuf-c-grpc-http1.pc.in libprotobuf-c-grpc-gcp.pc.in gcp/service-account-key.proto t/gcp.c examples/gcp-service-account.c \
 	t/registry/registry.c t/registry/parse.c t/registry/descriptors.c t/registry/reflection.c t/registry/descriptor-sets.sh \
 	t/registry/registry.proto t/registry/registry-top.proto t/registry/registry-root.proto t/registry/parse-proto2.proto \
 	t/registry/svc.proto t/registry/greet.proto t/registry/editions.proto t/registry/group.proto \
@@ -332,6 +332,14 @@ libprotobuf_c_grpc_protovalidate_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-protovalidate.h
 pkgconfig_DATA += libprotobuf-c-grpc-protovalidate.pc
 endif
+# the client-side load balancer (no dependencies of its own)
+lib_LTLIBRARIES += libprotobuf-c-grpc-lb.la
+libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c
+libprotobuf_c_grpc_lb_la_CPPFLAGS = $(AM_CPPFLAGS)
+libprotobuf_c_grpc_lb_la_LIBADD = libprotobuf-c-grpc.la
+libprotobuf_c_grpc_lb_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-lb.h
+pkgconfig_DATA += libprotobuf-c-grpc-lb.pc
 if WITH_ZSTD
 lib_LTLIBRARIES += libprotobuf-c-grpc-zstd.la
 libprotobuf_c_grpc_zstd_la_SOURCES = zstd/protobuf-c-grpc-zstd.c

@@ -56,12 +56,11 @@ struct ProtobufCGrpcClient {
 	ProtobufCGrpcConnOptions options;	/* authority/scheme filled in */
 
 	/* the connection: the client's own subchannel, its address, which gives calls their connection;
-	 * `acquire` is what does that, and is the subchannel unless something else (a load balancer)
-	 * has been put in its place */
+	 * `prov` is what does that, and is the subchannel unless something else (a load balancer's
+	 * subchannels) was given when the client was made */
 	Subchannel sub;
 	SubchannelEnv env;
-	ProtobufCGrpcConn *(*acquire)(void *self);
-	void *acquire_self;
+	ClientProvider prov;
 	void *hook;
 	atomic_int_least64_t last_call_id;
 	ProtobufCGrpc__IdMap calls;	/* under way, whatever connection */
@@ -129,12 +128,43 @@ protobuf_c_grpc__client_io(const ProtobufCGrpcClient *client)
 	return client->io;
 }
 
+/* the subchannel of the client, as a provider */
+static ProtobufCGrpcConn *
+default_acquire(void *self)
+{
+	return protobuf_c_grpc__subchannel_acquire(self);
+}
+
+static void
+default_flush(void *self)
+{
+	protobuf_c_grpc__subchannel_flush(self);
+}
+
+static void
+default_shutdown(void *self)
+{
+	protobuf_c_grpc__subchannel_shutdown(self);
+}
+
+static bool
+default_busy(const void *self)
+{
+	return protobuf_c_grpc__subchannel_busy(self);
+}
+
+static const ProtobufCGrpc__Failure *
+default_last_failure(const void *self)
+{
+	return protobuf_c_grpc__subchannel_last_failure(self);
+}
+
 static int client_setup(void *arg);
 static void client_subchannel_changed(void *arg);
-static ProtobufCGrpcConn *client_default_acquire(void *self);
 
-ProtobufCGrpcClient *
-protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
+static ProtobufCGrpcClient *
+client_create(const ProtobufCGrpcClientOptions *options, const char *target, const ClientProvider *provider,
+	      SubchannelEnv **env_out)
 {
 	ProtobufCGrpcClientOptions o;
 	ProtobufCGrpcClient *c;
@@ -169,7 +199,9 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 		/* the target of gRPC's naming: dns:///host:port, or unix:path */
 		const char *unix_path = protobuf_c_grpc_io_unix_path(o.host);
 
-		if (unix_path != NULL)
+		if (target != NULL)
+			snprintf(text, sizeof text, "%s", target);
+		else if (unix_path != NULL)
 			snprintf(text, sizeof text, "unix:%s", unix_path);
 		else if (strchr(o.host, ':') != NULL)	/* an IPv6 literal */
 			snprintf(text, sizeof text, "dns:///[%s]:%u", o.host, o.port);
@@ -284,15 +316,41 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 	c->env.changed = client_subchannel_changed;
 	c->env.owner = c;
 	protobuf_c_grpc__subchannel_init(&c->sub, &c->env, host, o.port);
-	c->acquire = client_default_acquire;
-	c->acquire_self = &c->sub;
+	if (provider != NULL) {
+		c->prov = *provider;
+	} else {
+		c->prov.self = &c->sub;
+		c->prov.acquire = default_acquire;
+		c->prov.flush = default_flush;
+		c->prov.shutdown = default_shutdown;
+		c->prov.busy = default_busy;
+		c->prov.last_failure = default_last_failure;
+	}
+	if (env_out != NULL)
+		*env_out = &c->env;
 	return c;
 }
 
-static ProtobufCGrpcConn *
-client_default_acquire(void *self)
+ProtobufCGrpcClient *
+protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 {
-	return protobuf_c_grpc__subchannel_acquire(self);
+	return client_create(options, NULL, NULL, NULL);
+}
+
+const ClientProvider *
+protobuf_c_grpc__client_provider(const ProtobufCGrpcClient *client)
+{
+	return &client->prov;
+}
+
+ProtobufCGrpcClient *
+protobuf_c_grpc__client_new_with_provider(const ProtobufCGrpcClientOptions *options, const char *target,
+					  const ClientProvider *provider, SubchannelEnv **env)
+{
+	if (provider == NULL || provider->acquire == NULL || provider->flush == NULL ||
+	    provider->shutdown == NULL || provider->busy == NULL || provider->last_failure == NULL)
+		return NULL;
+	return client_create(options, target, provider, env);
 }
 
 /* the hook of the loop is made when first needed (by the first connection attempt) */
@@ -315,7 +373,7 @@ client_hook(void *arg)
 {
 	ProtobufCGrpcClient *c = arg;
 
-	protobuf_c_grpc__subchannel_flush(&c->sub);
+	c->prov.flush(c->prov.self);
 }
 
 static void
@@ -323,7 +381,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 {
 	size_t i;
 
-	if (!c->shutting_down || protobuf_c_grpc__subchannel_busy(&c->sub))
+	if (!c->shutting_down || c->prov.busy(c->prov.self))
 		return;
 	if (c->thread_safe) {
 		size_t pending;
@@ -339,6 +397,8 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 	protobuf_c_grpc__idmap_clear(&c->queued);
 	if (c->hook != NULL)
 		c->io->remove_iteration_hook(c->io, c->hook);
+	if (c->prov.destroy != NULL)
+		c->prov.destroy(c->prov.self);	/* a provider's subchannels and what it is made of */
 	protobuf_c_grpc__subchannel_release(&c->sub);	/* its timers, before the I/O system goes */
 	if (c->io->destroy != NULL)
 		c->io->destroy(c->io);
@@ -372,7 +432,7 @@ client_subchannel_changed(void *arg)
 const ProtobufCGrpc__Failure *
 protobuf_c_grpc__client_last_failure(const ProtobufCGrpcClient *c)
 {
-	return protobuf_c_grpc__subchannel_last_failure(&c->sub);
+	return c->prov.last_failure(c->prov.self);
 }
 
 ProtobufCGrpcConn *
@@ -380,7 +440,7 @@ protobuf_c_grpc__client_acquire_conn(ProtobufCGrpcClient *c)
 {
 	if (c->shutting_down)
 		return NULL;
-	return c->acquire(c->acquire_self);
+	return c->prov.acquire(c->prov.self);
 }
 
 ProtobufCAsyncSvc *
@@ -430,7 +490,7 @@ protobuf_c_grpc_client_free(ProtobufCGrpcClient *c)
 		pthread_mutex_unlock(&c->mu);
 	}
 	c->shutting_down = true;
-	protobuf_c_grpc__subchannel_shutdown(&c->sub);
+	c->prov.shutdown(c->prov.self);
 	client_finalize_if_done(c);
 }
 

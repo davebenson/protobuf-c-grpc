@@ -17,6 +17,8 @@ TestLoop *test_loop_new(void);
 ProtobufCGrpcIoSystem *test_loop_new_io(TestLoop *loop);
 /* Run until nothing is left to wait for. */
 void test_loop_run(TestLoop *loop);
+/* Make test_loop_run() return, though something is left to wait for (the poll backend only). */
+void test_loop_stop(TestLoop *loop);
 /* Free the loop. Returns 0, or nonzero if something was leaked on it. */
 int test_loop_close(TestLoop *loop);
 

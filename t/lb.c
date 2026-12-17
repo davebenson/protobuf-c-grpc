@@ -1,0 +1,184 @@
+/*
+ * The load-balancing client: pick_first over a static resolver whose list changes. Two servers say who they are.
+ * An address that stays in the list keeps its subchannel (and so its connection); one that leaves is closed
+ * when its calls are done; an empty list fails the calls.
+ */
+#include "t/test-assert.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
+#include "greeter.svc.pb-c.h"
+#include "free-port.h"
+#include "loop-backend.h"
+
+static Example__Greeter_AsyncSvc svc_a, svc_b;
+
+static void
+greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+	  Example__HelloReply_AsyncSvcClosure cl, void *d)
+{
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+	(void) req;
+	reply.message = s == &svc_a ? "A" : "B";
+	cl(&reply, NULL, d);
+}
+
+static void
+greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req, ProtobufCPushStream *r)
+{
+	(void) s; (void) req;
+	protobuf_c_push_stream_end(r);
+}
+
+static void
+greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *rq, Example__HelloReply_AsyncSvcClosure cl, void *d)
+{
+	(void) s;
+	protobuf_c_push_stream_discard(rq);
+	cl(NULL, NULL, d);
+}
+
+static TestLoop *the_loop;
+
+typedef struct { char who[8]; int code; } Result;
+
+static void
+on_status(const ProtobufCGrpcCallStatus *st, void *data)
+{
+	((Result *) data)->code = st->code;
+	test_loop_stop(the_loop);	/* the servers keep the loop busy */
+}
+
+static void
+on_reply(const Example__HelloReply *r, const ProtobufCError *error, void *data)
+{
+	(void) error;
+	if (r != NULL && r->message != NULL)
+		snprintf(((Result *) data)->who, 8, "%s", r->message);
+}
+
+static Result
+call(ProtobufCGrpcClient *client, TestLoop *loop)
+{
+	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	ProtobufCGrpcClientCaller caller;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	Result res = { "", -1 };
+
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+	caller.status = on_status;
+	caller.data = &res;
+	req.name = "x";
+	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, &res);
+	test_loop_run(loop);
+	return res;
+}
+
+static ProtobufCGrpcServer *
+start(TestLoop *loop, Example__Greeter_AsyncSvc *svc, unsigned port)
+{
+	ProtobufCAsyncSvc *services[] = { &svc->base };
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcServer *server;
+
+	so.services = services;
+	so.n_services = 1;
+	so.io = test_loop_new_io(loop);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	return server;
+}
+
+int
+main(void)
+{
+	TestLoop *loop = test_loop_new();
+	unsigned pa = test_free_port(), pb;
+	ProtobufCGrpcServer *sa, *sb;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcLbOptions lo = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
+	ProtobufCGrpcLbAddress ab[2], list[2];
+	ProtobufCGrpcLbResolver *res;
+	ProtobufCGrpcClient *client;
+	const ProtobufCGrpcLbSubchannel *a_sub;
+	Result r;
+
+	test_assert(loop != NULL);
+	the_loop = loop;
+	svc_a = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	svc_b = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	sa = start(loop, &svc_a, pa);
+	pb = test_free_port();
+	test_assert(pb != pa);
+	sb = start(loop, &svc_b, pb);
+
+	memset(ab, 0, sizeof ab);
+	ab[0].host = "127.0.0.1"; ab[0].port = pa;
+	ab[1].host = "127.0.0.1"; ab[1].port = pb;
+	res = protobuf_c_grpc_lb_resolver_static_new(ab, 2);
+	test_assert(res != NULL);
+	co.host = "greeter.test";
+	co.server_name = NULL;
+	co.io = test_loop_new_io(loop);
+	lo.client = &co;
+	lo.resolver = res;
+	client = protobuf_c_grpc_lb_client_new(&lo);
+	test_assert(client != NULL);
+	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 2);
+
+	/* the first address is the one that is used */
+	r = call(client, loop);
+	test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
+	a_sub = protobuf_c_grpc_lb_client_subchannel(client, 0);
+	test_assert(protobuf_c_grpc_lb_subchannel_state(a_sub) == PROTOBUF_C_GRPC_LB_READY);
+	test_assert(protobuf_c_grpc_lb_subchannel_address(a_sub)->port == pa);
+	test_assert(protobuf_c_grpc_lb_subchannel_state(protobuf_c_grpc_lb_client_subchannel(client, 1))
+		    == PROTOBUF_C_GRPC_LB_IDLE);
+
+	/* the same addresses in the other order: nothing is reconnected, and the one in use is still used */
+	list[0] = ab[1];
+	list[1] = ab[0];
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 2) == 0);
+	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 2);
+	test_assert(protobuf_c_grpc_lb_client_subchannel(client, 1) == a_sub);
+	r = call(client, loop);
+	test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
+
+	/* a duplicate, and an address written another way, are the same address */
+	list[0] = ab[0];
+	list[1] = ab[0];
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 2) == 0);
+	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 1);
+	test_assert(protobuf_c_grpc_lb_client_subchannel(client, 0) == a_sub);
+
+	/* A leaves the list: its connection goes (nothing is on it), and B takes the calls */
+	list[0] = ab[1];
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 1) == 0);
+	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 1);
+	r = call(client, loop);
+	test_assert(r.code == 0 && strcmp(r.who, "B") == 0);
+
+	/* nothing to call */
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 0) == 0);
+	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 0);
+	r = call(client, loop);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
+
+	/* and A is back, with a new connection */
+	list[0] = ab[0];
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 1) == 0);
+	r = call(client, loop);
+	test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
+
+	protobuf_c_grpc_client_free(client);
+	protobuf_c_grpc_server_free(sa);
+	protobuf_c_grpc_server_free(sb);
+	test_loop_run(loop);
+	test_assert(test_loop_close(loop) == 0);
+	printf("lb (%s): ok\n", test_backend_name());
+	return 0;
+}
