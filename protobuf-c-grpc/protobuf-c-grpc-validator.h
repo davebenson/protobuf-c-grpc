@@ -2,14 +2,15 @@
  * Validators: checks of the messages of a service, made when the service is added
  * to a server or a client, run on each message that goes through.
  *
- * The library knows nothing of what a validator checks. A *factory*, given in the
- * options of a server or a client, is asked once for each method of each service
+ * The library knows nothing of what a validator checks. A *factory* (one, given in the
+ * options of a server or a client: a program that wants several writes one that asks them
+ * all) is asked once for each method of each service
  * that is added (server: protobuf_c_grpc_server_add_service(); client:
  * protobuf_c_grpc_client_get_service()), once for its requests and once for its
  * responses, and answers with a validator for the message type, or NULL for none.
- * What it makes can be built from anything: the code that protoc-gen-c-validate makes
- * from protovalidate's rules (the separate package protobuf-c-protovalidate, which has such a
- * factory), rules read from a file, a table.
+ * What it makes can be built from anything: the code that protoc-gen-c-protovalidate makes
+ * from protovalidate's rules (see protobuf-c-grpc-protovalidate.h), rules read from a file,
+ * a table, code written by hand.
  * A message type with no validator costs a test of a NULL pointer.
  *
  * What is checked is up to the factory, which is told whether it is for a server or a

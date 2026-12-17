@@ -331,15 +331,14 @@ struct ProtobufCGrpcServerOptions {
 	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
 	void *tracer_data;
 	/**
-	 * Factories of validators (protobuf-c-grpc-validator.h), asked for each method
-	 * of each service as it is added: the requests of a method that a validator is
-	 * made for are checked after the caller is authenticated and before the handler
-	 * is called, and one that fails is answered with the validator's status. The
-	 * array is copied; the factories stay yours and must outlive the server. A
-	 * service added before this server was made (`services`) is covered too.
+	 * A factory of validators (protobuf-c-grpc-validator.h), asked for each method of each
+	 * service as it is added: the requests of a method that it makes a validator for are
+	 * checked after the caller is authenticated and before the handler is called, and one
+	 * that fails is answered with the validator's status. NULL: nothing is checked. It stays
+	 * yours and must outlive the server. A service added before this server was made
+	 * (`services`) is covered too.
 	 */
-	ProtobufCGrpcValidatorFactory *const *validator_factories;
-	size_t n_validator_factories;
+	ProtobufCGrpcValidatorFactory *validator_factory;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
@@ -493,15 +492,13 @@ typedef struct ProtobufCGrpcClientOptions {
 	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
 	void *tracer_data;
 	/**
-	 * Factories of validators (protobuf-c-grpc-validator.h), asked for each method of
-	 * each service that protobuf_c_grpc_client_get_service() returns: a request that a
-	 * validator refuses fails the call at once, without being sent (its closure or
-	 * stream gets the validator's status), and a response that one refuses ends the call
-	 * with the validator's status. The array is copied; the factories stay yours and
-	 * must outlive the client.
+	 * A factory of validators (protobuf-c-grpc-validator.h), asked for each method of each
+	 * service that protobuf_c_grpc_client_get_service() returns: a request that a validator
+	 * refuses fails the call at once, without being sent (its closure or stream gets the
+	 * validator's status), and a response that one refuses ends the call with the
+	 * validator's status. NULL: nothing is checked. It stays yours and must outlive the client.
 	 */
-	ProtobufCGrpcValidatorFactory *const *validator_factories;
-	size_t n_validator_factories;
+	ProtobufCGrpcValidatorFactory *validator_factory;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \

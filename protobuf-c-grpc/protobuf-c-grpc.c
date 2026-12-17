@@ -138,9 +138,9 @@ struct Call {
 	/* method being invoked */
 	ProtobufCAsyncSvc *service;	/* server only */
 	const ProtobufCSvcMethodDescriptor *method;
-	ProtobufCGrpcValidator *const *vreq;	/* checks of the messages the call receives (server) or
+	ProtobufCGrpcValidator *vreq;	/* checks of the messages the call receives (server) or
 						 * sends in a stream (client), or NULL */
-	ProtobufCGrpcValidator *const *vresp;	/* checks of the messages it sends (server) or receives (client) */
+	ProtobufCGrpcValidator *vresp;	/* checks of the messages it sends (server) or receives (client) */
 	char *val_msg;			/* why a request failed them (malloc'd) */
 	unsigned method_index;
 	unsigned stream_flags;		/* PROTOBUF_C_METHOD_*_STREAMING */
@@ -4874,8 +4874,7 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 			return -1;
 	ProtobufCGrpcMethodValidators *mv = NULL, **vn;
 
-	if (protobuf_c_grpc__validators_new(server->vfactories, server->n_vfactories, true,
-					    service->descriptor, &mv) != 0)
+	if (protobuf_c_grpc__validators_new(server->vfactory, true, service->descriptor, &mv) != 0)
 		return -1;
 	n = realloc(server->services, (server->n_services + 1) * sizeof(*n));
 	vn = realloc(server->validators, (server->n_services + 1) * sizeof(*vn));

@@ -74,8 +74,7 @@ struct ProtobufCGrpcClient {
 	ProtobufCAsyncSvc **handles;
 	size_t n_handles;
 	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
-	ProtobufCGrpcValidatorFactory **vfactories;	/* the options' (copied) */
-	size_t n_vfactories;
+	ProtobufCGrpcValidatorFactory *vfactory;	/* the options' */
 	bool shutting_down;
 
 	/* thread_safe clients: calls from other threads are posted to the
@@ -217,20 +216,11 @@ protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 			memcpy(c->compressors, o.compressors,
 			       o.n_compressors * sizeof *c->compressors);
 	}
-	if (o.n_validator_factories > 0 && o.validator_factories != NULL) {
-		c->vfactories = malloc(o.n_validator_factories * sizeof *c->vfactories);
-		if (c->vfactories != NULL) {
-			memcpy(c->vfactories, o.validator_factories,
-			       o.n_validator_factories * sizeof *c->vfactories);
-			c->n_vfactories = o.n_validator_factories;
-		}
-	}
+	c->vfactory = o.validator_factory;
 	if (c->host == NULL || c->server_name == NULL || c->scheme == NULL ||
 	    c->authority == NULL || c->user_agent == NULL ||
-	    (o.n_compressors > 0 && c->compressors == NULL) ||
-	    (o.n_validator_factories > 0 && (o.validator_factories == NULL || c->vfactories == NULL))) {
+	    (o.n_compressors > 0 && c->compressors == NULL)) {
 		/* io and secure_transport stay with the caller */
-		free(c->vfactories);
 		free(c->compressors);
 		free(c->user_agent);
 		free(c->host);
@@ -370,7 +360,6 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 		protobuf_c_grpc__client_service_free(c->handles[i]);
 	free(c->handles);
 	protobuf_c_grpc__obs_free(&c->obs);
-	free(c->vfactories);
 	free(c->host);
 	free(c->server_name);
 	free(c->authority);
@@ -636,7 +625,7 @@ protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
 	{
 		ProtobufCGrpcMethodValidators *mv;
 
-		if (protobuf_c_grpc__validators_new(c->vfactories, c->n_vfactories, false, descriptor, &mv) != 0) {
+		if (protobuf_c_grpc__validators_new(c->vfactory, false, descriptor, &mv) != 0) {
 			protobuf_c_grpc__client_service_free(svc);
 			return NULL;
 		}

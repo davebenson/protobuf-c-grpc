@@ -183,24 +183,23 @@ int protobuf_c_grpc__obs_init(ProtobufCGrpcObservers *set, bool is_server,
 			       const char *client_target);
 /* Destroys the observers that were made by obs_init (the updaters). */
 void protobuf_c_grpc__obs_free(ProtobufCGrpcObservers *set);
-/* The validators that a server or client's factories make for the methods of a
- * service (protobuf-c-grpc-validator.h), by method index. A list is NULL-terminated,
- * and NULL for none. */
+/* The validators that a server or client's factory makes for the methods of a
+ * service (protobuf-c-grpc-validator.h), by method index; NULL for none. */
 typedef struct ProtobufCGrpcMethodValidators {
-	ProtobufCGrpcValidator **req, **resp;
+	ProtobufCGrpcValidator *req, *resp;
 } ProtobufCGrpcMethodValidators;
-/* Ask the factories about each method of `service`. *out is NULL if none is
- * validated (also then 0). -1: out of memory. */
-int protobuf_c_grpc__validators_new(ProtobufCGrpcValidatorFactory *const *factories, size_t n,
-				    bool server, const ProtobufCSvcDescriptor *service,
+/* Ask the factory (NULL: there is none) about each method of `service`. *out is NULL
+ * if none is validated (also then 0). -1: out of memory. */
+int protobuf_c_grpc__validators_new(ProtobufCGrpcValidatorFactory *factory, bool server,
+				    const ProtobufCSvcDescriptor *service,
 				    ProtobufCGrpcMethodValidators **out);
 void protobuf_c_grpc__validators_free(ProtobufCGrpcMethodValidators *mv, size_t n_methods);
 /* A client's service handle takes over the validators made for it (NULL: none). */
 void protobuf_c_grpc__client_service_set_validators(ProtobufCAsyncSvc *service,
 						    ProtobufCGrpcMethodValidators *mv);
-/* 0 if `list` (may be NULL) accepts `message`; else -1, with the first failure,
- * its status set. The message in `failure` is for the caller to free. */
-int protobuf_c_grpc__validators_run(ProtobufCGrpcValidator *const *list,
+/* 0 if `validator` (may be NULL) accepts `message`; else -1, with the failure, its
+ * status set. The message in `failure` is for the caller to free. */
+int protobuf_c_grpc__validators_run(ProtobufCGrpcValidator *validator,
 				    const ProtobufCMessage *message,
 				    ProtobufCGrpcValidationFailure *failure);
 
@@ -235,8 +234,7 @@ struct ProtobufCGrpcServer {
 	ProtobufCAsyncSvc **services;
 	size_t n_services;
 	ProtobufCGrpcMethodValidators **validators;	/* by service, as `services`; entries may be NULL */
-	ProtobufCGrpcValidatorFactory **vfactories;	/* the options' (copied) */
-	size_t n_vfactories;
+	ProtobufCGrpcValidatorFactory *vfactory;	/* the options' */
 	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
 
 	/* Set up by protobuf_c_grpc_server_new() when it is given an I/O

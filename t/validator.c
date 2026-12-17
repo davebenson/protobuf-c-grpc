@@ -314,7 +314,6 @@ int
 main(void)
 {
 	ProtobufCAsyncSvc *services[1];
-	ProtobufCGrpcValidatorFactory *factories[1] = { &factory };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	static const char *const refused[] = { "a", "b", "bad", "c", NULL };
@@ -327,8 +326,7 @@ main(void)
 	so.services = services;
 	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
-	so.validator_factories = factories;
-	so.n_validator_factories = 1;
+	so.validator_factory = &factory;
 	{
 		static ProtobufCGrpcObserver *observers[1] = { &observer };
 
