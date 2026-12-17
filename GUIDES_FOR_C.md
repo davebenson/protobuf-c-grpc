@@ -399,6 +399,10 @@ is no status, and the call fails with the code and words alone:
     const ProtobufCGrpcStatus *st = protobuf_c_error_get_detail(error, &protobuf_c_grpc_status_key);
     const Google__Rpc__BadRequest *br = st ? protobuf_c_grpc_status_find_detail_bad_request(st) : NULL;
 
+A validator (protobuf-c-grpc-validator.h) can give a failure a status too, and the protovalidate adapter (`libprotobuf-c-grpc-protovalidate`) does: a request that breaks a rule is answered with
+INVALID_ARGUMENT, the words, and a `BadRequest` with a `FieldViolation` for each rule that was broken (`field` is the
+path of the field, `description` the sentence, `reason` the rule, such as `string.min_len`).
+
 The sync client's errors do not carry details yet.
 
 **To improve**

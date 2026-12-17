@@ -4,6 +4,11 @@
 #include <string.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc-protovalidate.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-features.h"
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+#include "protobuf-c-grpc/protobuf-c-grpc-status.h"
+#include "protobuf-c-grpc/google/rpc/error_details.pb-c.h"
+#endif
 
 #define DEFAULT_MAX_VIOLATIONS 5
 
@@ -13,6 +18,7 @@ typedef struct {
 	size_t n;
 	unsigned where;
 	size_t max_violations;
+	int bad_request;
 } Factory;
 
 typedef struct {
@@ -20,6 +26,7 @@ typedef struct {
 	ProtobufCValidateFn fn;
 	size_t max_violations;
 	ProtobufCErrorCode status;		/* of a message that fails */
+	int bad_request;			/* tell the caller which fields were wrong */
 } Validator;
 
 static int
@@ -77,6 +84,63 @@ failure_text(const ProtobufCValidation *v, size_t max)
 	return out;
 }
 
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+/* The most FieldViolations of a BadRequest, and of bytes of its strings: the header that
+ * carries it is limited (see ProtobufCGrpcValidationFailure::status_details). */
+#define MAX_FIELD_VIOLATIONS 64
+#define MAX_FIELD_VIOLATION_BYTES 3000
+
+/* The base64 of a google.rpc.Status that has the words and a BadRequest with a FieldViolation
+ * for each violation of the report (as many as fit): field = the path of the field, description
+ * = the sentence, reason = the rule that is broken. NULL if there is none or no memory. */
+static char *
+bad_request_status(const ProtobufCValidation *report, ProtobufCErrorCode code, const char *text)
+{
+	size_t n = protobuf_c_validation_n_violations(report), i, bytes = 0, used = 0;
+	Google__Rpc__BadRequest__FieldViolation *fvs;
+	Google__Rpc__BadRequest__FieldViolation **ptrs;
+	Google__Rpc__BadRequest br = GOOGLE__RPC__BAD_REQUEST__INIT;
+	ProtobufCGrpcStatus *st;
+	char *b64 = NULL;
+
+	if (n == 0)
+		return NULL;
+	if (n > MAX_FIELD_VIOLATIONS)
+		n = MAX_FIELD_VIOLATIONS;
+	fvs = calloc(n, sizeof *fvs);
+	ptrs = calloc(n, sizeof *ptrs);
+	if (fvs == NULL || ptrs == NULL)
+		goto done;
+	for (i = 0; i < n; i++) {
+		const ProtobufCViolation *x = protobuf_c_validation_violation(report, i);
+		Google__Rpc__BadRequest__FieldViolation init = GOOGLE__RPC__BAD_REQUEST__FIELD_VIOLATION__INIT;
+		size_t cost = strlen(x->field_path) + strlen(x->message) + strlen(x->rule_id) + 12;
+
+		if (used > 0 && bytes + cost > MAX_FIELD_VIOLATION_BYTES)
+			break;
+		fvs[used] = init;
+		fvs[used].field = x->field_path;
+		fvs[used].description = x->message;
+		fvs[used].reason = x->rule_id;
+		ptrs[used] = &fvs[used];
+		bytes += cost;
+		used++;
+	}
+	br.n_field_violations = used;
+	br.field_violations = ptrs;
+	st = protobuf_c_grpc_status_new((int32_t) code, text);
+	if (st != NULL) {
+		if (protobuf_c_grpc_status_add_detail(st, &br.base) == 0)
+			b64 = protobuf_c_grpc_status_pack_base64(st);
+		protobuf_c_grpc_status_free(st);
+	}
+done:
+	free(fvs);
+	free(ptrs);
+	return b64;
+}
+#endif
+
 static void
 validator_destroy(ProtobufCGrpcValidator *self)
 {
@@ -103,6 +167,11 @@ validator_validate(ProtobufCGrpcValidator *self, const ProtobufCMessage *message
 	} else if (rv != 0) {
 		failure->status = v->status;
 		failure->message = failure_text(report, v->max_violations);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+		if (v->bad_request)
+			failure->status_details = bad_request_status(report, v->status,
+								     failure->message != NULL ? failure->message : "");
+#endif
 	}
 	protobuf_c_validation_free(report);
 	return rv != 0 ? -1 : 0;
@@ -136,6 +205,8 @@ factory_create(ProtobufCGrpcValidatorFactory *self, bool server, const ProtobufC
 	v->max_violations = f->max_violations;
 	v->status = side == PROTOBUF_C_GRPC_VALIDATE_REQUEST ? PROTOBUF_C_ERROR_INVALID_ARGUMENT
 							     : PROTOBUF_C_ERROR_INTERNAL;
+	/* a BadRequest is about a request, and is sent by a server (a client's own checks have no caller to tell) */
+	v->bad_request = f->bad_request && server && side == PROTOBUF_C_GRPC_VALIDATE_REQUEST;
 	return &v->base;
 }
 
@@ -165,6 +236,7 @@ protobuf_c_grpc_protovalidate_factory_new(const ProtobufCGrpcProtovalidateOption
 	qsort(f->entries, f->n, sizeof *f->entries, entry_cmp);
 	f->where = options->where;
 	f->max_violations = options->max_violations != 0 ? options->max_violations : DEFAULT_MAX_VIOLATIONS;
+	f->bad_request = options->bad_request;
 	f->base.create = factory_create;
 	return &f->base;
 }

@@ -57,10 +57,15 @@ typedef struct ProtobufCGrpcProtovalidateOptions {
 	/** How many violations the failure's message tells: 0 means 5. 1 also makes the
 	 *  validation stop at the first violation (cheaper). */
 	size_t max_violations;
+	/** Whether a request that is refused is answered with a BadRequest detail
+	 *  (google.rpc.BadRequest, in `grpc-status-details-bin`: a FieldViolation for each violation,
+	 *  with the field path, the sentence and the rule id as `reason`) as well as the words. The
+	 *  INIT macro sets it. Only with protobuf-c 1.5.3 (protobuf-c-grpc-status.h). */
+	int bad_request;
 } ProtobufCGrpcProtovalidateOptions;
 
 #define PROTOBUF_C_GRPC_PROTOVALIDATE_OPTIONS_INIT \
-	{ .struct_size = sizeof(ProtobufCGrpcProtovalidateOptions), \
+	{ .struct_size = sizeof(ProtobufCGrpcProtovalidateOptions), .bad_request = 1, \
 	  .where = PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_RESPONSES | \
 		   PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_RESPONSES }
 

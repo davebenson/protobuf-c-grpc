@@ -11,6 +11,10 @@
 #include <string.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-features.h"
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+#include "protobuf-c-grpc/protobuf-c-grpc-status.h"
+#endif
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -32,6 +36,9 @@ bad_name_validate(ProtobufCGrpcValidator *self, const ProtobufCMessage *message,
 	if (r->name != NULL && strcmp(r->name, "bad") == 0) {
 		failure->status = PROTOBUF_C_ERROR_INVALID_ARGUMENT;
 		failure->message = strdup("name is bad");
+		/* and a status for the caller, as protobuf_c_grpc_status_pack_base64() makes it: code 3,
+		 * message "x" (08 03 12 01 78) */
+		failure->status_details = strdup("CAMSAXg");
 		return -1;
 	}
 	return 0;
@@ -207,6 +214,7 @@ typedef struct {
 	int code;
 	char message[64];		/* the error's, or the reply's */
 	int n_replies;
+	int has_status;			/* the error has the status that the validator gave (protobuf-c 1.5.3) */
 } Result;
 
 static Result res[5];
@@ -226,6 +234,14 @@ finish(Result *r, const ProtobufCError *error)
 	r->code = error != NULL ? (int) error->code : 0;
 	if (error != NULL && error->message != NULL)
 		snprintf(r->message, sizeof r->message, "%s", error->message);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	if (error != NULL) {
+		const ProtobufCGrpcStatus *st = protobuf_c_error_get_detail(error, &protobuf_c_grpc_status_key);
+
+		if (st != NULL && st->code == 3 && strcmp(st->message, "x") == 0)
+			r->has_status = 1;
+	}
+#endif
 }
 
 static void
@@ -297,6 +313,10 @@ check(void)
 	/* "bad": refused with the validator's status and words, and the handler never saw it */
 	test_assert(res[1].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 	test_assert(strcmp(res[1].message, "name is bad") == 0 && res[1].n_replies == 0);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	test_assert(res[1].has_status && res[3].has_status);	/* the validator's status reached the caller */
+	test_assert(!res[0].has_status && !res[2].has_status);
+#endif
 	/* a method with no validator is not checked */
 	test_assert(res[2].code == 0 && res[2].n_replies == 1);
 	/* a stream of requests ends at the one that fails: the first two got through */

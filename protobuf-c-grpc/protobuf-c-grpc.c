@@ -1853,6 +1853,8 @@ server_response_refused(Call *c, const ProtobufCMessage *msg)
 	if (protobuf_c_grpc__validators_run(c->vresp, msg, &f) == 0)
 		return false;
 	call_validation_failed(c, true, f.status, f.message != NULL ? f.message : "invalid response");
+	free(c->status_details);
+	c->status_details = f.status_details;
 	server_finish(c, f.status, f.message != NULL ? f.message : "invalid response");
 	free(f.message);
 	return true;
@@ -2504,9 +2506,11 @@ server_on_message(Call *c, const uint8_t *data, size_t len)
 		ProtobufCGrpcValidationFailure f;
 
 		if (protobuf_c_grpc__validators_run(c->vreq, msg, &f) != 0) {
-			/* the call ends with the validator's status and words */
+			/* the call ends with the validator's status and words (and details) */
 			free(c->val_msg);
 			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid message");
+			free(c->status_details);
+			c->status_details = f.status_details;
 			protobuf_c_message_free_unpacked(msg, NULL);
 			return f.status;
 		}
@@ -3012,6 +3016,7 @@ client_on_message(Call *c, const uint8_t *data, size_t len)
 			/* the server's response broke the rules: the call fails, with the words */
 			free(c->val_msg);
 			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid response");
+			free(f.status_details);
 			protobuf_c_message_free_unpacked(msg, NULL);
 			return f.status;
 		}
@@ -3074,6 +3079,7 @@ client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 			 * cancel, which keeps the text: the call owns it */
 			free(c->val_msg);
 			c->val_msg = f.message != NULL ? f.message : xstrdup("invalid request");
+			free(f.status_details);
 			call_validation_failed(c, false, f.status, c->val_msg);
 			call_cancel_with(c, f.status, c->val_msg);
 			return;
@@ -3496,6 +3502,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			protobuf_c_grpc__refuse_requests(data->requests);
 			protobuf_c_grpc__fail_unstarted(t, NULL, NULL, m, data, f.status, text);
 			free(f.message);
+			free(f.status_details);
 			return;
 		}
 	}

@@ -9,6 +9,8 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-protovalidate.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-status.h"
+#include "protobuf-c-grpc/google/rpc/error_details.pb-c.h"
 #include "checker.svc.pb-c.h"
 #include "checker.protovalidate.pb-c.h"
 #include "free-port.h"
@@ -121,7 +123,32 @@ static Validatetest__Checker__Checker_AsyncSvc checker;
 typedef struct {
 	int done, code, n_replies;
 	char message[256];
+	int has_status;			/* the error has a status as a detail, with a BadRequest */
+	size_t n_fv;			/* its FieldViolations */
+	char field[4][32], reason[4][40], description[4][96];
 } Result;
+
+/* what the error says of the fields that were wrong */
+static void
+note_status(Result *r, const ProtobufCError *error)
+{
+	const ProtobufCGrpcStatus *st = error != NULL
+		? protobuf_c_error_get_detail(error, &protobuf_c_grpc_status_key) : NULL;
+	const Google__Rpc__BadRequest *br = st != NULL ? protobuf_c_grpc_status_find_detail_bad_request(st) : NULL;
+	size_t i;
+
+	if (st == NULL)
+		return;
+	r->has_status = 1;
+	if (br == NULL)
+		return;
+	r->n_fv = br->n_field_violations;
+	for (i = 0; i < br->n_field_violations && i < 4; i++) {
+		snprintf(r->field[i], sizeof r->field[i], "%s", br->field_violations[i]->field);
+		snprintf(r->reason[i], sizeof r->reason[i], "%s", br->field_violations[i]->reason);
+		snprintf(r->description[i], sizeof r->description[i], "%s", br->field_violations[i]->description);
+	}
+}
 
 enum { N_CALLS = 10 };
 static Result res[N_CALLS];
@@ -146,6 +173,7 @@ on_rep(const Rep *rep, const ProtobufCError *error, void *d)
 	r->code = error != NULL ? (int) error->code : 0;
 	if (error != NULL && error->message != NULL)
 		snprintf(r->message, sizeof r->message, "%s", error->message);
+	note_status(r, error);
 }
 
 static void
@@ -161,6 +189,7 @@ on_many(const ProtobufCMessage *m, const ProtobufCError *error, void *d)
 	r->code = error != NULL ? (int) error->code : 0;
 	if (error != NULL && error->message != NULL)
 		snprintf(r->message, sizeof r->message, "%s", error->message);
+	note_status(r, error);
 }
 
 static void
@@ -219,9 +248,15 @@ check(void)
 	test_assert(res[1].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 	test_assert(contains(res[1].message, "name: must be at least 3 characters (string.min_len)"));
 	test_assert(contains(res[1].message, "age: must be greater than or equal to 0 and less than or equal to 150 (int32.gte_lte)"));
+	/* the server told the client which fields, in a BadRequest */
+	test_assert(res[1].has_status && res[1].n_fv == 2);
+	test_assert(strcmp(res[1].field[0], "name") == 0 && strcmp(res[1].reason[0], "string.min_len") == 0);
+	test_assert(strcmp(res[1].description[0], "must be at least 3 characters") == 0);
+	test_assert(strcmp(res[1].field[1], "age") == 0 && strcmp(res[1].reason[1], "int32.gte_lte") == 0);
 	/* a stream of requests: the third fails, the call ends there */
 	test_assert(res[2].code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 	test_assert(contains(res[2].message, "name: must be at least 3 characters"));
+	test_assert(res[2].has_status && res[2].n_fv == 1 && strcmp(res[2].field[0], "name") == 0);
 	test_assert(res[3].code == 0 && strcmp(res[3].message, "all") == 0);
 	/* what the handlers got: "empty" three times (two to B, one to A), "alice" sometimes, never "al" */
 	{
@@ -234,6 +269,8 @@ check(void)
 	}
 	/* the server's own response check: the handler answers "" (breaks Rep): INTERNAL, with the words;
 	 * a stream of responses too */
+	test_assert(!res[4].has_status && !res[5].has_status && !res[8].has_status);	/* responses: no BadRequest */
+	test_assert(!res[6].has_status && !res[7].has_status);			/* nor a client's own refusal */
 	test_assert(res[4].code == PROTOBUF_C_ERROR_INTERNAL);
 	test_assert(contains(res[4].message, "text: must be at least 1 characters (string.min_len)"));
 	test_assert(res[5].code == PROTOBUF_C_ERROR_INTERNAL && res[5].n_replies == 0);
@@ -333,6 +370,21 @@ test_factory(const ProtobufCValidatorTable *tables)
 	test_assert(fail.status == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 	/* max_violations 1: only the first */
 	test_assert(fail.message != NULL && contains(fail.message, "name:") && !contains(fail.message, "age:"));
+	/* and the BadRequest, as the base64 of a status (one violation: it stops at the first) */
+	test_assert(fail.status_details != NULL);
+	{
+		const char *why = NULL;
+		ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(fail.status_details,
+									       strlen(fail.status_details), NULL, &why);
+		const Google__Rpc__BadRequest *br;
+
+		test_assert(st != NULL && st->code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+		test_assert(strcmp(st->message, fail.message) == 0);
+		br = protobuf_c_grpc_status_find_detail_bad_request(st);
+		test_assert(br != NULL && br->n_field_violations == 1 && strcmp(br->field_violations[0]->field, "name") == 0);
+		protobuf_c_grpc_status_free(st);
+	}
+	free(fail.status_details);
 	free(fail.message);
 	test_assert(v->validate(v, &good.base, &fail) == 0);
 	v->destroy(v);
@@ -342,6 +394,19 @@ test_factory(const ProtobufCValidatorTable *tables)
 	f = protobuf_c_grpc_protovalidate_factory_new(&vo);
 	test_assert(f != NULL);
 	test_assert(f->create(f, true, d, &d->methods[0], PROTOBUF_C_GRPC_VALIDATE_REQUEST) == NULL);
+	protobuf_c_grpc_protovalidate_factory_free(f);
+	/* no BadRequest, if it is not wanted */
+	vo.where = PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_REQUESTS;
+	vo.bad_request = 0;
+	f = protobuf_c_grpc_protovalidate_factory_new(&vo);
+	test_assert(f != NULL);
+	v = f->create(f, true, d, &d->methods[0], PROTOBUF_C_GRPC_VALIDATE_REQUEST);
+	test_assert(v != NULL);
+	memset(&fail, 0, sizeof fail);
+	test_assert(v->validate(v, &bad.base, &fail) == -1);
+	test_assert(fail.status_details == NULL && fail.message != NULL);
+	free(fail.message);
+	v->destroy(v);
 	protobuf_c_grpc_protovalidate_factory_free(f);
 }
 

@@ -148,6 +148,12 @@ void   google__rpc__debug_info__free_unpacked
   assert(message->base.descriptor == &google__rpc__debug_info__descriptor);
   protobuf_c_message_free_unpacked ((ProtobufCMessage*)message, allocator);
 }
+void   google__rpc__quota_failure__violation__quota_dimensions_entry__init
+                     (Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry         *message)
+{
+  static const Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry init_value = GOOGLE__RPC__QUOTA_FAILURE__VIOLATION__QUOTA_DIMENSIONS_ENTRY__INIT;
+  *message = init_value;
+}
 void   google__rpc__quota_failure__violation__init
                      (Google__Rpc__QuotaFailure__Violation         *message)
 {
@@ -695,7 +701,59 @@ const ProtobufCMessageDescriptor google__rpc__debug_info__descriptor =
   &protobuf_c_features_v3,
   NULL,NULL    /* reserved[23] */
 };
-static const ProtobufCFieldDescriptor google__rpc__quota_failure__violation__field_descriptors[2] =
+static const ProtobufCFieldDescriptor google__rpc__quota_failure__violation__quota_dimensions_entry__field_descriptors[2] =
+{
+  {
+    "key",
+    1,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry, key),
+    NULL,
+    &protobuf_c_empty_string,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "value",
+    2,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry, value),
+    NULL,
+    &protobuf_c_empty_string,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+};
+static const unsigned google__rpc__quota_failure__violation__quota_dimensions_entry__field_indices_by_name[] = {
+  0,   /* field[0] = key */
+  1,   /* field[1] = value */
+};
+static const ProtobufCIntRange google__rpc__quota_failure__violation__quota_dimensions_entry__number_ranges[1 + 1] =
+{
+  { 1, 0 },
+  { 0, 2 }
+};
+const ProtobufCMessageDescriptor google__rpc__quota_failure__violation__quota_dimensions_entry__descriptor =
+{
+  PROTOBUF_C__MESSAGE_DESCRIPTOR_MAGIC,
+  "google.rpc.QuotaFailure.Violation.QuotaDimensionsEntry",
+  "QuotaDimensionsEntry",
+  "Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry",
+  "google.rpc",
+  sizeof(Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry),
+  2,
+  google__rpc__quota_failure__violation__quota_dimensions_entry__field_descriptors,
+  google__rpc__quota_failure__violation__quota_dimensions_entry__field_indices_by_name,
+  1,  google__rpc__quota_failure__violation__quota_dimensions_entry__number_ranges,
+  (ProtobufCMessageInit) google__rpc__quota_failure__violation__quota_dimensions_entry__init,
+  &protobuf_c_features_v3,
+  NULL,NULL    /* reserved[23] */
+};
+static const ProtobufCFieldDescriptor google__rpc__quota_failure__violation__field_descriptors[8] =
 {
   {
     "subject",
@@ -721,15 +779,93 @@ static const ProtobufCFieldDescriptor google__rpc__quota_failure__violation__fie
     0,             /* flags */
     0,NULL,NULL    /* reserved_flags,ext,reserved3 */
   },
+  {
+    "api_service",
+    3,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__QuotaFailure__Violation, api_service),
+    NULL,
+    &protobuf_c_empty_string,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "quota_metric",
+    4,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__QuotaFailure__Violation, quota_metric),
+    NULL,
+    &protobuf_c_empty_string,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "quota_id",
+    5,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__QuotaFailure__Violation, quota_id),
+    NULL,
+    &protobuf_c_empty_string,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "quota_dimensions",
+    6,
+    PROTOBUF_C_LABEL_REPEATED,
+    PROTOBUF_C_TYPE_MESSAGE,
+    offsetof(Google__Rpc__QuotaFailure__Violation, n_quota_dimensions),
+    offsetof(Google__Rpc__QuotaFailure__Violation, quota_dimensions),
+    &google__rpc__quota_failure__violation__quota_dimensions_entry__descriptor,
+    NULL,
+    PROTOBUF_C_FIELD_FLAG_MAP,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "quota_value",
+    7,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_INT64,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__QuotaFailure__Violation, quota_value),
+    NULL,
+    NULL,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "future_quota_value",
+    8,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_INT64,
+    offsetof(Google__Rpc__QuotaFailure__Violation, _future_quota_value_case),
+    offsetof(Google__Rpc__QuotaFailure__Violation, future_quota_value),
+    NULL,
+    NULL,
+    PROTOBUF_C_FIELD_FLAG_ONEOF,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
 };
 static const unsigned google__rpc__quota_failure__violation__field_indices_by_name[] = {
+  2,   /* field[2] = api_service */
   1,   /* field[1] = description */
+  7,   /* field[7] = future_quota_value */
+  5,   /* field[5] = quota_dimensions */
+  4,   /* field[4] = quota_id */
+  3,   /* field[3] = quota_metric */
+  6,   /* field[6] = quota_value */
   0,   /* field[0] = subject */
 };
 static const ProtobufCIntRange google__rpc__quota_failure__violation__number_ranges[1 + 1] =
 {
   { 1, 0 },
-  { 0, 2 }
+  { 0, 8 }
 };
 const ProtobufCMessageDescriptor google__rpc__quota_failure__violation__descriptor =
 {
@@ -739,7 +875,7 @@ const ProtobufCMessageDescriptor google__rpc__quota_failure__violation__descript
   "Google__Rpc__QuotaFailure__Violation",
   "google.rpc",
   sizeof(Google__Rpc__QuotaFailure__Violation),
-  2,
+  8,
   google__rpc__quota_failure__violation__field_descriptors,
   google__rpc__quota_failure__violation__field_indices_by_name,
   1,  google__rpc__quota_failure__violation__number_ranges,
@@ -890,7 +1026,7 @@ const ProtobufCMessageDescriptor google__rpc__precondition_failure__descriptor =
   &protobuf_c_features_v3,
   NULL,NULL    /* reserved[23] */
 };
-static const ProtobufCFieldDescriptor google__rpc__bad_request__field_violation__field_descriptors[2] =
+static const ProtobufCFieldDescriptor google__rpc__bad_request__field_violation__field_descriptors[4] =
 {
   {
     "field",
@@ -916,15 +1052,41 @@ static const ProtobufCFieldDescriptor google__rpc__bad_request__field_violation_
     0,             /* flags */
     0,NULL,NULL    /* reserved_flags,ext,reserved3 */
   },
+  {
+    "reason",
+    3,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__BadRequest__FieldViolation, reason),
+    NULL,
+    &protobuf_c_empty_string,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
+  {
+    "localized_message",
+    4,
+    PROTOBUF_C_LABEL_NONE,
+    PROTOBUF_C_TYPE_MESSAGE,
+    0,   /* quantifier_offset */
+    offsetof(Google__Rpc__BadRequest__FieldViolation, localized_message),
+    &google__rpc__localized_message__descriptor,
+    NULL,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved_flags,ext,reserved3 */
+  },
 };
 static const unsigned google__rpc__bad_request__field_violation__field_indices_by_name[] = {
   1,   /* field[1] = description */
   0,   /* field[0] = field */
+  3,   /* field[3] = localized_message */
+  2,   /* field[2] = reason */
 };
 static const ProtobufCIntRange google__rpc__bad_request__field_violation__number_ranges[1 + 1] =
 {
   { 1, 0 },
-  { 0, 2 }
+  { 0, 4 }
 };
 const ProtobufCMessageDescriptor google__rpc__bad_request__field_violation__descriptor =
 {
@@ -934,7 +1096,7 @@ const ProtobufCMessageDescriptor google__rpc__bad_request__field_violation__desc
   "Google__Rpc__BadRequest__FieldViolation",
   "google.rpc",
   sizeof(Google__Rpc__BadRequest__FieldViolation),
-  2,
+  4,
   google__rpc__bad_request__field_violation__field_descriptors,
   google__rpc__bad_request__field_violation__field_indices_by_name,
   1,  google__rpc__bad_request__field_violation__number_ranges,

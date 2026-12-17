@@ -26,6 +26,10 @@
  *    and a stream of requests is cancelled at the first;
  *  - a client's responses: one that fails ends the call with the validator's status.
  *
+ * A validator can also hand the caller a google.rpc.Status (`status_details` of the failure: a
+ * BadRequest naming the fields that were wrong, say), which a server sends in
+ * `grpc-status-details-bin`: protobuf-c-grpc-status.h, and the protovalidate adapter does it.
+ *
  * A message that is refused is a VALIDATION_FAILED event (protobuf-c-grpc-events.h) with
  * the validator's status and words, and whether it was a response: WARN for a request that
  * a caller got wrong, ERROR for a response. The statistics count them
@@ -61,6 +65,15 @@ typedef struct ProtobufCGrpcValidationFailure {
 	/** Why, for the caller of the call: allocated with malloc(), and the library
 	 *  frees it. NULL: "invalid message". */
 	char *message;
+	/**
+	 * Optional: what to tell the caller besides the words, as the base64 of a
+	 * google.rpc.Status (protobuf_c_grpc_status_pack_base64(), protobuf-c-grpc-status.h;
+	 * a BadRequest with the fields that were wrong, say), to go in `grpc-status-details-bin`.
+	 * Allocated with malloc(); the library frees it. Used for the messages that a server
+	 * refuses (its requests, and its own responses); a client's own checks have no use for it.
+	 * (Added after the members above: leave it NULL.)
+	 */
+	char *status_details;
 } ProtobufCGrpcValidationFailure;
 
 typedef struct ProtobufCGrpcValidator ProtobufCGrpcValidator;

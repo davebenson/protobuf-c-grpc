@@ -199,8 +199,10 @@ how people will first meet it.
   [protovalidate](https://github.com/bufbuild/protovalidate), CEL included, are a separate package,
   `protobuf-c-protovalidate` (the protoc plugin, its runtime and the conformance run); if it is installed,
   `libprotobuf-c-grpc-protovalidate` (`protobuf-c-grpc-protovalidate.h`) makes the factory from the code
-  that its plugin generates, and checks everything by default. A `BadRequest` detail on the refusal
-  can be made now that calls carry a status (`protobuf-c-grpc-status.h`); the validators do not yet.
+  that its plugin generates, and checks everything by default. A request that is
+  refused is answered with a `BadRequest` detail too (a `FieldViolation` for each violation, with the
+  field path, the sentence and the rule id), by the protovalidate adapter (`bad_request` in its options;
+  protobuf-c 1.5.3).
 
 ## Name resolution and balancing
 

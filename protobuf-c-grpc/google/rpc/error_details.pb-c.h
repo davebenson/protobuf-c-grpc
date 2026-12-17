@@ -22,6 +22,7 @@ typedef struct Google__Rpc__RetryInfo Google__Rpc__RetryInfo;
 typedef struct Google__Rpc__DebugInfo Google__Rpc__DebugInfo;
 typedef struct Google__Rpc__QuotaFailure Google__Rpc__QuotaFailure;
 typedef struct Google__Rpc__QuotaFailure__Violation Google__Rpc__QuotaFailure__Violation;
+typedef struct Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry;
 typedef struct Google__Rpc__PreconditionFailure Google__Rpc__PreconditionFailure;
 typedef struct Google__Rpc__PreconditionFailure__Violation Google__Rpc__PreconditionFailure__Violation;
 typedef struct Google__Rpc__BadRequest Google__Rpc__BadRequest;
@@ -92,11 +93,12 @@ struct  Google__Rpc__ErrorInfo
   char *domain;
   /*
    * Additional structured details about this error.
-   * Keys should match /[a-zA-Z0-9-_]/ and be limited to 64 characters in
+   * Keys must match a regular expression of `[a-z][a-zA-Z0-9-_]+` but should
+   * ideally be lowerCamelCase. Also, they must be limited to 64 characters in
    * length. When identifying the current value of an exceeded limit, the units
    * should be contained in the key, not the value.  For example, rather than
-   * {"instanceLimit": "100/request"}, should be returned as,
-   * {"instanceLimitPerRequest": "100"}, if the client exceeds the number of
+   * `{"instanceLimit": "100/request"}`, should be returned as,
+   * `{"instanceLimitPerRequest": "100"}`, if the client exceeds the number of
    * instances that can be created in a single (batch) request.
    */
   size_t n_metadata;
@@ -154,6 +156,23 @@ struct  Google__Rpc__DebugInfo
 , 0,NULL, (char *)protobuf_c_empty_string }
 
 
+struct  Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry
+{
+  ProtobufCMessage base;
+  char *key;
+  char *value;
+};
+#define GOOGLE__RPC__QUOTA_FAILURE__VIOLATION__QUOTA_DIMENSIONS_ENTRY__INIT \
+ { PROTOBUF_C_MESSAGE_INIT (&google__rpc__quota_failure__violation__quota_dimensions_entry__descriptor) \
+, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string }
+
+
+typedef enum {
+  GOOGLE__RPC__QUOTA_FAILURE__VIOLATION___FUTURE_QUOTA_VALUE__NOT_SET = 0,
+  GOOGLE__RPC__QUOTA_FAILURE__VIOLATION___FUTURE_QUOTA_VALUE_FUTURE_QUOTA_VALUE = 8
+    PROTOBUF_C__FORCE_ENUM_TO_BE_INT_SIZE(GOOGLE__RPC__QUOTA_FAILURE__VIOLATION___FUTURE_QUOTA_VALUE__CASE)
+} Google__Rpc__QuotaFailure__Violation__FutureQuotaValueCase;
+
 /*
  * A message type used to describe a single quota violation.  For example, a
  * daily quota or a custom quota that was exceeded.
@@ -176,10 +195,77 @@ struct  Google__Rpc__QuotaFailure__Violation
    * exceeded".
    */
   char *description;
+  /*
+   * The API Service from which the `QuotaFailure.Violation` orginates. In
+   * some cases, Quota issues originate from an API Service other than the one
+   * that was called. In other words, a dependency of the called API Service
+   * could be the cause of the `QuotaFailure`, and this field would have the
+   * dependency API service name.
+   * For example, if the called API is Kubernetes Engine API
+   * (container.googleapis.com), and a quota violation occurs in the
+   * Kubernetes Engine API itself, this field would be
+   * "container.googleapis.com". On the other hand, if the quota violation
+   * occurs when the Kubernetes Engine API creates VMs in the Compute Engine
+   * API (compute.googleapis.com), this field would be
+   * "compute.googleapis.com".
+   */
+  char *api_service;
+  /*
+   * The metric of the violated quota. A quota metric is a named counter to
+   * measure usage, such as API requests or CPUs. When an activity occurs in a
+   * service, such as Virtual Machine allocation, one or more quota metrics
+   * may be affected.
+   * For example, "compute.googleapis.com/cpus_per_vm_family",
+   * "storage.googleapis.com/internet_egress_bandwidth".
+   */
+  char *quota_metric;
+  /*
+   * The id of the violated quota. Also know as "limit name", this is the
+   * unique identifier of a quota in the context of an API service.
+   * For example, "CPUS-PER-VM-FAMILY-per-project-region".
+   */
+  char *quota_id;
+  /*
+   * The dimensions of the violated quota. Every non-global quota is enforced
+   * on a set of dimensions. While quota metric defines what to count, the
+   * dimensions specify for what aspects the counter should be increased.
+   * For example, the quota "CPUs per region per VM family" enforces a limit
+   * on the metric "compute.googleapis.com/cpus_per_vm_family" on dimensions
+   * "region" and "vm_family". And if the violation occurred in region
+   * "us-central1" and for VM family "n1", the quota_dimensions would be,
+   * {
+   *   "region": "us-central1",
+   *   "vm_family": "n1",
+   * }
+   * When a quota is enforced globally, the quota_dimensions would always be
+   * empty.
+   */
+  size_t n_quota_dimensions;
+  Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry **quota_dimensions;
+  /*
+   * The enforced quota value at the time of the `QuotaFailure`.
+   * For example, if the enforced quota value at the time of the
+   * `QuotaFailure` on the number of CPUs is "10", then the value of this
+   * field would reflect this quantity.
+   */
+  int64_t quota_value;
+  Google__Rpc__QuotaFailure__Violation__FutureQuotaValueCase _future_quota_value_case;
+  union {
+    /*
+     * The new quota value being rolled out at the time of the violation. At the
+     * completion of the rollout, this value will be enforced in place of
+     * quota_value. If no rollout is in progress at the time of the violation,
+     * this field is not set.
+     * For example, if at the time of the violation a rollout is in progress
+     * changing the number of CPUs quota from 10 to 20, 20 would be the value of
+     * this field.
+     */
+    int64_t future_quota_value;
+  };
 };
 #define GOOGLE__RPC__QUOTA_FAILURE__VIOLATION__INIT \
  { PROTOBUF_C_MESSAGE_INIT (&google__rpc__quota_failure__violation__descriptor) \
-, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string }
+, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string, 0,NULL, 0, GOOGLE__RPC__QUOTA_FAILURE__VIOLATION___FUTURE_QUOTA_VALUE__NOT_SET, {0} }
 
 
 /*
@@ -299,10 +385,24 @@ struct  Google__Rpc__BadRequest__FieldViolation
    * A description of why the request element is bad.
    */
   char *description;
+  /*
+   * The reason of the field-level error. This is a constant value that
+   * identifies the proximate cause of the field-level error. It should
+   * uniquely identify the type of the FieldViolation within the scope of the
+   * google.rpc.ErrorInfo.domain. This should be at most 63
+   * characters and match a regular expression of `[A-Z][A-Z0-9_]+[A-Z0-9]`,
+   * which represents UPPER_SNAKE_CASE.
+   */
+  char *reason;
+  /*
+   * Provides a localized error message for field-level errors that is safe to
+   * return to the API consumer.
+   */
+  Google__Rpc__LocalizedMessage *localized_message;
 };
 #define GOOGLE__RPC__BAD_REQUEST__FIELD_VIOLATION__INIT \
  { PROTOBUF_C_MESSAGE_INIT (&google__rpc__bad_request__field_violation__descriptor) \
-, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string }
+, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string, (char *)protobuf_c_empty_string, NULL }
 
 
 /*
@@ -506,6 +606,9 @@ Google__Rpc__DebugInfo *
 void   google__rpc__debug_info__free_unpacked
                      (Google__Rpc__DebugInfo *message,
                       ProtobufCAllocator *allocator);
+/* Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry methods */
+void   google__rpc__quota_failure__violation__quota_dimensions_entry__init
+                     (Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry         *message);
 /* Google__Rpc__QuotaFailure__Violation methods */
 void   google__rpc__quota_failure__violation__init
                      (Google__Rpc__QuotaFailure__Violation         *message);
@@ -665,6 +768,9 @@ typedef void (*Google__Rpc__RetryInfo_Closure)
 typedef void (*Google__Rpc__DebugInfo_Closure)
                  (const Google__Rpc__DebugInfo *message,
                   void *closure_data);
+typedef void (*Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry_Closure)
+                 (const Google__Rpc__QuotaFailure__Violation__QuotaDimensionsEntry *message,
+                  void *closure_data);
 typedef void (*Google__Rpc__QuotaFailure__Violation_Closure)
                  (const Google__Rpc__QuotaFailure__Violation *message,
                   void *closure_data);
@@ -710,6 +816,7 @@ extern const ProtobufCMessageDescriptor google__rpc__retry_info__descriptor;
 extern const ProtobufCMessageDescriptor google__rpc__debug_info__descriptor;
 extern const ProtobufCMessageDescriptor google__rpc__quota_failure__descriptor;
 extern const ProtobufCMessageDescriptor google__rpc__quota_failure__violation__descriptor;
+extern const ProtobufCMessageDescriptor google__rpc__quota_failure__violation__quota_dimensions_entry__descriptor;
 extern const ProtobufCMessageDescriptor google__rpc__precondition_failure__descriptor;
 extern const ProtobufCMessageDescriptor google__rpc__precondition_failure__violation__descriptor;
 extern const ProtobufCMessageDescriptor google__rpc__bad_request__descriptor;
