@@ -512,7 +512,7 @@ test_served(void)
 	loopback__counter__async_svc_init(&impl, NULL);
 	impl.wide = impl_wide;
 	impl.both = impl_both;
-	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base) == 0);
+	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base, NULL) == 0);
 	sc = protobuf_c_grpc_conn_server_new(server, NULL);
 	cc = protobuf_c_grpc_conn_client_new(NULL);
 	client = protobuf_c_grpc_conn_client_service(cc,

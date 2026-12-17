@@ -272,8 +272,8 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 	/* a registry for the sans-I/O API: no options, no I/O, cannot listen */
 	server = protobuf_c_grpc_server_new(NULL);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server, services[0]) == 0);
-	test_assert(protobuf_c_grpc_server_add_service(server, services[0]) == -1);
+	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == 0);
+	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == -1);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", 1) == -1);
 	protobuf_c_grpc_server_free(server);
 

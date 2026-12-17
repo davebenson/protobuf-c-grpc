@@ -116,7 +116,7 @@ test_service(const ProtobufCSvcDescriptor *descriptor, const char *name)
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	/* added after the reflection services, and still described */
-	test_assert(protobuf_c_grpc_server_add_service(server, &thing.base) == 0);
+	test_assert(protobuf_c_grpc_server_add_service(server, &thing.base, NULL) == 0);
 	sc = protobuf_c_grpc_conn_server_new(server, NULL);
 	cc = protobuf_c_grpc_conn_client_new(NULL);
 	d.name = name;

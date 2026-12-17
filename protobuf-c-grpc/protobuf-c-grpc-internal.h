@@ -232,6 +232,7 @@ typedef struct ServerShared {
 
 struct ProtobufCGrpcServer {
 	ProtobufCAsyncSvc **services;
+	char **service_paths;		/* by service: the URL prefix its methods are under (malloc'd) */
 	size_t n_services;
 	ProtobufCGrpcMethodValidators **validators;	/* by service, as `services`; entries may be NULL */
 	ProtobufCGrpcValidatorFactory *vfactory;	/* the options' */

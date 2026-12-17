@@ -2691,16 +2691,15 @@ server_on_headers_end(Call *c, bool fin)
 		server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "bad path", false);
 		return;
 	}
-	p++;
 	slash = strrchr(p, '/');
-	if (slash == NULL) {
+	if (slash == p) {			/* "/Method": no service */
 		server_reject(c, PROTOBUF_C_ERROR_UNIMPLEMENTED, "bad path", false);
 		return;
 	}
 	for (i = 0; srv != NULL && i < srv->n_services; i++) {
 		const ProtobufCSvcDescriptor *d = srv->services[i]->descriptor;
-		if (strlen(d->name) != (size_t) (slash - p) ||
-		    strncmp(d->name, p, (size_t) (slash - p)) != 0)
+		const char *sp = srv->service_paths[i];
+		if (strlen(sp) != (size_t) (slash - p) || strncmp(sp, p, (size_t) (slash - p)) != 0)
 			continue;
 		for (j = 0; j < d->n_methods; j++) {
 			if (d->methods[j].name != NULL &&
@@ -4860,38 +4859,83 @@ protobuf_c_grpc_server_free(ProtobufCGrpcServer *server)
 	free(server);
 }
 
+/* A usable URL prefix: "/", segments, no trailing "/", nothing that a request line
+ * cannot carry. */
+static bool
+service_path_ok(const char *p)
+{
+	size_t i, n = strlen(p);
+
+	if (n < 2 || p[0] != '/' || p[n - 1] == '/')
+		return false;
+	for (i = 0; i < n; i++) {
+		unsigned char ch = (unsigned char) p[i];
+
+		if (ch <= ' ' || ch == 0x7f || ch == '?' || ch == '#' || ch == '%')
+			return false;
+		if (ch == '/' && p[i + 1] == '/')
+			return false;
+	}
+	return true;
+}
+
 int
-protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service)
+protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+				   const ProtobufCGrpcServiceOptions *options)
 {
 	const char *name = service->descriptor->name;
 	ProtobufCAsyncSvc **n;
+	ProtobufCGrpcMethodValidators *mv = NULL, **vn;
+	char *path, **pn;
 	size_t i;
 
 	if (name == NULL)
 		return -1;
-	for (i = 0; i < server->n_services; i++)
-		if (strcmp(server->services[i]->descriptor->name, name) == 0)
+	if (options != NULL && options->struct_size < offsetof(ProtobufCGrpcServiceOptions, path) +
+						      sizeof options->path)
+		options = NULL;
+	if (options != NULL && options->path != NULL) {
+		if (!service_path_ok(options->path))
 			return -1;
-	ProtobufCGrpcMethodValidators *mv = NULL, **vn;
+		path = xstrdup(options->path);
+	} else {
+		size_t len = strlen(name);
 
-	if (protobuf_c_grpc__validators_new(server->vfactory, true, service->descriptor, &mv) != 0)
+		path = malloc(len + 2);
+		if (path != NULL) {
+			path[0] = '/';
+			memcpy(path + 1, name, len + 1);
+		}
+	}
+	if (path == NULL)
 		return -1;
+	for (i = 0; i < server->n_services; i++)
+		if (strcmp(server->services[i]->descriptor->name, name) == 0 ||
+		    strcmp(server->service_paths[i], path) == 0) {
+			free(path);
+			return -1;
+		}
+	if (protobuf_c_grpc__validators_new(server->vfactory, true, service->descriptor, &mv) != 0) {
+		free(path);
+		return -1;
+	}
 	n = realloc(server->services, (server->n_services + 1) * sizeof(*n));
+	if (n != NULL)
+		server->services = n;
 	vn = realloc(server->validators, (server->n_services + 1) * sizeof(*vn));
 	if (vn != NULL)
 		server->validators = vn;
-	if (n == NULL || vn == NULL) {
+	pn = realloc(server->service_paths, (server->n_services + 1) * sizeof(*pn));
+	if (pn != NULL)
+		server->service_paths = pn;
+	if (n == NULL || vn == NULL || pn == NULL ||
+	    protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0) {
 		protobuf_c_grpc__validators_free(mv, service->descriptor->n_methods);
-		if (n != NULL)
-			server->services = n;
-		return -1;
-	}
-	server->services = n;
-	if (protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0) {
-		protobuf_c_grpc__validators_free(mv, service->descriptor->n_methods);
+		free(path);
 		return -1;
 	}
 	vn[server->n_services] = mv;
+	pn[server->n_services] = path;
 	n[server->n_services++] = service;
 	return 0;
 }

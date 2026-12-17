@@ -483,12 +483,12 @@ protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server)
 	r->v1alpha.descriptor = &r->v1alpha_descriptor;
 	r->v1alpha.invoke = v1alpha_invoke;
 	r->v1alpha.destroy = no_destroy;
-	if (protobuf_c_grpc_server_add_service(server, &r->v1) != 0) {
+	if (protobuf_c_grpc_server_add_service(server, &r->v1, NULL) != 0) {
 		free(r);
 		return -1;
 	}
 	/* (if the application serves its own v1alpha, leave it be) */
-	protobuf_c_grpc_server_add_service(server, &r->v1alpha);
+	protobuf_c_grpc_server_add_service(server, &r->v1alpha, NULL);
 	server->reflection = r;
 	return 0;
 }

@@ -511,7 +511,7 @@ test_server_responses(void)
 	loopback__counter__async_svc_init(&impl, NULL);
 	impl.unary = impl_unary;
 	impl.hold = impl_hold;
-	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base) == 0);
+	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base, NULL) == 0);
 	memset(&r, 0, sizeof r);
 	req.n = 1;
 	pn = protobuf_c_message_pack(&req.base, payload);
@@ -962,7 +962,7 @@ test_server_headers(void)
 	loopback__counter__async_svc_init(&impl, NULL);
 	impl.unary = s_impl_unary;
 	impl.down = s_impl_down;
-	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base) == 0);
+	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base, NULL) == 0);
 	memset(&r, 0, sizeof r);
 	req.n = 1;
 	pn = protobuf_c_message_pack(&req.base, payload);

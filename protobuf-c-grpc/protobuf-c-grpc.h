@@ -102,7 +102,30 @@ ProtobufCGrpcServer *protobuf_c_grpc_server_new(
 void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
 
 /**
- * Register a service, which is looked up by its descriptor's full name.
+ * Options for protobuf_c_grpc_server_add_service(); see the note about options
+ * structs above.
+ */
+typedef struct ProtobufCGrpcServiceOptions {
+	/** sizeof(ProtobufCGrpcServiceOptions). */
+	size_t struct_size;
+	/**
+	 * The URL prefix that the service's methods are under: a method is at
+	 * `path` + "/" + its name, for gRPC (the `:path` of the request) and for
+	 * the HTTP/1.1 requests of a server with `http1`. Default: "/" and the
+	 * descriptor's full name, "/example.Greeter", which is what gRPC clients
+	 * send, so a different one is for the callers that you tell of it. It begins
+	 * with "/", does not end with one, has no "?", "#", space or control character,
+	 * and may have several segments ("/api/v1/greeter"). Copied.
+	 */
+	const char *path;
+} ProtobufCGrpcServiceOptions;
+
+#define PROTOBUF_C_GRPC_SERVICE_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcServiceOptions) }
+
+/**
+ * Register a service, which is looked up by its descriptor's full name, and
+ * by its path (`options->path`, which `options` may leave out, or be NULL).
  *
  * What a handler is given:
  *  - a stream of requests is finished with end() only if the client sent all
@@ -125,10 +148,11 @@ void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
  * A handler of a unary method is not told that its call is over (a deadline
  * passed, say): it can go on running, and its response is ignored.
  *
- * Returns 0, or -1 if the descriptor has no name (CODE_SIZE) or the name is
- * already registered.
+ * Returns 0, or -1 if the descriptor has no name (CODE_SIZE), the name or the
+ * path is already registered, or the path is not one.
  */
-int protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service);
+int protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+				       const ProtobufCGrpcServiceOptions *options);
 
 /* ------------------------------------------------------------------ */
 /* Servers and clients that run their own connections */
