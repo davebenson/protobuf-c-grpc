@@ -1,0 +1,22 @@
+// Generated from services by gen-services.py: do not edit.
+
+syntax = "proto2";
+
+import "mygame.proto";
+package mygame;
+
+// LocationConfig: a table from XY to LocationMetadata.
+message LocationConfig_KeyValue {
+  required XY key = 1;
+  required LocationMetadata value = 2;
+}
+// What Set replaced: absent if the key had no value.
+message LocationConfig_OptionalValue {
+  optional LocationMetadata value = 1;
+}
+
+service LocationConfig {
+  rpc Get(XY) returns (LocationMetadata);
+  rpc Watch(XY) returns (stream LocationMetadata);
+  rpc Set(LocationConfig_KeyValue) returns (LocationConfig_OptionalValue);
+}

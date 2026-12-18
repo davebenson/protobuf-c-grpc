@@ -12,7 +12,7 @@
  *
  *     ProtobufCError error = PROTOBUF_C_ERROR_INIT;
  *     ProtobufCAsyncSvc *locations =
- *         config_service_implement(&mygame__location_config__svc_descriptor, &error);
+ *         config_service_implement(&mygame__location_config__svc_descriptor, NULL, &error);
  *     if (locations == NULL) { fprintf(stderr, "%s\n", error.message); ... }
  *     ProtobufCAsyncSvc *services[] = { locations };
  *     ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
@@ -38,6 +38,16 @@
  * key are the same key. A key cannot be removed, and a value is not removed by being
  * set to an empty message: it is a value.
  *
+ * Persistence: with ConfigServiceOptions::directory, each value is kept in a file of that
+ * directory, named for its key, which holds the value as a naked protobuf (what
+ * protobuf_c_message_pack() makes of it, and nothing else). A key's file is read when the
+ * key is first used, so a restarted service has what the last one set. Set writes the file
+ * (to a temporary one, which it syncs and renames) before the table changes, and fails,
+ * with nothing changed, if it cannot. There is no locking: one service to a directory.
+ *
+ * The files are read and written in the handlers, on the loop's thread: that is fine for a
+ * table of configuration, which is small and seldom changed, and not for much more.
+ *
  * Everything runs on the thread of the server's event loop, in the handlers: the
  * service has no locks. A watcher whose caller has gone away is dropped, and its stream
  * finished (with CANCELLED), the next time that the service is called or destroyed:
@@ -54,8 +64,37 @@
 extern "C" {
 #endif
 
+/** How the service is made. A zeroed struct with `struct_size` (CONFIG_SERVICE_OPTIONS_INIT) is the defaults. */
+typedef struct ConfigServiceOptions {
+	/** sizeof(ConfigServiceOptions). */
+	size_t struct_size;
+	/**
+	 * Where the values are kept, one file for each key (see the top of this file); NULL: in memory only,
+	 * and lost with the service. It is made if it does not exist (but not the directories above it).
+	 */
+	const char *directory;
+	/**
+	 * The name of the file of a key, in `directory`: a string from malloc(), which the service frees, or NULL if
+	 * there is none (the Set or Get then fails). NULL here: config_service_default_key_to_filename().
+	 * A name must be one file name: not empty, no longer than 255 bytes, not "." or "..", with no '/', and not
+	 * beginning with '.' (those are the service's temporary files). Different keys must have different names.
+	 */
+	char *(*key_to_filename)(const ProtobufCMessage *key, void *data);
+	void *key_to_filename_data;
+} ConfigServiceOptions;
+
+#define CONFIG_SERVICE_OPTIONS_INIT { sizeof(ConfigServiceOptions), NULL, NULL, NULL }
+
 /**
- * The service of the table that `descriptor` describes, or NULL if it does not describe one.
+ * The default name of a file: the key as it serializes, in base64 with the alphabet of file
+ * names and URLs (`-` and `_` for the 62nd and 63rd characters) and no `=` padding. (A key of
+ * more than 191 bytes would make a name that is too long: its Set fails with INVALID_ARGUMENT.)
+ */
+char *config_service_default_key_to_filename(const ProtobufCMessage *key, void *data);
+
+/**
+ * The service of the table that `descriptor` describes (made as `options` says; NULL: the defaults), or NULL if
+ * it does not describe one, or the directory cannot be used.
  *
  * A descriptor does if it has these three methods, and no other:
  *
@@ -73,9 +112,10 @@ extern "C" {
  * the watchers that are left.
  */
 ProtobufCAsyncSvc *config_service_implement(const ProtobufCSvcDescriptor *descriptor,
+					    const ConfigServiceOptions *options,
 					    ProtobufCError *error);
 
-/** The number of keys that have a value now. */
+/** The number of keys that have a value in memory (with a directory, those that have been used since the start). */
 size_t config_service_n_keys(const ProtobufCAsyncSvc *service);
 
 /** The number of watchers that are watching now (not counting those that have been cancelled). */

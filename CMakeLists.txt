@@ -957,6 +957,37 @@ if(BUILD_TESTS)
     target_link_libraries(test-config-service-net protobuf-c-grpc)
     add_test(NAME config-service-net COMMAND test-config-service-net)
     set_tests_properties(config-service-net PROPERTIES TIMEOUT 60)
+    add_executable(test-config-server-main t/config-server-main.c t/loop-backend-poll.c ${CSX}/config-service.c
+      ${CSX}/config-server-main.c
+      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c)
+    target_include_directories(test-config-server-main PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t ${CSX} ${CSB} ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test-config-server-main protobuf-c-grpc)
+    add_test(NAME config-server-main COMMAND test-config-server-main)
+    set_tests_properties(config-server-main PROPERTIES TIMEOUT 120)
+
+    # the example: a server for the tables of example-config-server/services; services.output.proto, which is made from
+    # it by gen-services.py and kept beside it, is checked to be up to date
+    set(CXB ${CMAKE_CURRENT_BINARY_DIR}/example-config-server)
+    file(MAKE_DIRECTORY ${CXB})
+    add_custom_command(
+      OUTPUT ${CXB}/mygame.pb-c.c ${CXB}/mygame.pb-c.h ${CXB}/services.output.pb-c.c ${CXB}/services.output.pb-c.h
+      COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C} -I${CSX} --c_out=${CXB}
+              ${CSX}/mygame.proto ${CSX}/services.output.proto
+      DEPENDS ${CSX}/mygame.proto ${CSX}/services.output.proto)
+    add_custom_command(
+      OUTPUT ${CXB}/services.output.svc.pb-c.c ${CXB}/services.output.svc.pb-c.h
+      COMMAND ${PROTOC} --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC} -I${CSX} --c-svc_out=${CXB}
+              ${CSX}/mygame.proto ${CSX}/services.output.proto
+      DEPENDS ${CSX}/mygame.proto ${CSX}/services.output.proto protoc-gen-c-svc)
+    add_executable(location-config-server ${CSX}/main.c ${CSX}/config-service.c ${CSX}/config-server-main.c
+      ${CXB}/mygame.pb-c.c ${CXB}/services.output.pb-c.c ${CXB}/services.output.svc.pb-c.c)
+    target_include_directories(location-config-server PRIVATE ${CSX} ${CXB} ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(location-config-server protobuf-c-grpc)
+    add_test(NAME location-config-server-help COMMAND location-config-server --help)
+    add_test(NAME location-config-server-proto-up-to-date
+      COMMAND ${Python3_EXECUTABLE} ${CSX}/gen-services.py ${CSX}/services --check ${CSX}/services.output.proto)
+
     add_test(NAME config-service-gen
       COMMAND ${Python3_EXECUTABLE} ${CSX}/gen-services.py ${CS}/services)
   endif()

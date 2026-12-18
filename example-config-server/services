@@ -1,0 +1,6 @@
+// This file is processed into services.output.proto
+
+import "mygame.proto"
+package "mygame"
+
+config_server LocationConfig XY -> LocationMetadata;

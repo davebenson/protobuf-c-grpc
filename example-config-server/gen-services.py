@@ -24,6 +24,7 @@ a service NAME with three methods, and the messages that they need:
 config_service_implement() (config-service.h) makes the ProtobufCAsyncSvc of such a service.
 """
 import argparse
+import os
 import re
 import sys
 
@@ -105,7 +106,7 @@ def parse(text):
 
 def generate(text, source="services"):
     imports, package, servers = parse(text)
-    out = ["// Generated from %s by gen-services.py: do not edit." % source, "",
+    out = ["// Generated from %s by gen-services.py: do not edit." % os.path.basename(source), "",
            'syntax = "proto2";', ""]
     for f in imports:
         out.append('import "%s";' % f)
@@ -135,10 +136,20 @@ def main(argv):
     ap = argparse.ArgumentParser(description="Make the .proto of a configuration server from a `services` file.")
     ap.add_argument("services", help="the file of config_server lines")
     ap.add_argument("-o", "--output", help="where to write the .proto (default: standard output)")
+    ap.add_argument("--check", metavar="PROTO",
+                    help="write nothing; fail (status 1) if PROTO is not what would be written, as when `services` was "
+                         "changed and PROTO was not made again")
     args = ap.parse_args(argv[1:])
     try:
         with open(args.services) as f:
             proto = generate(f.read(), args.services)
+        if args.check is not None:
+            with open(args.check) as f:
+                if f.read() != proto:
+                    sys.stderr.write("gen-services.py: %s is not up to date with %s: run  gen-services.py %s -o %s\n"
+                                     % (args.check, args.services, args.services, args.check))
+                    return 1
+            return 0
     except (Error, OSError) as e:
         sys.stderr.write("gen-services.py: %s: %s\n" % (args.services, e))
         return 1

@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package mygame;
+
+message XY {
+  uint32 x = 1;
+  uint32 y = 2;
+}
+
+message LocationMetadata {
+  string name  = 1;
+  float avg_temp  = 2;
+}

@@ -44,10 +44,44 @@ services  ──gen-services.py──▶  services.output.proto  ──protoc, p
 
    ```c
    ProtobufCAsyncSvc *locations =
-       config_service_implement(&mygame__location_config__svc_descriptor, &error);
+       config_service_implement(&mygame__location_config__svc_descriptor, NULL, &error);
    ```
 
    See [config-service.h](config-service.h).
+
+## Making a server of it
+
+`config-server-main.h` has the pieces of a `main()`:
+
+```c
+#include "config-server-main.h"
+#include "services.output.svc.pb-c.h"
+
+int main(int argc, char **argv)
+{
+    config_server_main_add_svc_descriptor(&mygame__location_config__svc_descriptor);
+    int rc = config_server_main_parse_command_line(argc, argv);
+    if (rc != CONFIG_SERVER_MAIN_CONTINUE)
+        return rc;                      /* --help (0), or a mistake in the arguments (2) */
+    return config_server_main_run();    /* serves until SIGINT or SIGTERM; 0, or 1 if it could not start */
+}
+```
+
+That is `main.c` here, which `cmake` builds as `location-config-server` from `services` and `mygame.proto`.
+`--listen HOST:PORT` (default `127.0.0.1:50051`), `--data-dir DIR`, `--verbose` and `--help` are the options.
+There is no authentication or encryption yet: listen where only your own programs can reach.
+
+## Persistence
+
+With `--data-dir DIR` (or `ConfigServiceOptions::directory`, if you call `config_service_implement()` yourself)
+every value is a file: `DIR/<service name>/<name of the key>`, which holds the value as a naked protobuf and
+nothing else. The name of the key is by default the key as it serializes, in base64 with `-` and `_`
+and no padding (`CgFh` for a key whose bytes are `0a 01 61`; `_` for the empty key); the program may
+give `key_to_filename`, a function from the key message to a name, for names that people read
+(`x_3`). The files are read when a key is first used, so a server that starts again has what the last one set; Set writes
+the file (to a temporary one, synced and renamed) before it changes the table, and fails, with nothing
+changed, if it cannot. A file that is not a value is reported (`DATA_LOSS`) by Get and Watch and
+replaced by Set. One server to a directory: there is no locking.
 
 ## What the methods do
 
@@ -64,13 +98,16 @@ Keys are told apart by what they serialize to. There is no way to remove a key y
 | file | |
 |---|---|
 | `gen-services.py` | `services` → the `.proto` (python 3, no dependencies) |
+| `config-server-main.[ch]`, `main.c` | the functions of a `main()`, and an example of one |
 | `config-service.[ch]` | `config_service_implement()`: checks that a descriptor is a config service (the three methods, with the signatures above, and the messages `NAME_KeyValue` and `NAME_OptionalValue` of the right shape), and makes the service: a hash table from the serialized key, and a list of the open `Watch` streams of each key |
 | `t/config-service.c` | the tests, in-process: every method, many keys, watchers, cancelling, destroying the service with watchers, and the descriptors that are refused |
 | `t/config-service-net.c` | the same service in a real server, with real clients, cancelling and closing connections |
+| `t/config-server-main.c` | a server started as a program would (a process of its own), used, stopped with SIGTERM, and started again on the same directory; the command line, and what makes it refuse to start |
 | `t/config-service/` | the key and value messages and the `services` file that the tests use |
 
 ## Not done yet
 
-* The generation of `main()`: the code that makes the servers and registers every table.
-* Removing a key; persistence; a `Watch` of all keys, or of a range.
+* Generating a `main()` that adds every table of a `services` file (today the program lists them).
+* TLS, authentication, and a `Watch` that survives a restart of the server (the caller sees the stream end).
+* Removing a key; a `Watch` of all keys, or of a range.
 * A `Set` that is only made if the key has the value that the caller saw (compare-and-set).

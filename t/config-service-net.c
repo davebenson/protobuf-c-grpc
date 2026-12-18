@@ -113,7 +113,7 @@ int
 main(void)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
-	ProtobufCAsyncSvc *config = config_service_implement(&cfgtest__settings__svc_descriptor, &error);
+	ProtobufCAsyncSvc *config = config_service_implement(&cfgtest__settings__svc_descriptor, NULL, &error);
 	ProtobufCAsyncSvc *services[1];
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;

@@ -6,9 +6,14 @@
  * that are not a config service.
  */
 #include "t/test-assert.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "config-service.h"
 #include "services.output.svc.pb-c.h"
@@ -275,14 +280,14 @@ expect_refused(const ProtobufCSvcDescriptor *d, const char *what)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 
-	test_assert(config_service_implement(d, &error) == NULL);
+	test_assert(config_service_implement(d, NULL, &error) == NULL);
 	test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT && error.message != NULL);
 	if (what != NULL && strstr(error.message, what) == NULL) {
 		fprintf(stderr, "wanted \"%s\" in \"%s\"\n", what, error.message);
 		test_assert(0);
 	}
 	protobuf_c_error_clear(&error);
-	test_assert(config_service_implement(d, NULL) == NULL);	/* the error is optional */
+	test_assert(config_service_implement(d, NULL, NULL) == NULL);	/* the error is optional */
 }
 
 static void
@@ -298,7 +303,7 @@ test_bad_descriptors(void)
 	d = SVC;
 
 	/* it is one, as it stands */
-	svc = config_service_implement(&SVC, &error);
+	svc = config_service_implement(&SVC, NULL, &error);
 	test_assert(svc != NULL && error.code == PROTOBUF_C_ERROR_OK);
 	protobuf_c_async_svc_destroy(svc);
 
@@ -355,27 +360,313 @@ test_bad_descriptors(void)
 	expect_refused(&d, "must be required");
 }
 
+/* ---- persistence ---- */
+
+static char tmpdir[256];
+
+static void
+make_tmpdir(void)
+{
+	snprintf(tmpdir, sizeof tmpdir, "/tmp/config-service-test-XXXXXX");
+	test_assert(mkdtemp(tmpdir) != NULL);
+}
+
+static void
+remove_dir(const char *dir)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+
+	if (d == NULL)
+		return;
+	while ((e = readdir(d)) != NULL) {
+		char path[600];
+
+		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+			continue;
+		snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+		unlink(path);
+	}
+	closedir(d);
+	rmdir(dir);
+}
+
+/* what is in the file, or -1 */
+static ssize_t
+slurp(const char *path, uint8_t *buf, size_t size)
+{
+	int fd = open(path, O_RDONLY);
+	ssize_t n;
+
+	if (fd < 0)
+		return -1;
+	n = read(fd, buf, size);
+	close(fd);
+	return n;
+}
+
+static int
+count_files(const char *dir, const char *prefix)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	int n = 0;
+
+	test_assert(d != NULL);
+	while ((e = readdir(d)) != NULL)
+		if (strncmp(e->d_name, prefix, strlen(prefix)) == 0 && strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+			n++;
+	closedir(d);
+	return n;
+}
+
+static ProtobufCAsyncSvc *
+open_service(const ConfigServiceOptions *o)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCAsyncSvc *svc = config_service_implement(&SVC, o, &error);
+
+	if (svc == NULL)
+		fprintf(stderr, "config_service_implement: %s\n", error.message != NULL ? error.message : "?");
+	test_assert(svc != NULL);
+	return svc;
+}
+
+/* a name for a key that you can read: "<name>_<n>" */
+static char *
+readable_name(const ProtobufCMessage *key, void *data)
+{
+	const Cfgtest__Key *k = (const Cfgtest__Key *) key;
+	char *s = malloc(strlen(k->name != NULL ? k->name : "") + 32);
+
+	test_assert(data == &tmpdir);			/* the data that was given */
+	sprintf(s, "%s_%u", k->name != NULL ? k->name : "", k->n);
+	return s;
+}
+
+static char *
+name_that_is_a_path(const ProtobufCMessage *key, void *data)
+{
+	(void) key;
+	(void) data;
+	return strdup("../escape");
+}
+
+static char *
+name_that_is_hidden(const ProtobufCMessage *key, void *data)
+{
+	(void) key;
+	(void) data;
+	return strdup(".hidden");
+}
+
+static char *
+no_name(const ProtobufCMessage *key, void *data)
+{
+	(void) key;
+	(void) data;
+	return NULL;
+}
+
+static void
+test_persistence(void)
+{
+	ConfigServiceOptions o = CONFIG_SERVICE_OPTIONS_INIT;
+	ProtobufCAsyncSvc *svc;
+	Reply r;
+	Watch w;
+	char path[600], dir[400];
+	uint8_t file[64], want[64];
+	Cfgtest__Value v = CFGTEST__VALUE__INIT;
+	size_t want_len;
+
+	make_tmpdir();
+	snprintf(dir, sizeof dir, "%s/values", tmpdir);		/* made by the service */
+	o.directory = dir;
+
+	/* a value is a file, named for its key in base64, that holds it and nothing else */
+	svc = open_service(&o);
+	test_assert(set(svc, "a", 0, "hello", 7).code == 0);
+	{
+		/* the key {name: "a"} has no n: Set with a key of that form, in the helper's other shape */
+		Cfgtest__Key k = CFGTEST__KEY__INIT;
+		Cfgtest__Value value = CFGTEST__VALUE__INIT;
+		Cfgtest__SettingsKeyValue kv = CFGTEST__SETTINGS__KEY_VALUE__INIT;
+		Reply r2;
+
+		k.name = "a";
+		value.text = "hello";
+		value.has_num = 1;
+		value.num = 7;
+		kv.key = &k;
+		kv.value = &value;
+		memset(&r2, 0, sizeof r2);
+		cfgtest__settings__async_svc__set(svc, &kv, on_set, &r2);
+		test_assert(r2.done == 1 && r2.code == 0);
+		snprintf(path, sizeof path, "%s/CgFh", dir);	/* base64url of 0a 01 61 */
+		want_len = protobuf_c_message_get_packed_size(&value.base);
+		protobuf_c_message_pack(&value.base, want);
+		test_assert(slurp(path, file, sizeof file) == (ssize_t) want_len && memcmp(file, want, want_len) == 0);
+	}
+	test_assert(count_files(dir, ".tmp") == 0);			/* no temporary file is left */
+	test_assert(set(svc, "b", 2, "world", 9).code == 0);
+	test_assert(count_files(dir, "") == 3);				/* a's two keys, and b */
+	protobuf_c_async_svc_destroy(svc);
+
+	/* a service that starts again has the values, read when a key is first used */
+	svc = open_service(&o);
+	test_assert(config_service_n_keys(svc) == 0);
+	r = get(svc, "b", 2);
+	test_assert(r.code == 0 && strcmp(r.text, "world") == 0 && r.num == 9);
+	test_assert(config_service_n_keys(svc) == 1);
+	test_assert(get(svc, "nothing", 0).code == PROTOBUF_C_ERROR_NOT_FOUND);
+	test_assert(config_service_n_keys(svc) == 1);
+	test_assert(count_files(dir, "") == 3);				/* a Get makes no file */
+
+	/* a watcher is given what the file held */
+	{
+		ProtobufCPushStream *s = watch(svc, "a", 0, &w);
+
+		test_assert(w.n == 1 && strcmp(w.texts[0], "hello") == 0);
+		(void) s;
+		/* Set answers with what the file held, and is a change only if it differs from it */
+		r = set(svc, "a", 0, "hello", 7);
+		test_assert(r.code == 0 && r.has_value && strcmp(r.text, "hello") == 0);
+		test_assert(w.n == 1);
+		r = set(svc, "a", 0, "hi", 7);
+		test_assert(r.has_value && strcmp(r.text, "hello") == 0 && w.n == 2 && strcmp(w.texts[1], "hi") == 0);
+	}
+	protobuf_c_async_svc_destroy(svc);
+
+	/* the names of files can be the program's */
+	o.key_to_filename = readable_name;
+	o.key_to_filename_data = &tmpdir;
+	svc = open_service(&o);
+	test_assert(set(svc, "x", 3, "readable", 1).code == 0);
+	snprintf(path, sizeof path, "%s/x_3", dir);
+	v.text = "readable";
+	v.has_num = 1;
+	v.num = 1;
+	want_len = protobuf_c_message_get_packed_size(&v.base);
+	protobuf_c_message_pack(&v.base, want);
+	test_assert(slurp(path, file, sizeof file) == (ssize_t) want_len && memcmp(file, want, want_len) == 0);
+	protobuf_c_async_svc_destroy(svc);
+	svc = open_service(&o);
+	r = get(svc, "x", 3);
+	test_assert(r.code == 0 && strcmp(r.text, "readable") == 0);
+	test_assert(get(svc, "x", 4).code == PROTOBUF_C_ERROR_NOT_FOUND);
+
+	/* a file that is not a value: Get and Watch say so, and Set replaces it */
+	{
+		int fd;
+		ProtobufCPushStream *s;
+
+		snprintf(path, sizeof path, "%s/bad_1", dir);
+		fd = open(path, O_WRONLY | O_CREAT, 0644);
+		test_assert(fd >= 0 && write(fd, "\xff\xff\xff", 3) == 3);
+		close(fd);
+		test_assert(get(svc, "bad", 1).code == PROTOBUF_C_ERROR_DATA_LOSS);
+		s = watch(svc, "bad", 1, &w);
+		(void) s;
+		test_assert(w.ended && w.code == PROTOBUF_C_ERROR_DATA_LOSS);
+		r = set(svc, "bad", 1, "fixed", 1);
+		test_assert(r.code == 0 && !r.has_value);
+		r = get(svc, "bad", 1);
+		test_assert(r.code == 0 && strcmp(r.text, "fixed") == 0);
+	}
+
+	/* a name that cannot be a file's is refused, and nothing is made */
+	protobuf_c_async_svc_destroy(svc);
+	o.key_to_filename = name_that_is_a_path;
+	svc = open_service(&o);
+	test_assert(set(svc, "p", 0, "v", 1).code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	test_assert(get(svc, "p", 0).code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	protobuf_c_async_svc_destroy(svc);
+	o.key_to_filename = name_that_is_hidden;
+	svc = open_service(&o);
+	test_assert(set(svc, "p", 0, "v", 1).code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	protobuf_c_async_svc_destroy(svc);
+	o.key_to_filename = no_name;
+	svc = open_service(&o);
+	test_assert(set(svc, "p", 0, "v", 1).code == PROTOBUF_C_ERROR_INTERNAL);
+	test_assert(config_service_n_keys(svc) == 0);
+	protobuf_c_async_svc_destroy(svc);
+	snprintf(path, sizeof path, "%s/../escape", dir);
+	test_assert(access(path, F_OK) != 0);
+
+	/* the default name of a key of 200 bytes does not fit in a file name */
+	o.key_to_filename = NULL;
+	svc = open_service(&o);
+	{
+		char big[201];
+
+		memset(big, 'k', 200);
+		big[200] = 0;
+		test_assert(set(svc, big, 0, "v", 1).code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+		test_assert(get(svc, big, 0).code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+		memset(big, 'k', 150);	/* and one of 150 does */
+		big[150] = 0;
+		test_assert(set(svc, big, 0, "v", 1).code == 0);
+	}
+
+	/* a value that cannot be written is not stored (a directory that is read-only: not for root, who can write anywhere) */
+	if (geteuid() != 0) {
+		test_assert(set(svc, "kept", 0, "before", 1).code == 0);
+		test_assert(chmod(dir, 0500) == 0);
+		r = set(svc, "kept", 0, "after", 2);
+		test_assert(r.code == PROTOBUF_C_ERROR_INTERNAL);
+		chmod(dir, 0700);
+		r = get(svc, "kept", 0);
+		test_assert(r.code == 0 && strcmp(r.text, "before") == 0);		/* as it was */
+		test_assert(count_files(dir, ".tmp") == 0);
+	}
+	protobuf_c_async_svc_destroy(svc);
+
+	/* directories that cannot be used */
+	{
+		ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+		ConfigServiceOptions bad = CONFIG_SERVICE_OPTIONS_INIT;
+		char name[600];
+
+		snprintf(name, sizeof name, "%s/CgFh", dir);			/* a file */
+		bad.directory = name;
+		test_assert(config_service_implement(&SVC, &bad, &error) == NULL);
+		test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT && strstr(error.message, "not a directory") != NULL);
+		protobuf_c_error_clear(&error);
+		snprintf(name, sizeof name, "%s/no/such/parent", tmpdir);
+		test_assert(config_service_implement(&SVC, &bad, &error) == NULL);
+		test_assert(strstr(error.message, "cannot use the directory") != NULL);
+		protobuf_c_error_clear(&error);
+		bad.directory = "";
+		test_assert(config_service_implement(&SVC, &bad, &error) == NULL);
+		protobuf_c_error_clear(&error);
+	}
+	remove_dir(dir);
+	remove_dir(tmpdir);
+}
+
 int
 main(void)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCAsyncSvc *svc;
 
-	svc = config_service_implement(&SVC, &error);
+	svc = config_service_implement(&SVC, NULL, &error);
 	test_assert(svc != NULL && svc->descriptor == &SVC);
 	test_get_set(svc);
 	test_unknown_method(svc);
 	protobuf_c_async_svc_destroy(svc);
 
-	svc = config_service_implement(&SVC, NULL);
+	svc = config_service_implement(&SVC, NULL, NULL);
 	test_assert(svc != NULL);
 	test_watch(svc);			/* destroys it */
 
-	svc = config_service_implement(&SVC, NULL);
+	svc = config_service_implement(&SVC, NULL, NULL);
 	test_assert(svc != NULL);
 	test_cancel_then_destroy(svc);
 
 	test_bad_descriptors();
+	test_persistence();
 	puts("config-service: ok");
 	return 0;
 }
