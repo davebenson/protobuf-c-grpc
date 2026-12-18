@@ -51,7 +51,7 @@ message LocationConfig_Entry {
 | `Delete(DeleteRequest {K key, optional uint64 version, optional uint64 expected_version}) -> SetReply` | a tombstone, which has a version (a time) like any write, so that the delete can be sent to every node and a late old Set does not bring the key back |
 | `Watch(K) -> stream Entry` | the current entry (a tombstone, if the key was deleted; nothing if it was never set), and then every change, *conflated*: a slow watcher is given the latest, not a queue. No resume position: a reconnecting client is given the current entry again, which is the whole state. |
 | `WatchAll(()) -> stream KeyEntry {K key, Entry entry}` | a snapshot of every key (tombstones too), then each change; the same on a reconnect. For mirrors, backups and the web UI. |
-| `List({K prefix, page_token, page_size}) -> ListReply {repeated KeyMeta {K key, Meta meta}, next_page_token}` | the keys that match `prefix` (see "Prefixes"), with metadata but not values, in pages, in the order of their serialized bytes (for the web UI). |
+| `List({page_token, page_size}) -> ListReply {repeated KeyMeta {K key, Meta meta}, next_page_token}` | every key, with metadata but not values, in pages, in the order of their serialized bytes; the page token is the last key's bytes, so a page is stable while keys come and go (for the web UI). No filter yet: see "Filtering, later". |
 | `GetTime(()) -> {uint64 time_us}` | the node's clock, so that a writer can see how far its own is from a node's before it writes (see "Versions"). |
 | (later) `ListVersions(K)`, `GetAtVersion(K, v)`, `Revert` | history, see below |
 
@@ -98,23 +98,17 @@ no coordination: **the entry of a key is the greatest one that it has seen, wher
   not greater than the current entry), and replaying the current one changes nothing, so **a nonce is not needed for safety**, only to make
   each message unique in an audit log (optional).
 
-## Prefixes (for `List`)
+## Filtering, later
 
-Decided: `List` takes a prefix. A key is a message, so "prefix" needs a definition; this is the proposal:
+`List` has no filter for now (decided). Two things were considered, and are deferred:
 
-* The prefix is a `K` message. A key **matches** if, taking the fields of K in order of field number, every field that is set in the prefix is
-  **equal** in the key, except the *last* field that is set, which, if it is a `string` or `bytes`, matches by being a *prefix* of the key's.
-  So for a key `{region: "eu", name: "tile-17"}`: the prefix `{region: "eu"}` lists a region, and `{region: "eu", name: "tile-"}` lists a
-  name prefix; `{}` lists everything.
-* **Not a prefix of the serialized bytes**: a `string` is written with its length first (`0a 03 abc`), so the bytes of "ab" are not a prefix of
-  the bytes of "abc". (A prefix on the *leading scalar fields* alone would work on bytes, but the rule above covers both.)
-* proto2 `has_` flags, or proto3 non-default values, say which fields are set: in proto3 a field that is 0 or "" is "not set", so it cannot be asked
-  for as a prefix (`{x: 0}` is the same as `{}`). A table that needs that makes the field `optional`.
-* The match is done with the message descriptors (no code is generated for it), over the keys that are in memory and, with a directory, the files
-  (which need the key to be recoverable from the file name: see "Storage").
-* **Order and pages**: keys are listed in the order of their serialized bytes; the page token is the last key's bytes; so a page is stable while
-  keys come and go.
-* Open: is that the rule that you meant?
+* **A filter by example** (an optional `K` in the request: every field that is set must equal the key's): simple, needs no order, and can be added to
+  `List` later without breaking it, since an absent filter means everything. It does not make anything faster: it is a scan.
+* **Prefixes** (a range of keys, such as every key whose name begins with `tile-`): only worth doing if the table keeps its keys in a **sorted
+  structure** (a skip list, a B-tree, or a sorted array), so that a prefix is a range scan and `List` need not sort every time. Today the table is a hash
+  table and a directory of files, so a prefix would cost a scan and a sort, and buy nothing over a filter. If keys turn out to be path-like strings
+  (`games/chess/timeout`), this is where to start: a sorted index, and then prefixes and ranges for `List`, `WatchAll` and authorization rules together.
+  (A prefix of a message key would also need a definition: a prefix of the *serialized bytes* is wrong for a string, which is written length first.)
 
 ## Backpressure and limits (a correctness fix, first)
 
@@ -222,10 +216,9 @@ TTLs and expiring keys, scheduled activation, per-client overrides and gradual r
 * `--max-clock-skew` default 5 minutes; `GetTime` is offered.
 * `Get` of a deleted key is `NOT_FOUND` (`GetMeta` tells deleted from never-set).
 * `Watch` of Entries only (no `WatchValue`); a reconnecting watcher gets the current entry.
-* `List` has a prefix (see "Prefixes").
+* `List` has no prefix and no filter for now; a filter by example may be added later, prefixes only with a sorted index (see "Filtering, later").
 * Hand-edited files are not supported.
 
 ## Open questions
 
-* Is the prefix rule above (leading set fields equal, the last string or bytes field a prefix; ordered by serialized bytes) what you want?
-* How does a table say which of its key's fields are "set" in proto3, where 0 and "" are the defaults? (`optional` in the key's .proto is the proposal.)
+* None that block the Entry and Meta generator and the storage format. (`List`'s filter and `optional` key fields for proto3 come back if a filter is added.)
