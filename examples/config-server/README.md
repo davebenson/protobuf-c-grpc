@@ -71,35 +71,51 @@ That is `main.c` here, which `cmake` builds as `location-config-server` from `se
 `--listen HOST:PORT` (default `127.0.0.1:50051`), `--data-dir DIR`, `--verbose` and `--help` are the options.
 There is no authentication or encryption yet: listen where only your own programs can reach.
 
-## Persistence
+## The service
 
-With `--data-dir DIR` (or `ConfigServiceOptions::directory`, if you call `config_service_implement()` yourself)
-every value is a file: `DIR/<service name>/<name of the key>`, which holds the value as a naked protobuf and
-nothing else. The name of the key is by default the key as it serializes, in base64 with `-` and `_`
-and no padding (`CgFh` for a key whose bytes are `0a 01 61`; `_` for the empty key); the program may
-give `key_to_filename`, a function from the key message to a name, for names that people read
-(`x_3`). The files are read when a key is first used, so a server that starts again has what the last one set; Set writes
-the file (to a temporary one, synced and renamed) before it changes the table, and fails, with nothing
-changed, if it cannot. A file that is not a value is reported (`DATA_LOSS`) by Get and Watch and
-replaced by Set. One server to a directory: there is no locking.
-
-## What the methods do
+Each table is a gRPC service with these methods (`gen-services.py` writes the `.proto`; see `config-service.h` for the rules):
 
 | | |
 |---|---|
-| `Get(key)` | the value of the key, or `NOT_FOUND` |
-| `Set(key, value)` | stores the value, and answers with the value that it replaced (absent if there was none). The watchers of the key are told, unless the value is the one that was there already. |
-| `Watch(key)` | sends the value that the key has now, if it has one, and then each value that it is given. It does not end by itself: the caller cancels it (or the service is destroyed, which ends it with `UNAVAILABLE`). A key that has no value yet can be watched. |
+| `Get(key)` | the **entry** of the key: its value and its metadata. `NOT_FOUND` if the key has no value (never set, or deleted). |
+| `GetMeta(key)` | the metadata only. `NOT_FOUND` only if the key was never set: a deleted key has a tombstone. |
+| `Set(key, value, [version], [expected_version])` | stores the value. Answers with the metadata of the new entry and the entry that it replaced. |
+| `Delete(key, [version], [expected_version])` | leaves a tombstone. The same answer. |
+| `Watch(key)` | the entry that the key has now (a tombstone, if it was deleted; nothing, if it never had one), and then each change, until the caller cancels. A reconnecting caller is given the current entry again. |
+| `GetTime()` | this node's clock, in microseconds. |
 
-Keys are told apart by what they serialize to. There is no way to remove a key yet.
+An **entry** is the value and its metadata (`config-meta.proto`): the **version**, the size of the value, whether it is deleted, and when *this node* stored
+it (`stored_time_us`: for people; not the same on every node).
+
+**The version is a time**, in microseconds since the epoch. A write can give it (a writer that sends its writes to every node of a group does); without one the server
+uses its clock, and never a version that is not above the key's (`max(now, version + 1)`). Of two entries of a key the greater version wins; at the same version a
+delete beats a value; then the greater serialized value. A node keeps the greatest entry that it is given, in whatever order the writes arrive, so
+nodes that are given the same writes agree. A write that is not greater than the entry that the key has is refused (`ALREADY_EXISTS`), unless it is that
+entry, which succeeds and changes nothing. A version more than five minutes ahead of the server's clock is refused (`OUT_OF_RANGE`).
+`expected_version` makes a write conditional (`FAILED_PRECONDITION`; 0 means "the key has no entry").
+
+Keys are told apart by what they serialize to. A key is deleted, not removed: its tombstone stays, so that a late old write cannot bring it back.
+
+## Persistence
+
+With `--data-dir DIR` (or `ConfigServiceOptions::directory`, if you call `config_service_implement()` yourself)
+every key is a file: `DIR/<service name>/<name of the key>`, which holds the table's **Entry message** (version, size, deleted, the time stored, and the
+value) as protobuf, and nothing else. The name of the key is by default the key as it serializes, in base64 with `-` and `_`
+and no padding (`CgFh` for a key whose bytes are `0a 01 61`; `_` for the empty key); the program may
+give `key_to_filename`, a function from the key message to a name, for names that people read
+(`x_3`). The files are read when a key is first used, so a server that starts again has what the last one stored, tombstones included; a write makes
+the file (a temporary one, synced and renamed) before it changes the table, and fails, with nothing
+changed, if it cannot. A file that is not an Entry (garbage, or one that is not consistent) is reported (`DATA_LOSS`) by Get, GetMeta and Watch and
+replaced by a write. One server to a directory: there is no locking. Editing a file by hand is not supported.
 
 ## What is here
 
 | file | |
 |---|---|
-| `gen-services.py` | `services` → the `.proto` (python 3, no dependencies) |
+| `gen-services.py` | `services` → the `.proto` (python 3, no dependencies); `--check` says whether a `.proto` is still what `services` makes |
+| `config-meta.proto` | `Meta` and the time messages, which every table shares |
 | `config-server-main.[ch]`, `main.c` | the functions of a `main()`, and an example of one |
-| `config-service.[ch]` | `config_service_implement()`: checks that a descriptor is a config service (the three methods, with the signatures above, and the messages `NAME_KeyValue` and `NAME_OptionalValue` of the right shape), and makes the service: a hash table from the serialized key, and a list of the open `Watch` streams of each key |
+| `config-service.[ch]` | `config_service_implement()`: checks that a descriptor is a config service (the six methods, with the messages of the right shape), and makes the service: a hash table from the serialized key to an entry, and a list of the open `Watch` streams of each key |
 | `t/config-service.c` | the tests, in-process: every method, many keys, watchers, cancelling, destroying the service with watchers, and the descriptors that are refused |
 | `t/config-service-net.c` | the same service in a real server, with real clients, cancelling and closing connections |
 | `t/config-server-main.c` | a server started as a program would (a process of its own), used, stopped with SIGTERM, and started again on the same directory; the command line, and what makes it refuse to start |
@@ -107,7 +123,5 @@ Keys are told apart by what they serialize to. There is no way to remove a key y
 
 ## Not done yet
 
-* Generating a `main()` that adds every table of a `services` file (today the program lists them).
-* TLS, authentication, and a `Watch` that survives a restart of the server (the caller sees the stream end).
-* Removing a key; a `Watch` of all keys, or of a range.
-* A `Set` that is only made if the key has the value that the caller saw (compare-and-set).
+See [TODO.md](TODO.md): `List` and `WatchAll`, conflation of slow watchers and limits, authorization and TLS flags, history and an audit log, validation, the
+writer that sends to every node and anti-entropy between nodes, a web interface, and a generated `main()`.

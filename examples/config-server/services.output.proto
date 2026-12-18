@@ -2,21 +2,53 @@
 
 syntax = "proto2";
 
+import "config-meta.proto";
 import "mygame.proto";
 package mygame;
 
 // LocationConfig: a table from XY to LocationMetadata.
-message LocationConfig_KeyValue {
+// What a table holds for a key, and what Get, Watch and a file have of it: the value, and its metadata.
+message LocationConfig_Entry {
+  required config_server.Meta meta = 1;
+  // absent exactly when meta.deleted
+  optional LocationMetadata value = 2;
+}
+
+message LocationConfig_SetRequest {
   required XY key = 1;
   required LocationMetadata value = 2;
+  // The time of the write, in microseconds since the epoch (a writer that sends to every node gives it);
+  // absent: the server's, which is above the key's version.
+  optional uint64 version = 3;
+  // Compare-and-set: only if the key is now at this version (0: if it has none).
+  optional uint64 expected_version = 4;
 }
-// What Set replaced: absent if the key had no value.
-message LocationConfig_OptionalValue {
-  optional LocationMetadata value = 1;
+
+message LocationConfig_DeleteRequest {
+  required XY key = 1;
+  optional uint64 version = 2;
+  optional uint64 expected_version = 3;
+}
+
+// What Set and Delete answer.
+message LocationConfig_SetReply {
+  // Of the entry that the write made.
+  required config_server.Meta meta = 1;
+  // The entry that it replaced, if the key had one (a deleted key has one: it is a tombstone).
+  optional LocationConfig_Entry replaced = 2;
 }
 
 service LocationConfig {
-  rpc Get(XY) returns (LocationMetadata);
-  rpc Watch(XY) returns (stream LocationMetadata);
-  rpc Set(LocationConfig_KeyValue) returns (LocationConfig_OptionalValue);
+  // The value of a key, with its metadata. NOT_FOUND if it has none (never set, or deleted: GetMeta tells which).
+  rpc Get(XY) returns (LocationConfig_Entry);
+  // The metadata only. NOT_FOUND only if the key was never set.
+  rpc GetMeta(XY) returns (config_server.Meta);
+  // Stores a value. Refused (ALREADY_EXISTS) if the key has an entry that is not older.
+  rpc Set(LocationConfig_SetRequest) returns (LocationConfig_SetReply);
+  // Removes a value, leaving a tombstone that is itself a version.
+  rpc Delete(LocationConfig_DeleteRequest) returns (LocationConfig_SetReply);
+  // The entry that the key has now (a tombstone if it was deleted; nothing if it was never set), and then each change.
+  rpc Watch(XY) returns (stream LocationConfig_Entry);
+  // This node's clock.
+  rpc GetTime(config_server.TimeRequest) returns (config_server.TimeReply);
 }

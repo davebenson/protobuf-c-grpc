@@ -1,0 +1,26 @@
+// The messages that every table of a configuration server shares (see TODO.md and README.md).
+syntax = "proto2";
+
+package config_server;
+
+// What is known of the value of a key, apart from the value: in an Entry, in a Get, a Watch and a file.
+message Meta {
+  // The time of the write in microseconds since the epoch, as the writer gave it (or the server, if the writer gave none).
+  // It is what orders the writes of a key: see TODO.md, "Versions".
+  required uint64 version = 1;
+  // The serialized size of the value in bytes (0 for a deleted key).
+  required uint32 value_size = 2;
+  // A tombstone: the key had a value, and has none.
+  required bool deleted = 3;
+  // When THIS node stored the entry, by its clock, in microseconds since the epoch: for people. It differs between nodes, and is
+  // never compared, replicated or signed.
+  required uint64 stored_time_us = 4;
+}
+
+message TimeRequest {
+}
+
+// The clock of a node, in microseconds since the epoch.
+message TimeReply {
+  required uint64 time_us = 1;
+}

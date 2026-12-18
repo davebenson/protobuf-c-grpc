@@ -141,21 +141,28 @@ typedef struct {
 } Reply;
 
 static void
-on_value(const Cfgtest__Value *v, const ProtobufCError *e, void *d)
+on_entry(const Cfgtest__SettingsEntry *entry, const ProtobufCError *e, void *d)
 {
 	Reply *r = d;
 
 	r->done++;
 	r->code = e != NULL ? e->code : 0;
-	r->has_value = v != NULL;
-	if (v != NULL)
-		snprintf(r->text, sizeof r->text, "%s", v->text != NULL ? v->text : "");
+	r->has_value = entry != NULL && entry->value != NULL;
+	if (r->has_value)
+		snprintf(r->text, sizeof r->text, "%s", entry->value->text != NULL ? entry->value->text : "");
 }
 
 static void
-on_set(const Cfgtest__SettingsOptionalValue *ov, const ProtobufCError *e, void *d)
+on_set(const Cfgtest__SettingsSetReply *reply, const ProtobufCError *e, void *d)
 {
-	on_value(ov != NULL ? ov->value : NULL, e, d);
+	Reply *r = d;
+
+	r->done++;
+	r->code = e != NULL ? e->code : 0;
+	r->has_value = reply != NULL && reply->replaced != NULL && reply->replaced->value != NULL;
+	if (r->has_value)
+		snprintf(r->text, sizeof r->text, "%s",
+			 reply->replaced->value->text != NULL ? reply->replaced->value->text : "");
 }
 
 static void
@@ -165,7 +172,7 @@ do_get(ProtobufCAsyncSvc *svc, const char *name, Reply *r)
 
 	k.name = (char *) name;
 	memset(r, 0, sizeof *r);
-	cfgtest__settings__async_svc__get(svc, &k, on_value, r);
+	cfgtest__settings__async_svc__get(svc, &k, on_entry, r);
 }
 
 static void
@@ -173,14 +180,14 @@ do_set(ProtobufCAsyncSvc *svc, const char *name, const char *text, Reply *r)
 {
 	Cfgtest__Key k = CFGTEST__KEY__INIT;
 	Cfgtest__Value v = CFGTEST__VALUE__INIT;
-	Cfgtest__SettingsKeyValue kv = CFGTEST__SETTINGS__KEY_VALUE__INIT;
+	Cfgtest__SettingsSetRequest req = CFGTEST__SETTINGS__SET_REQUEST__INIT;
 
 	k.name = (char *) name;
 	v.text = (char *) text;
-	kv.key = &k;
-	kv.value = &v;
+	req.key = &k;
+	req.value = &v;
 	memset(r, 0, sizeof *r);
-	cfgtest__settings__async_svc__set(svc, &kv, on_set, r);
+	cfgtest__settings__async_svc__set(svc, &req, on_set, r);
 }
 
 typedef struct {
@@ -196,10 +203,10 @@ on_watch(const ProtobufCMessage *m, const ProtobufCError *e, void *d)
 	Watch *w = d;
 
 	if (m != NULL) {
-		const Cfgtest__Value *v = (const Cfgtest__Value *) m;
+		const Cfgtest__SettingsEntry *entry = (const Cfgtest__SettingsEntry *) m;
 
 		test_assert(w->n < 8);
-		snprintf(w->text[w->n++], 32, "%s", v->text != NULL ? v->text : "");
+		snprintf(w->text[w->n++], 32, "%s", entry->value != NULL && entry->value->text != NULL ? entry->value->text : "");
 	} else {
 		w->ended++;
 		w->code = e != NULL ? e->code : 0;
@@ -290,7 +297,7 @@ test_serving_and_persistence(void)
 	test_assert(r.code == PROTOBUF_C_ERROR_NOT_FOUND);
 	k.name = "motd";
 	memset(&w, 0, sizeof w);
-	s = test_responses(&cfgtest__value__descriptor, on_watch, &w);
+	s = test_responses(&cfgtest__settings__entry__descriptor, on_watch, &w);
 	cfgtest__settings__async_svc__watch(svc, &k, s);
 	do_set(svc, "motd", "first", &r);
 	RUN_UNTIL(r.done == 1 && w.n == 1);
@@ -319,7 +326,7 @@ test_serving_and_persistence(void)
 	RUN_UNTIL(r.done == 1);
 	test_assert(r.code == 0 && strcmp(r.text, "second") == 0);
 	memset(&w, 0, sizeof w);
-	s = test_responses(&cfgtest__value__descriptor, on_watch, &w);
+	s = test_responses(&cfgtest__settings__entry__descriptor, on_watch, &w);
 	cfgtest__settings__async_svc__watch(svc, &k, s);
 	RUN_UNTIL(w.n == 1);
 	test_assert(strcmp(w.text[0], "second") == 0);

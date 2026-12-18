@@ -59,10 +59,10 @@ on_watch(const ProtobufCMessage *m, const ProtobufCError *e, void *d)
 	Watch *w = d;
 
 	if (m != NULL) {
-		const Cfgtest__Value *v = (const Cfgtest__Value *) m;
+		const Cfgtest__SettingsEntry *entry = (const Cfgtest__SettingsEntry *) m;
 
 		test_assert(w->n < 8);
-		snprintf(w->text[w->n++], 32, "%s", v->text != NULL ? v->text : "");
+		snprintf(w->text[w->n++], 32, "%s", entry->value != NULL && entry->value->text != NULL ? entry->value->text : "");
 	} else {
 		w->ended++;
 		w->code = e != NULL ? e->code : 0;
@@ -75,11 +75,11 @@ typedef struct {
 } SetDone;
 
 static void
-on_set(const Cfgtest__SettingsOptionalValue *ov, const ProtobufCError *e, void *d)
+on_set(const Cfgtest__SettingsSetReply *reply, const ProtobufCError *e, void *d)
 {
 	SetDone *s = d;
 
-	(void) ov;
+	(void) reply;
 	s->done++;
 	s->code = e != NULL ? e->code : 0;
 }
@@ -89,20 +89,20 @@ do_set(ProtobufCAsyncSvc *client_svc, const char *name, const char *text, SetDon
 {
 	Cfgtest__Key k = CFGTEST__KEY__INIT;
 	Cfgtest__Value v = CFGTEST__VALUE__INIT;
-	Cfgtest__SettingsKeyValue kv = CFGTEST__SETTINGS__KEY_VALUE__INIT;
+	Cfgtest__SettingsSetRequest req = CFGTEST__SETTINGS__SET_REQUEST__INIT;
 
 	k.name = (char *) name;
 	v.text = (char *) text;
-	kv.key = &k;
-	kv.value = &v;
-	cfgtest__settings__async_svc__set(client_svc, &kv, on_set, done);
+	req.key = &k;
+	req.value = &v;
+	cfgtest__settings__async_svc__set(client_svc, &req, on_set, done);
 }
 
 static ProtobufCPushStream *
 do_watch(ProtobufCAsyncSvc *client_svc, const char *name, Watch *w)
 {
 	Cfgtest__Key k = CFGTEST__KEY__INIT;
-	ProtobufCPushStream *s = test_responses(&cfgtest__value__descriptor, on_watch, w);
+	ProtobufCPushStream *s = test_responses(&cfgtest__settings__entry__descriptor, on_watch, w);
 
 	k.name = (char *) name;
 	cfgtest__settings__async_svc__watch(client_svc, &k, s);

@@ -12,13 +12,16 @@ The input is written by hand:
 
     config_server LocationConfig XY -> LocationMetadata;
 
-Each `config_server NAME KEY -> VALUE;` is a table from KEY to VALUE (messages), which is
-a service NAME with three methods, and the messages that they need:
+Each `config_server NAME KEY -> VALUE;` is a table from KEY to VALUE (messages), which is a service NAME and the messages
+that it needs (NAME_Entry, NAME_SetRequest, NAME_DeleteRequest, NAME_SetReply; config-meta.proto has Meta, which every table shares):
 
     service NAME {
-      rpc Get(KEY) returns (VALUE);                          // the value of a key
-      rpc Watch(KEY) returns (stream VALUE);                 // the value now (if any), and each change
-      rpc Set(NAME_KeyValue) returns (NAME_OptionalValue);   // stores a value; says the one it replaced
+      rpc Get(KEY) returns (NAME_Entry);                        // the value of a key, with its metadata
+      rpc GetMeta(KEY) returns (config_server.Meta);            // the metadata only
+      rpc Set(NAME_SetRequest) returns (NAME_SetReply);
+      rpc Delete(NAME_DeleteRequest) returns (NAME_SetReply);
+      rpc Watch(KEY) returns (stream NAME_Entry);               // the entry now, and each change
+      rpc GetTime(config_server.TimeRequest) returns (config_server.TimeReply);
     }
 
 config_service_implement() (config-service.h) makes the ProtobufCAsyncSvc of such a service.
@@ -97,7 +100,7 @@ def parse(text):
         raise Error("no config_server")
     seen = {}
     for line, name, _, _ in servers:
-        for n in (name, name + "_KeyValue", name + "_OptionalValue"):
+        for n in (name, name + "_Entry", name + "_SetRequest", name + "_DeleteRequest", name + "_SetReply"):
             if n in seen:
                 raise Error('line %d: "%s" is already defined, by line %d' % (line, n, seen[n]))
             seen[n] = line
@@ -107,27 +110,60 @@ def parse(text):
 def generate(text, source="services"):
     imports, package, servers = parse(text)
     out = ["// Generated from %s by gen-services.py: do not edit." % os.path.basename(source), "",
-           'syntax = "proto2";', ""]
+           'syntax = "proto2";', "",
+           'import "config-meta.proto";']
     for f in imports:
         out.append('import "%s";' % f)
     if package:
         out.append("package %s;" % package)
     for _, name, key, value in servers:
+        entry, setreq, delreq, setrep = ("%s_%s" % (name, n) for n in ("Entry", "SetRequest", "DeleteRequest", "SetReply"))
         out += ["",
                 "// %s: a table from %s to %s." % (name, key, value),
-                "message %s_KeyValue {" % name,
+                "// What a table holds for a key, and what Get, Watch and a file have of it: the value, and its metadata.",
+                "message %s {" % entry,
+                "  required config_server.Meta meta = 1;",
+                "  // absent exactly when meta.deleted",
+                "  optional %s value = 2;" % value,
+                "}",
+                "",
+                "message %s {" % setreq,
                 "  required %s key = 1;" % key,
                 "  required %s value = 2;" % value,
+                "  // The time of the write, in microseconds since the epoch (a writer that sends to every node gives it);",
+                "  // absent: the server's, which is above the key's version.",
+                "  optional uint64 version = 3;",
+                "  // Compare-and-set: only if the key is now at this version (0: if it has none).",
+                "  optional uint64 expected_version = 4;",
                 "}",
-                "// What Set replaced: absent if the key had no value.",
-                "message %s_OptionalValue {" % name,
-                "  optional %s value = 1;" % value,
+                "",
+                "message %s {" % delreq,
+                "  required %s key = 1;" % key,
+                "  optional uint64 version = 2;",
+                "  optional uint64 expected_version = 3;",
+                "}",
+                "",
+                "// What Set and Delete answer.",
+                "message %s {" % setrep,
+                "  // Of the entry that the write made.",
+                "  required config_server.Meta meta = 1;",
+                "  // The entry that it replaced, if the key had one (a deleted key has one: it is a tombstone).",
+                "  optional %s replaced = 2;" % entry,
                 "}",
                 "",
                 "service %s {" % name,
-                "  rpc Get(%s) returns (%s);" % (key, value),
-                "  rpc Watch(%s) returns (stream %s);" % (key, value),
-                "  rpc Set(%s_KeyValue) returns (%s_OptionalValue);" % (name, name),
+                "  // The value of a key, with its metadata. NOT_FOUND if it has none (never set, or deleted: GetMeta tells which).",
+                "  rpc Get(%s) returns (%s);" % (key, entry),
+                "  // The metadata only. NOT_FOUND only if the key was never set.",
+                "  rpc GetMeta(%s) returns (config_server.Meta);" % key,
+                "  // Stores a value. Refused (ALREADY_EXISTS) if the key has an entry that is not older.",
+                "  rpc Set(%s) returns (%s);" % (setreq, setrep),
+                "  // Removes a value, leaving a tombstone that is itself a version.",
+                "  rpc Delete(%s) returns (%s);" % (delreq, setrep),
+                "  // The entry that the key has now (a tombstone if it was deleted; nothing if it was never set), and then each change.",
+                "  rpc Watch(%s) returns (stream %s);" % (key, entry),
+                "  // This node's clock.",
+                "  rpc GetTime(config_server.TimeRequest) returns (config_server.TimeReply);",
                 "}"]
     return "\n".join(out) + "\n"
 

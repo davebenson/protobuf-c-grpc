@@ -3,6 +3,21 @@
 What exists: Get, Set, Watch of one table (`config-service.h`), values as files (`--data-dir`), `main()` helpers,
 `gen-services.py`. This file is the plan beyond that. Decisions made so far are first, because they shape the rest.
 
+## Status
+
+Done (the API is as in "The service, redesigned", for the first six methods):
+
+* `config-meta.proto` (`Meta`, and the time messages), and `gen-services.py` writing, for each table, `NAME_Entry`, `NAME_SetRequest`, `NAME_DeleteRequest`,
+  `NAME_SetReply` and the service with `Get`, `GetMeta`, `Set`, `Delete`, `Watch` and `GetTime`.
+* Per-key versions that are times, with the order (version, delete over value, the bytes), the refusal of older writes and of a clock too far ahead,
+  server-assigned versions, compare-and-set, tombstones, and `stored_time_us`.
+* Files that are the serialized Entry (the tombstone too), read when a key is first used, written before the table changes.
+* A watcher is given the current entry (a tombstone as one that is deleted) and each change.
+
+Not done: `List`, `WatchAll`; the key recoverable from the file name; conflation and limits; everything under the headings below.
+(`config_service_implement()` takes exactly the six methods for now; it will take the required ones and any of the optional ones when `List` and
+`WatchAll` come.)
+
 ## Decisions
 
 1. **The generated API may change now** (nothing depends on it). So the changes that alter it come first.

@@ -936,22 +936,23 @@ if(BUILD_TESTS)
       DEPENDS ${CS}/services ${CSX}/gen-services.py)
     add_custom_command(
       OUTPUT ${CSB}/cfgtest.pb-c.c ${CSB}/cfgtest.pb-c.h ${CSB}/services.output.pb-c.c ${CSB}/services.output.pb-c.h
-      COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C} -I${CS} -I${CSB} --c_out=${CSB}
-              ${CS}/cfgtest.proto ${CSB}/services.output.proto
-      DEPENDS ${CS}/cfgtest.proto ${CSB}/services.output.proto)
+             ${CSB}/config-meta.pb-c.c ${CSB}/config-meta.pb-c.h
+      COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C} -I${CS} -I${CSB} -I${CSX} --c_out=${CSB}
+              ${CS}/cfgtest.proto ${CSB}/services.output.proto ${CSX}/config-meta.proto
+      DEPENDS ${CS}/cfgtest.proto ${CSB}/services.output.proto ${CSX}/config-meta.proto)
     add_custom_command(
       OUTPUT ${CSB}/services.output.svc.pb-c.c ${CSB}/services.output.svc.pb-c.h
-      COMMAND ${PROTOC} --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC} -I${CS} -I${CSB} --c-svc_out=${CSB}
+      COMMAND ${PROTOC} --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC} -I${CS} -I${CSB} -I${CSX} --c-svc_out=${CSB}
               ${CS}/cfgtest.proto ${CSB}/services.output.proto
-      DEPENDS ${CS}/cfgtest.proto ${CSB}/services.output.proto protoc-gen-c-svc)
+      DEPENDS ${CS}/cfgtest.proto ${CSB}/services.output.proto ${CSX}/config-meta.proto protoc-gen-c-svc)
     add_executable(test-config-service t/config-service.c ${CSX}/config-service.c
-      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c)
+      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c ${CSB}/config-meta.pb-c.c)
     target_include_directories(test-config-service PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/t ${CSX} ${CSB} ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test-config-service protobuf-c-grpc)
     add_test(NAME config-service COMMAND test-config-service)
     add_executable(test-config-service-net t/config-service-net.c t/loop-backend-poll.c ${CSX}/config-service.c
-      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c)
+      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c ${CSB}/config-meta.pb-c.c)
     target_include_directories(test-config-service-net PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/t ${CSX} ${CSB} ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test-config-service-net protobuf-c-grpc)
@@ -959,7 +960,7 @@ if(BUILD_TESTS)
     set_tests_properties(config-service-net PROPERTIES TIMEOUT 60)
     add_executable(test-config-server-main t/config-server-main.c t/loop-backend-poll.c ${CSX}/config-service.c
       ${CSX}/config-server-main.c
-      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c)
+      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c ${CSB}/config-meta.pb-c.c)
     target_include_directories(test-config-server-main PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/t ${CSX} ${CSB} ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test-config-server-main protobuf-c-grpc)
@@ -972,16 +973,17 @@ if(BUILD_TESTS)
     file(MAKE_DIRECTORY ${CXB})
     add_custom_command(
       OUTPUT ${CXB}/mygame.pb-c.c ${CXB}/mygame.pb-c.h ${CXB}/services.output.pb-c.c ${CXB}/services.output.pb-c.h
+             ${CXB}/config-meta.pb-c.c ${CXB}/config-meta.pb-c.h
       COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C} -I${CSX} --c_out=${CXB}
-              ${CSX}/mygame.proto ${CSX}/services.output.proto
-      DEPENDS ${CSX}/mygame.proto ${CSX}/services.output.proto)
+              ${CSX}/mygame.proto ${CSX}/services.output.proto ${CSX}/config-meta.proto
+      DEPENDS ${CSX}/mygame.proto ${CSX}/services.output.proto ${CSX}/config-meta.proto)
     add_custom_command(
       OUTPUT ${CXB}/services.output.svc.pb-c.c ${CXB}/services.output.svc.pb-c.h
       COMMAND ${PROTOC} --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC} -I${CSX} --c-svc_out=${CXB}
               ${CSX}/mygame.proto ${CSX}/services.output.proto
-      DEPENDS ${CSX}/mygame.proto ${CSX}/services.output.proto protoc-gen-c-svc)
+      DEPENDS ${CSX}/mygame.proto ${CSX}/services.output.proto ${CSX}/config-meta.proto protoc-gen-c-svc)
     add_executable(location-config-server ${CSX}/main.c ${CSX}/config-service.c ${CSX}/config-server-main.c
-      ${CXB}/mygame.pb-c.c ${CXB}/services.output.pb-c.c ${CXB}/services.output.svc.pb-c.c)
+      ${CXB}/mygame.pb-c.c ${CXB}/services.output.pb-c.c ${CXB}/services.output.svc.pb-c.c ${CXB}/config-meta.pb-c.c)
     target_include_directories(location-config-server PRIVATE ${CSX} ${CXB} ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(location-config-server protobuf-c-grpc)
     add_test(NAME location-config-server-help COMMAND location-config-server --help)
