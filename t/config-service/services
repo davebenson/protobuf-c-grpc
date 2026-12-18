@@ -1,4 +1,4 @@
-// processed into services.output.proto by example-config-server/gen-services.py
+// processed into services.output.proto by examples/config-server/gen-services.py
 import "cfgtest.proto"
 package "cfgtest"
 

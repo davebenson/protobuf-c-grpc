@@ -1,5 +1,5 @@
 /*
- * The configuration service (example-config-server) in a real server, called by a real
+ * The configuration service (examples/config-server) in a real server, called by a real
  * client: a Watch stays open, hears of a Set made by another call, and goes away with a
  * cancel (the client's RST_STREAM, which the server turns into the stream's cancel()),
  * and with the client's connection; the service is then destroyed after the server.

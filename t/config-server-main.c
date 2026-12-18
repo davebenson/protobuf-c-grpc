@@ -1,5 +1,5 @@
 /*
- * The functions of a configuration server's main() (example-config-server/config-server-main.h): a
+ * The functions of a configuration server's main() (examples/config-server/config-server-main.h): a
  * server is started in a process of its own, as a program made with them would be (fork, and the
  * three calls), used by a client, stopped with SIGTERM, and started again on the same directory,
  * which has the values; and the command line and the mistakes that make it exit.

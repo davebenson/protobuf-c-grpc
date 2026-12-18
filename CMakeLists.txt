@@ -923,10 +923,10 @@ if(BUILD_TESTS)
   upstream_test(issue440 SOURCES ${UP}/t/issue440/issue440.c PROTOS t/issue440/issue440)
   upstream_test(issue804 SOURCES ${UP}/t/issue804/issue804.c PROTOS t/issue804/issue804)
 
-  # the configuration server of example-config-server: its .proto is made by gen-services.py from t/config-service/services
+  # the configuration server of examples/config-server: its .proto is made by gen-services.py from t/config-service/services
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
-    set(CSX ${CMAKE_CURRENT_SOURCE_DIR}/example-config-server)
+    set(CSX ${CMAKE_CURRENT_SOURCE_DIR}/examples/config-server)
     set(CS ${CMAKE_CURRENT_SOURCE_DIR}/t/config-service)
     set(CSB ${CMAKE_CURRENT_BINARY_DIR}/t/config-service)
     file(MAKE_DIRECTORY ${CSB})
@@ -966,9 +966,9 @@ if(BUILD_TESTS)
     add_test(NAME config-server-main COMMAND test-config-server-main)
     set_tests_properties(config-server-main PROPERTIES TIMEOUT 120)
 
-    # the example: a server for the tables of example-config-server/services; services.output.proto, which is made from
+    # the example: a server for the tables of examples/config-server/services; services.output.proto, which is made from
     # it by gen-services.py and kept beside it, is checked to be up to date
-    set(CXB ${CMAKE_CURRENT_BINARY_DIR}/example-config-server)
+    set(CXB ${CMAKE_CURRENT_BINARY_DIR}/examples/config-server)
     file(MAKE_DIRECTORY ${CXB})
     add_custom_command(
       OUTPUT ${CXB}/mygame.pb-c.c ${CXB}/mygame.pb-c.h ${CXB}/services.output.pb-c.c ${CXB}/services.output.pb-c.h

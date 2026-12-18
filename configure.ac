@@ -182,7 +182,7 @@ AC_ARG_WITH([protoc-gen-c], AS_HELP_STRING([--with-protoc-gen-c=PATH], [protoc-g
 AS_IF([test "x$with_protoc" != x], [PROTOC="$with_protoc"], [AC_PATH_PROG([PROTOC], [protoc])])
 AS_IF([test "x$with_protoc_gen_c" != x], [PROTOC_GEN_C="$with_protoc_gen_c"], [AC_PATH_PROG([PROTOC_GEN_C], [protoc-gen-c])])
 AC_SUBST([PROTOC])
-# the generator of the configuration server example (example-config-server/gen-services.py)
+# the generator of the configuration server example (examples/config-server/gen-services.py)
 AC_PATH_PROG([PYTHON3], [python3])
 AC_SUBST([PROTOC_GEN_C])
 

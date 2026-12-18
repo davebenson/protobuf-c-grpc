@@ -1,5 +1,5 @@
 /*
- * config_service_implement() (example-config-server/config-service.h): the service of a table
+ * config_service_implement() (examples/config-server/config-service.h): the service of a table
  * from keys to values that gen-services.py makes the .proto of, called in-process through
  * the generated helpers. Get, Set and Watch; the watchers of one key and of another;
  * a caller that goes away; the service being destroyed with watchers; and the descriptors
