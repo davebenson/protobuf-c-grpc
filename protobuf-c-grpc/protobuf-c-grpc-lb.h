@@ -181,7 +181,7 @@ typedef struct ProtobufCGrpcLbOptions {
 	/**
 	 * Required: the options of the client, with the differences that `host` and `port` do not say where to connect
 	 * (the resolver does): `host` is the name of the service, which is what the client calls itself (its `:authority`,
-	 * the name of the TLS sessions: both can be given with `authority` and `server_name`), and `port` is not used.
+	 * the name of the TLS sessions: both can be given with `authority` and `server_name`), and `port` is only what `:authority` says (as `host:port`), unless `authority` is given.
 	 */
 	const ProtobufCGrpcClientOptions *client;
 	/** Required. The client owns it from a successful return: it is freed with the client. If the function fails,

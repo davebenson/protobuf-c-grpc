@@ -17,8 +17,8 @@ was found by reading it and has not been tested.
 | [Cancellation](#cancellation) | Clients and handlers |
 | [Compression](#compression) | Supported: negotiated, ranked, per call |
 | [Custom Backend Metrics](#custom-backend-metrics) | Missing |
-| [Custom Load Balancing Policies](#custom-load-balancing-policies) | Missing |
-| [Custom Name Resolution](#custom-name-resolution) | By hand |
+| [Custom Load Balancing Policies](#custom-load-balancing-policies) | Supported (optional library): `pick_first`, `round_robin`, your own |
+| [Custom Name Resolution](#custom-name-resolution) | Supported (optional library): static list, DNS, your own |
 | [Deadlines](#deadlines) | Mostly supported |
 | [Debugging](#debugging) | Minimal |
 | [Error Handling](#error-handling) | Supported |
@@ -27,6 +27,7 @@ was found by reading it and has not been tested.
 | [Health Checking](#health-checking) | By implementing the service yourself |
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
+| [Load Balancing](#load-balancing) | Supported (optional library): DNS and `round_robin` |
 | [Metadata](#metadata) | Supported (headers and trailers, both ends) |
 | [OpenTelemetry Metrics](#opentelemetry-metrics) | By writing a stats observer |
 | [Performance Best Practices](#performance-best-practices) | See below |
@@ -240,39 +241,48 @@ Needs trailing [metadata](#metadata) and
 
 [Guide](https://grpc.io/docs/guides/custom-load-balancing/)
 
-A client has one connection to one server. It tries the addresses of a name in
-order until one connects.
+Supported by the optional `protobuf-c-grpc-lb` library: see
+[Load Balancing](#load-balancing) for how to set one up, and
+[LOAD_BALANCING.md](LOAD_BALANCING.md#policies) for the interface.
 
-* A proxy or L4 load balancer in front of the servers works. An L4 balancer
-  spreads connections, not calls, so one client stays on one server.
-* To spread calls yourself, make one client per server and take turns among
-  their service handles.
+A policy is a struct of three functions: `update` (the subchannels now, in the
+resolver's order), `pick` (the subchannel for a new call, or NULL to fail it) and
+`destroy`. `pick_first` and `round_robin` are the two that come with it; each is
+about 60 lines, as examples. A client that does not use the library has one
+connection to one server, as before.
 
 **To improve**
 
-* `round_robin` over all the addresses of a name, then a picker plugin.
-* This needs a resolver that returns addresses to the core, which today never
-  sees them: the I/O adapter resolves and connects.
+* A policy is not told when a call ends, so it cannot balance by load (least
+  requests, or by [backend metrics](#custom-backend-metrics)).
+* Weights (`ProtobufCGrpcLbAddress::weight` is kept and not used), subsetting and
+  outlier detection.
 
 ## Custom Name Resolution
 
 [Guide](https://grpc.io/docs/guides/custom-name-resolution/)
 
-`host` is a name or address, resolved by the I/O adapter at each connection
-attempt. There are no target URIs (`dns:`, `unix:`, `xds:`).
+Supported by the optional `protobuf-c-grpc-lb` library: a resolver tells the
+whole list of addresses, again whenever it changes, and the client keeps the
+connections of the addresses that stay in the list. It comes with a static list
+and a DNS resolver; see [Load Balancing](#load-balancing) and
+[LOAD_BALANCING.md](LOAD_BALANCING.md#resolvers), which also shows how to write
+one (Kubernetes endpoints, Consul, a file).
 
-To use your own discovery, look the address up yourself and give it as `host`,
-setting `server_name` (for TLS) and `authority` to the name. A client cannot
-change address: make a new one.
+Without the library, `host` is a name or address, resolved by the I/O adapter at
+each connection attempt. There are no target URIs (`dns:`, `unix:`, `xds:`)
+except the unix-domain socket path of `host`. A plain client cannot change
+address: make a new one.
 
 The `poll`, `epoll`, `uring` and `dispatch` adapters resolve with a blocking
-`getaddrinfo()`, which stalls the whole loop. `uv` and GLib do not block.
+`getaddrinfo()`, which stalls the whole loop. `uv` and GLib do not block. The DNS
+resolver of the library looks names up on a thread of its own and gives the
+adapter IP addresses, so with it nothing blocks.
 
 **To improve**
 
-* Asynchronous resolution in the four blocking adapters.
-* Unix-domain sockets.
-* A resolver plugin that can report changes.
+* Asynchronous resolution in the four blocking adapters, for a plain client.
+* A Kubernetes endpoints resolver, and `dns:` and `unix:` target URIs.
 
 ## Deadlines
 
@@ -534,6 +544,136 @@ move new calls to a new connection.
 * Some randomness in `max_connection_age_ms`, so that connections made together
   do not all reconnect together.
 * `TCP_USER_TIMEOUT` on Linux.
+
+## Load Balancing
+
+[Blog: gRPC load balancing](https://grpc.io/blog/grpc-load-balancing/)
+
+Supported by the optional library `protobuf-c-grpc-lb`
+(`protobuf-c-grpc/protobuf-c-grpc-lb.h`; link `-lprotobuf-c-grpc-lb`, CMake target
+`protobuf-c-grpc-lb`, pkg-config module `libprotobuf-c-grpc-lb`). A client made with it
+takes its servers from a *resolver* and gives each call to a connection that a *policy*
+picks. Everything else about the client (services, deadlines, observers, TLS) is as for
+`protobuf_c_grpc_client_new()`.
+
+Do you need it? Not if a proxy or service mesh that understands HTTP/2 sits in front of
+the servers: it spreads *calls*, and the client needs only its address. An L4 balancer
+(`kube-proxy`, a cloud TCP balancer) spreads *connections*, so one client, with its one
+connection, stays on one server: that is what this is for. Use it when the client has to
+spread its calls over several servers itself.
+
+**DNS round-robin**: one name that resolves to several servers (a headless
+Kubernetes service, a DNS record with many A records), and the calls going to them in
+turn.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <protobuf-c-grpc/protobuf-c-grpc.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-lb.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-poll.h>
+#include "greeter.svc.pb-c.h"
+
+static ProtobufCGrpcPollLoop *loop;
+static int pending = 4;
+
+static void
+on_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *data)
+{
+    (void) data;
+    if (reply != NULL)
+        printf("%s\n", reply->message);
+    else
+        fprintf(stderr, "failed: %s\n", error->message ? error->message : "?");
+    if (--pending == 0)        /* the resolver's timer keeps the loop alive: stop it */
+        protobuf_c_grpc_poll_loop_stop(loop);
+}
+
+int
+main(void)
+{
+    loop = protobuf_c_grpc_poll_loop_new();
+    ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
+    po.loop = loop;
+
+    /* the client: what it calls itself (the service's name and port), and its I/O system */
+    ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+    co.io = protobuf_c_grpc_io_system_new_poll(&po);
+    co.host = "greeter.example.com";
+    co.port = 50051;
+
+    /* where the servers are: the A and AAAA records of the name, looked up again every 30 s */
+    ProtobufCGrpcLbResolverDnsOptions dns = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
+    dns.host = "greeter.example.com";
+    dns.port = 50051;
+
+    /* how a call picks one */
+    ProtobufCGrpcLbOptions lo = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
+    lo.client = &co;
+    lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dns);
+    lo.policy = protobuf_c_grpc_lb_policy_round_robin_new();
+
+    ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lo);
+    if (client == NULL) {
+        /* nothing was taken: they are still ours to free */
+        if (lo.resolver) lo.resolver->destroy(lo.resolver);
+        if (lo.policy) lo.policy->destroy(lo.policy);
+        fprintf(stderr, "cannot make the client\n");
+        return 1;
+    }
+
+    ProtobufCAsyncSvc *greeter = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+    Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+    req.name = "world";
+    for (int i = 0; i < 4; i++)         /* the calls go to the servers in turn */
+        example__greeter__async_svc__say_hello(greeter, &req, on_reply, NULL);
+
+    protobuf_c_grpc_poll_loop_run(loop);   /* until the last call is done */
+    protobuf_c_grpc_client_free(client);
+    protobuf_c_grpc_poll_loop_run(loop);   /* lets the resolver's lookup thread and the connections finish */
+    return 0;
+}
+```
+
+What to know:
+
+* **`host` and `port` of the client are the service's name, not a server.** They are
+  what the client calls itself (`:authority`, and the name that the TLS certificate
+  is checked against). The addresses come from the resolver. Give `co.server_name` or
+  `co.authority` if they should be other than the name.
+* **The first lookup is waited for**, up to 5 seconds (`first_wait_ms`), so that the
+  first call has servers. If DNS is slow or down, the client is made anyway and calls
+  fail `UNAVAILABLE` until the answer comes.
+* **The name is looked up again every 30 seconds** (`refresh_ms`), and when a
+  connection fails. A server that stays in the list keeps its connection; one that
+  leaves finishes its calls and is closed; a new one gets calls as soon as it is ready.
+  DNS gives no time to live, so a change is seen within `refresh_ms`.
+* **`round_robin`** connects to every address at the first call and spreads calls over
+  those that are ready. With `pick_first` the client uses the first address that works
+  and stays with it. For a client that must follow the servers as they come and go,
+  use `round_robin`.
+* **It balances calls, not connections.** A long stream stays where it began. Servers can
+  set `max_connection_age_ms` (see [Keepalive](#keepalive)) so that clients reconnect,
+  and turn on keepalive on the client so that a server that has died is noticed.
+* The I/O adapter needs `post`: `poll`, `epoll`, `uv`, GLib and `uring` have it;
+  `dispatch` does not (a static list works with it).
+* **Watch it**: each address's state is an event (`subchannel_state`, with the address),
+  each new list is another (`lb_addresses`), and the statistics and Prometheus have
+  the subchannels in each state; see [EVENTS.md](EVENTS.md) and
+  [METRICS.md](METRICS.md).
+
+A fixed list instead of DNS (the addresses of a config file, or of a service registry
+that you poll) is `protobuf_c_grpc_lb_resolver_static_new()`, and
+`protobuf_c_grpc_lb_resolver_static_set()` to change it later.
+
+How it is made (the subchannel, the resolver and policy interfaces, how an address is
+told from another, what it does not do) is in [LOAD_BALANCING.md](LOAD_BALANCING.md).
+
+**To improve**
+
+* Client-side health checking, so that a connected server that is not serving is left
+  out; a Kubernetes resolver; weights; [service config](#service-config) per method.
 
 ## Metadata
 
@@ -866,7 +1006,7 @@ Ordered by risk to a user, then by what unblocks the most.
 | 5 | Queue calls over the stream limit; `uv` `TCP_NODELAY` | performance (both small) |
 | 6 | Health service; retry and wait-for-ready | |
 | 7 | Compression per call, and a retry after UNIMPLEMENTED | (the rest of compression is done) |
-| 8 | Resolver, load balancing, service config, hedging, backend metrics | large deployments |
+| 8 | Service config, hedging, backend metrics, health checks for the balancer (resolvers and load balancing are done: [LOAD_BALANCING.md](LOAD_BALANCING.md)) | large deployments |
 
 ### Since the review of November 2026
 
@@ -874,5 +1014,6 @@ An earlier comparison with gRPC C++ listed gaps. Done since: server deadlines,
 protocol corrections, the client with reconnection and backoff, call
 credentials and authentication, TLS peer identity, reflection, statistics,
 per-call status and cancellation, handler-chosen status, keepalive, telling
-handlers of cancellation and of their deadline, and metadata. Still open: backpressure, graceful shutdown,
+handlers of cancellation and of their deadline, metadata, and client-side name
+resolution and load balancing. Still open: backpressure, graceful shutdown,
 compression, error details, health checking and interceptors.

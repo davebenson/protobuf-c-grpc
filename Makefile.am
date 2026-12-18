@@ -48,7 +48,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	stress/java/pom.xml stress/java/src/main/java/impl/StressMain.java stress/java/src/main/java/impl/MinServer.java stress/java/src/main/java/impl/MinClient.java \
 	stress/dotnet/Stress/Stress.csproj stress/dotnet/Stress/Program.cs stress/dotnet/MinServer/MinServer.csproj stress/dotnet/MinServer/Program.cs \
 	stress/dotnet/MinClient/MinClient.csproj stress/dotnet/MinClient/Program.cs \
-	METRICS.md THREADS.md TRANSPORTS.md stress/README.md \
+	METRICS.md THREADS.md TRANSPORTS.md LOAD_BALANCING.md stress/README.md \
 	libprotobuf-c-grpc.pc.in libprotobuf-c-grpc-uv.pc.in \
 	libprotobuf-c-grpc-openssl.pc.in libprotobuf-c-grpc-zlib.pc.in libprotobuf-c-grpc-zstd.pc.in libprotobuf-c-grpc-lb.pc.in libprotobuf-c-grpc-protovalidate.pc.in libprotobuf-c-grpc-snappy.pc.in protobuf-c-grpc/protobuf-c-grpc-zstd.h protobuf-c-grpc/protobuf-c-grpc-snappy.h protobuf-c-grpc/protobuf-c-grpc-compress.h t/compress.c libprotobuf-c-grpc-uring.pc.in libprotobuf-c-grpc-epoll.pc.in libprotobuf-c-grpc-password.pc.in libprotobuf-c-grpc-oauth.pc.in libprotobuf-c-grpc-http1.pc.in libprotobuf-c-grpc-gcp.pc.in gcp/service-account-key.proto t/gcp.c examples/gcp-service-account.c \
 	t/registry/registry.c t/registry/parse.c t/registry/descriptors.c t/registry/reflection.c t/registry/descriptor-sets.sh \

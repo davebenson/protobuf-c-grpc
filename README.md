@@ -63,6 +63,7 @@ distributions can split it into separate packages:
 | `protobuf-c-grpc-zstd`     | libzstd          | message compression: `zstd` |
 | `protobuf-c-grpc-snappy`   | libsnappy        | message compression: `snappy` (raw blocks) |
 | `protobuf-c-grpc-prometheus` | none           | Prometheus metrics (`protobuf-c-grpc-prometheus.h`): counters per method and status, latency and message-size histograms and a `GET /metrics` endpoint, in go-grpc-prometheus' names or gRPC's own OpenTelemetry names (gRFC A66); see [METRICS.md](METRICS.md) |
+| `protobuf-c-grpc-lb`       | none             | client-side load balancing (`protobuf-c-grpc-lb.h`): a client over several servers, with a static or DNS resolver and `pick_first` or `round_robin`; see [LOAD_BALANCING.md](LOAD_BALANCING.md) |
 | `protobuf-c-grpc-otlp`     | protobuf-c 1.5.3 or newer | an OTLP/gRPC metrics exporter (`protobuf-c-grpc-otlp.h`): pushes the A66 metrics of a Prometheus registry to an OpenTelemetry Collector; see [METRICS.md](METRICS.md) |
 
 Adapters are built when their dependencies are found; `--without-<name>` (or
