@@ -212,9 +212,23 @@ From the resolvers and balancers of awesome-grpc
 [jawlb](https://github.com/joa/jawlb)); see also the guides' sections on name
 resolution, load balancing and service config.
 
-- [ ] A resolver interface, with DNS (all addresses, re-resolved), a static list,
-  and Kubernetes endpoints; a client over several connections, with
-  `pick_first` and `round_robin`; client-side health checks.
+- [x] A resolver interface and a client over several connections
+  (`protobuf-c-grpc-lb.h`, library `protobuf-c-grpc-lb`): the resolver tells the
+  whole list each time, and an address that stays in the list keeps its
+  connection (the key is the IP, the port and the TLS name); a static resolver,
+  a DNS resolver (`getaddrinfo` on a thread, refreshed, retried with a backoff,
+  asked again when a connection fails, and waited for at start so that the first
+  call has addresses); `pick_first` and `round_robin`; subchannel and resolver
+  events, statistics and Prometheus gauges. The core pays for it only with the
+  `Subchannel` that the client's connection code was moved into (about 650
+  bytes of a stripped client program).
+- [ ] More of it: a Kubernetes endpoints resolver; client-side health checks (a
+  subchannel that is connected but not serving); weights for `round_robin`
+  (`ProtobufCGrpcLbAddress::weight` is kept and not used); calls made before the
+  first list of a resolver that cannot be waited for fail UNAVAILABLE instead of
+  waiting (the DNS resolver's first lookup is waited for, so only a resolver
+  of another kind meets it); per-address Prometheus labels, if anyone wants
+  them (left out for their cardinality).
 - [ ] Service config (retry, timeout and wait-for-ready per method), and then
   retries and hedging by it.
 - [ ] xDS, if there is a deployment that needs it.
