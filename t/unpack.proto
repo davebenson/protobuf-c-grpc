@@ -13,3 +13,47 @@ message Recursive {
 message RequiredInt32 {
   required int32 field = 42;
 }
+
+enum Color {
+  RED = 0;
+  GREEN = 1;
+  BLUE = 2;
+}
+
+// every type that can be packed, and so every way that packed data can be wrong
+message Packed {
+  repeated int32 i32 = 1 [packed = true];
+  repeated sint32 s32 = 2 [packed = true];
+  repeated uint32 u32 = 3 [packed = true];
+  repeated Color color = 4 [packed = true];
+  repeated int64 i64 = 5 [packed = true];
+  repeated sint64 s64 = 6 [packed = true];
+  repeated uint64 u64 = 7 [packed = true];
+  repeated bool flag = 8 [packed = true];
+  repeated fixed32 f32 = 9 [packed = true];
+  repeated sfixed32 sf32 = 10 [packed = true];
+  repeated float fl = 11 [packed = true];
+  repeated fixed64 f64 = 12 [packed = true];
+  repeated sfixed64 sf64 = 13 [packed = true];
+  repeated double d = 14 [packed = true];
+}
+
+// a default of every type
+message Defaults {
+  optional int32 i32 = 1 [default = -5];
+  optional sint32 s32 = 2 [default = -6];
+  optional sfixed32 sf32 = 3 [default = -7];
+  optional uint32 u32 = 4 [default = 8];
+  optional fixed32 f32 = 5 [default = 9];
+  optional float fl = 6 [default = 1.5];
+  optional Color color = 7 [default = BLUE];
+  optional int64 i64 = 8 [default = -10];
+  optional sint64 s64 = 9 [default = -11];
+  optional sfixed64 sf64 = 10 [default = -12];
+  optional uint64 u64 = 11 [default = 13];
+  optional fixed64 f64 = 12 [default = 14];
+  optional double d = 13 [default = 2.5];
+  optional bool flag = 14 [default = true];
+  optional bytes bin = 15 [default = "ab"];
+  optional string text = 16 [default = "dflt"];
+}

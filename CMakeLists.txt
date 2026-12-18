@@ -886,6 +886,43 @@ if(BUILD_TESTS)
   target_link_libraries(test-unpack protobuf-c-grpc)
   add_test(NAME unpack COMMAND test-unpack)
 
+  # protobuf-c's own tests of its generated code and of unpacking (third-party/protobuf-c, copied unchanged), built
+  # so that every protobuf_c_message_unpack() in them, and in the code generated for them, is
+  # protobuf_c_message_unpack_with_options() with no options (t/unpack-shim.c)
+  set(UP ${CMAKE_CURRENT_SOURCE_DIR}/third-party/protobuf-c)
+  set(UPB ${CMAKE_CURRENT_BINARY_DIR}/third-party/protobuf-c)
+  file(MAKE_DIRECTORY ${UPB})
+  find_path(UP_PBC_PROTO_DIR protobuf-c/protobuf-c.proto HINTS ${PROTOBUF_C_INCLUDE_DIRS} REQUIRED)
+  add_library(pbc-unpack-shim STATIC t/unpack-shim.c)
+  target_link_libraries(pbc-unpack-shim PUBLIC protobuf-c-grpc)
+  function(upstream_test name)   # upstream_test(name SOURCES src... PROTOS t/x... [DEFS def...])
+    cmake_parse_arguments(U "" "" "SOURCES;PROTOS;DEFS" ${ARGN})
+    set(gen)
+    foreach(p ${U_PROTOS})
+      add_custom_command(
+        OUTPUT ${UPB}/${p}.pb-c.c ${UPB}/${p}.pb-c.h
+        COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C}
+                -I${UP} -I${UP_PBC_PROTO_DIR} --c_out=${UPB} ${UP}/${p}.proto
+        DEPENDS ${UP}/${p}.proto)
+      list(APPEND gen ${UPB}/${p}.pb-c.c)
+    endforeach()
+    add_executable(pbc-${name} ${U_SOURCES} ${gen})
+    target_include_directories(pbc-${name} PRIVATE ${UP} ${UPB} ${PROTOBUF_C_INCLUDE_DIRS})
+    target_compile_definitions(pbc-${name} PRIVATE protobuf_c_message_unpack=pbc_unpack_shim ${U_DEFS})
+    target_compile_options(pbc-${name} PRIVATE -UNDEBUG)   # they use assert()
+    target_link_libraries(pbc-${name} pbc-unpack-shim protobuf-c-grpc)
+    add_test(NAME pbc-${name} COMMAND pbc-${name})
+  endfunction()
+  upstream_test(generated-code SOURCES ${UP}/t/generated-code/test-generated-code.c PROTOS t/test)
+  # the same source, for proto3: the generated code of t/test-proto3.proto is used instead
+  upstream_test(generated-code-proto3 SOURCES ${UP}/t/generated-code/test-generated-code.c
+                PROTOS t/test-proto3 DEFS PROTO3)
+  upstream_test(generated-code2 SOURCES ${UP}/t/generated-code2/test-generated-code2.c
+                PROTOS t/test-full t/test-optimized)
+  upstream_test(issue375 SOURCES ${UP}/t/issue375/issue375.c PROTOS t/issue375/issue375)
+  upstream_test(issue440 SOURCES ${UP}/t/issue440/issue440.c PROTOS t/issue440/issue440)
+  upstream_test(issue804 SOURCES ${UP}/t/issue804/issue804.c PROTOS t/issue804/issue804)
+
   add_executable(test-syncsvc t/syncsvc.c
     ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
   target_include_directories(test-syncsvc PRIVATE

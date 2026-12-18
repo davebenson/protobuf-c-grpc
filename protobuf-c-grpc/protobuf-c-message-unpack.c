@@ -947,7 +947,9 @@ parse_packed_repeated_member(ScannedMember *scanned_member,
 	const ProtobufCFieldDescriptor *field = scanned_member->field;
 	size_t *p_n = STRUCT_MEMBER_PTR(size_t, message, field->quantifier_offset);
 	size_t siz = sizeof_elt_in_repeated_array(field->type);
-	void *array = *(char **) member + siz * (*p_n);
+	/* (not `*(char **) member + ...`: that is NULL + 0 for an empty packed field, which UBSan reports; as in protobuf-c.c) */
+	char *base = *(char **) member;
+	void *array = base != NULL ? base + siz * (*p_n) : NULL;
 	const uint8_t *at = scanned_member->data + scanned_member->length_prefix_len;
 	size_t rem = scanned_member->len - scanned_member->length_prefix_len;
 	size_t count = 0;
@@ -1236,7 +1238,7 @@ unpack_message(const ProtobufCMessageDescriptor *desc, Unpacker *u,
 	ProtobufCMessage *rv;
 	size_t rem = len;
 	const uint8_t *at = data;
-	const ProtobufCFieldDescriptor *last_field = desc->fields + 0;
+	const ProtobufCFieldDescriptor *last_field = desc->fields;	/* (`fields + 0`, in protobuf-c.c, is NULL + 0 for a message with no fields) */
 	ScannedMember first_member_slab[1UL <<
 					FIRST_SCANNED_MEMBER_SLAB_SIZE_LOG2];
 

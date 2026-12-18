@@ -393,6 +393,70 @@ t/unpack.pb-c.c t/unpack.pb-c.h: $(top_srcdir)/t/unpack.proto
 	$(AM_V_GEN)$(MKDIR_P) t && $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) -I$(top_srcdir)/t --c_out=$(top_builddir)/t $(top_srcdir)/t/unpack.proto
 BUILT_SOURCES += t/unpack.pb-c.c t/unpack.pb-c.h
 CLEANFILES += t/unpack.pb-c.c t/unpack.pb-c.h
+# protobuf-c's own tests of its generated code and of unpacking (third-party/protobuf-c, copied unchanged), built so that
+# every protobuf_c_message_unpack() in them, and in the code generated for them, is
+# protobuf_c_message_unpack_with_options() with no options (t/unpack-shim.c). See third-party/protobuf-c/README.md.
+UPSTREAM = $(top_srcdir)/third-party/protobuf-c
+UPSTREAM_B = $(top_builddir)/third-party/protobuf-c
+UPSTREAM_CPPFLAGS = $(AM_CPPFLAGS) -I$(UPSTREAM) -I$(UPSTREAM_B) -UNDEBUG -Dprotobuf_c_message_unpack=pbc_unpack_shim
+check_LTLIBRARIES += libpbc-unpack-shim.la
+libpbc_unpack_shim_la_SOURCES = t/unpack-shim.c
+libpbc_unpack_shim_la_LIBADD = libprotobuf-c-grpc.la
+UPSTREAM_PROTOC = $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) -I$(UPSTREAM) -I$(PROTOBUF_C_INCLUDEDIR) --c_out=$(UPSTREAM_B)
+
+check_PROGRAMS += third-party/protobuf-c/pbc-generated-code
+TESTS += third-party/protobuf-c/pbc-generated-code
+third_party_protobuf_c_pbc_generated_code_SOURCES = third-party/protobuf-c/t/generated-code/test-generated-code.c
+nodist_third_party_protobuf_c_pbc_generated_code_SOURCES = third-party/protobuf-c/t/test.pb-c.c third-party/protobuf-c/t/test.pb-c.h
+third_party_protobuf_c_pbc_generated_code_CPPFLAGS = $(UPSTREAM_CPPFLAGS)
+third_party_protobuf_c_pbc_generated_code_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += third-party/protobuf-c/pbc-generated-code-proto3
+TESTS += third-party/protobuf-c/pbc-generated-code-proto3
+third_party_protobuf_c_pbc_generated_code_proto3_SOURCES = third-party/protobuf-c/t/generated-code/test-generated-code.c
+nodist_third_party_protobuf_c_pbc_generated_code_proto3_SOURCES = third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3.pb-c.h
+third_party_protobuf_c_pbc_generated_code_proto3_CPPFLAGS = $(UPSTREAM_CPPFLAGS) -DPROTO3
+third_party_protobuf_c_pbc_generated_code_proto3_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += third-party/protobuf-c/pbc-generated-code2
+TESTS += third-party/protobuf-c/pbc-generated-code2
+third_party_protobuf_c_pbc_generated_code2_SOURCES = third-party/protobuf-c/t/generated-code2/test-generated-code2.c
+nodist_third_party_protobuf_c_pbc_generated_code2_SOURCES = third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h third-party/protobuf-c/t/test-optimized.pb-c.h
+third_party_protobuf_c_pbc_generated_code2_CPPFLAGS = $(UPSTREAM_CPPFLAGS)
+third_party_protobuf_c_pbc_generated_code2_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += third-party/protobuf-c/pbc-issue375
+TESTS += third-party/protobuf-c/pbc-issue375
+third_party_protobuf_c_pbc_issue375_SOURCES = third-party/protobuf-c/t/issue375/issue375.c
+nodist_third_party_protobuf_c_pbc_issue375_SOURCES = third-party/protobuf-c/t/issue375/issue375.pb-c.c third-party/protobuf-c/t/issue375/issue375.pb-c.h
+third_party_protobuf_c_pbc_issue375_CPPFLAGS = $(UPSTREAM_CPPFLAGS)
+third_party_protobuf_c_pbc_issue375_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += third-party/protobuf-c/pbc-issue440
+TESTS += third-party/protobuf-c/pbc-issue440
+third_party_protobuf_c_pbc_issue440_SOURCES = third-party/protobuf-c/t/issue440/issue440.c
+nodist_third_party_protobuf_c_pbc_issue440_SOURCES = third-party/protobuf-c/t/issue440/issue440.pb-c.c third-party/protobuf-c/t/issue440/issue440.pb-c.h
+third_party_protobuf_c_pbc_issue440_CPPFLAGS = $(UPSTREAM_CPPFLAGS)
+third_party_protobuf_c_pbc_issue440_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += third-party/protobuf-c/pbc-issue804
+TESTS += third-party/protobuf-c/pbc-issue804
+third_party_protobuf_c_pbc_issue804_SOURCES = third-party/protobuf-c/t/issue804/issue804.c
+nodist_third_party_protobuf_c_pbc_issue804_SOURCES = third-party/protobuf-c/t/issue804/issue804.pb-c.c third-party/protobuf-c/t/issue804/issue804.pb-c.h
+third_party_protobuf_c_pbc_issue804_CPPFLAGS = $(UPSTREAM_CPPFLAGS)
+third_party_protobuf_c_pbc_issue804_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+third-party/protobuf-c/t/issue375/issue375.pb-c.c third-party/protobuf-c/t/issue375/issue375.pb-c.h: $(UPSTREAM)/t/issue375/issue375.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/issue375/issue375.proto
+third-party/protobuf-c/t/issue440/issue440.pb-c.c third-party/protobuf-c/t/issue440/issue440.pb-c.h: $(UPSTREAM)/t/issue440/issue440.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/issue440/issue440.proto
+third-party/protobuf-c/t/issue804/issue804.pb-c.c third-party/protobuf-c/t/issue804/issue804.pb-c.h: $(UPSTREAM)/t/issue804/issue804.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/issue804/issue804.proto
+third-party/protobuf-c/t/test.pb-c.c third-party/protobuf-c/t/test.pb-c.h: $(UPSTREAM)/t/test.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/test.proto
+third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h: $(UPSTREAM)/t/test-full.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/test-full.proto
+third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.h: $(UPSTREAM)/t/test-optimized.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/test-optimized.proto
+third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3.pb-c.h: $(UPSTREAM)/t/test-proto3.proto
+	$(AM_V_GEN)$(MKDIR_P) $(UPSTREAM_B) && $(UPSTREAM_PROTOC) $(UPSTREAM)/t/test-proto3.proto
+BUILT_SOURCES += third-party/protobuf-c/t/issue375/issue375.pb-c.c third-party/protobuf-c/t/issue375/issue375.pb-c.h third-party/protobuf-c/t/issue440/issue440.pb-c.c third-party/protobuf-c/t/issue440/issue440.pb-c.h third-party/protobuf-c/t/issue804/issue804.pb-c.c third-party/protobuf-c/t/issue804/issue804.pb-c.h third-party/protobuf-c/t/test.pb-c.c third-party/protobuf-c/t/test.pb-c.h third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.h third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3.pb-c.h
+CLEANFILES += third-party/protobuf-c/t/issue375/issue375.pb-c.c third-party/protobuf-c/t/issue375/issue375.pb-c.h third-party/protobuf-c/t/issue440/issue440.pb-c.c third-party/protobuf-c/t/issue440/issue440.pb-c.h third-party/protobuf-c/t/issue804/issue804.pb-c.c third-party/protobuf-c/t/issue804/issue804.pb-c.h third-party/protobuf-c/t/test.pb-c.c third-party/protobuf-c/t/test.pb-c.h third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.h third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3.pb-c.h
+EXTRA_DIST += third-party/protobuf-c t/unpack-shim.c
 check_PROGRAMS += t/test-syncsvc
 TESTS += t/test-syncsvc
 t_test_syncsvc_SOURCES = t/syncsvc.c
