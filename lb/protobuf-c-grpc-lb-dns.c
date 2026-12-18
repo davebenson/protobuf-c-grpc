@@ -160,8 +160,10 @@ apply(Dns *d, Req *r)
 			d->retry_ms = 0;
 			schedule(d, d->refresh_ms);
 		} else {
-			protobuf_c_grpc_lb_watcher_error(d->watcher, PROTOBUF_C_ERROR_UNAVAILABLE,
-							 gai_strerror(r->gai_error));
+			char text[300];
+
+			snprintf(text, sizeof text, "looking up %s: %s", d->host, gai_strerror(r->gai_error));
+			protobuf_c_grpc_lb_watcher_error(d->watcher, PROTOBUF_C_ERROR_UNAVAILABLE, text);
 			d->retry_ms = d->retry_ms == 0 ? RETRY_INITIAL_MS : d->retry_ms * 2;
 			if (d->retry_ms > d->refresh_ms)
 				d->retry_ms = d->refresh_ms;

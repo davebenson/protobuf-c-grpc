@@ -45,12 +45,13 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *rq, Example__
 static TestLoop *the_loop;
 static ProtobufCGrpcObserver *stats_obs;
 
-typedef struct { char who[8]; int code; } Result;
+typedef struct { char who[8]; int code; char msg[256]; } Result;
 
 static void
 on_status(const ProtobufCGrpcCallStatus *st, void *data)
 {
 	((Result *) data)->code = st->code;
+	snprintf(((Result *) data)->msg, sizeof ((Result *) data)->msg, "%s", st->message != NULL ? st->message : "");
 	test_loop_stop(the_loop);	/* the servers keep the loop busy */
 }
 
@@ -68,7 +69,7 @@ call(ProtobufCGrpcClient *client, TestLoop *loop)
 	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
 	ProtobufCGrpcClientCaller caller;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
-	Result res = { "", -1 };
+	Result res = { "", -1, "" };
 
 	test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
 	caller.status = on_status;
@@ -310,6 +311,7 @@ main(void)
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 0);
 	r = call(client, loop);
 	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
+	test_assert(strcmp(r.msg, "name resolution found no addresses") == 0);
 
 	/* and A is back, with a new connection */
 	list[0] = ab[0];
@@ -377,6 +379,9 @@ main(void)
 		dc = new_client(&co, &lo, loop);
 		test_assert(dc != NULL);
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);
+		r = call(dc, loop);		/* before the list has come: the call says so */
+		test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
+		test_assert(strstr(r.msg, "name resolution has not finished") != NULL);
 		for (i = 0; i < 100 && protobuf_c_grpc_lb_client_n_subchannels(dc) == 0; i++)
 			wait_ms(loop, 20);
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
@@ -394,6 +399,8 @@ main(void)
 		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 0);
 		r = call(dc, loop);
 		test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
+		test_assert(strstr(r.msg, "name resolution failed") != NULL);	/* and why: the name and the resolver's words */
+		test_assert(strstr(r.msg, "looking up no-such-host.invalid") != NULL);
 		protobuf_c_grpc_client_free(dc);
 	}
 

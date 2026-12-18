@@ -644,7 +644,8 @@ What to know:
   `co.authority` if they should be other than the name.
 * **The first lookup is waited for**, up to 5 seconds (`first_wait_ms`), so that the
   first call has servers. If DNS is slow or down, the client is made anyway and calls
-  fail `UNAVAILABLE` until the answer comes.
+  fail `UNAVAILABLE` until the answer comes, saying why (`name resolution failed:
+  looking up greeter.example.com: ...`).
 * **The name is looked up again every 30 seconds** (`refresh_ms`), and when a
   connection fails. A server that stays in the list keeps its connection; one that
   leaves finishes its calls and is closed; a new one gets calls as soon as it is ready.

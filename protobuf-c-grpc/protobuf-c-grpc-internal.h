@@ -94,6 +94,9 @@ const ProtobufCGrpc__Failure *protobuf_c_grpc__conn_failure(const ProtobufCGrpcC
  * it has not. */
 const ProtobufCGrpc__Failure *protobuf_c_grpc__client_last_failure(
 	const ProtobufCGrpcClient *client);
+/* Why a call cannot be given a connection when the client has nowhere to connect to (a balancer with no addresses): a
+ * sentence, or NULL if the client is only backing off. Valid until the client is next used. */
+const char *protobuf_c_grpc__client_unavailable_reason(const ProtobufCGrpcClient *client);
 
 /* ---- connection pump (pump.c): moves bytes between an I/O stream, an
  * optional TLS session and a ProtobufCGrpcConn. Used by servers and by

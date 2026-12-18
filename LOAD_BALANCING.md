@@ -272,8 +272,12 @@ which subchannel it picked.
   client calls itself, in `:authority` (as `host:port`, or whatever `authority` says)
   and as the name of TLS sessions (`server_name`). Set `port` to the service's port, or
   set `authority`; it is not where to connect.
-* A call with no address to go to (an empty list, or all of them backing off) fails
-  `UNAVAILABLE`.
+* A call with no address to go to fails `UNAVAILABLE`, and its message says why:
+  `name resolution has not finished: no addresses yet` (before the first list),
+  `name resolution failed: looking up greeter.example.com: <the resolver's words>` (the
+  resolver reported a failure, and has no list yet), `name resolution found no
+  addresses` (the list is empty), and, if there are addresses and all of them are backing
+  off, the last connection failure (`could not connect to 10.0.0.1:50051: ... (backing off)`).
 * A call that has been given a connection stays on it. A subchannel that goes away
   (its address left the list) finishes the calls it has, and then closes.
 * A subchannel that the server has told to wind down (GOAWAY) or that has been idle
@@ -339,7 +343,7 @@ The client options `thread_safe` is not tested with a balancing client.
 
 The core library pays for balancing only with the subchannel, which a plain client
 needs anyway: the client has one `ClientProvider` (`acquire`, `flush`, `shutdown`, `busy`,
-`last_failure`, `destroy`), by default its own subchannel, and
+`last_failure`, `unavailable_reason`, `destroy`), by default its own subchannel, and
 `protobuf_c_grpc__client_new_with_provider()` makes a client with another. A program that
 does not link `-lprotobuf-c-grpc-lb` does not have any of the balancer (the stripped client
 program of the size check grew by 648 bytes, 0.17%, for the move).

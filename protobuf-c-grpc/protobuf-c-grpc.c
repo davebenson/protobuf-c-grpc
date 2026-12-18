@@ -3512,11 +3512,14 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		/* the client is backing off after a failed connection attempt */
 		const ProtobufCGrpcConnOptions *o =
 			protobuf_c_grpc__client_options(cs->client);
-		const ProtobufCGrpc__Failure *why =
+		const char *nowhere = protobuf_c_grpc__client_unavailable_reason(cs->client);
+		const ProtobufCGrpc__Failure *why = nowhere != NULL ? NULL :
 			protobuf_c_grpc__client_last_failure(cs->client);
 		char text[700];
 
-		if (why != NULL && (why->has_tls || why->has_io))
+		if (nowhere != NULL)	/* a balancer with no address to go to */
+			snprintf(text, sizeof text, "%s", nowhere);
+		else if (why != NULL && (why->has_tls || why->has_io))
 			snprintf(text, sizeof text, "%s (backing off)", why->text);
 		else
 			snprintf(text, sizeof text, "connection failed; backing off");

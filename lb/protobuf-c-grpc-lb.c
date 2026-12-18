@@ -41,7 +41,9 @@ typedef struct Lb {
 	size_t n_order;
 	bool shut_down;
 	ProtobufCErrorCode error_code;		/* what the resolver last failed of */
-	char *error_message;
+	char *error_message;			/* the resolver's last failure, until a list comes */
+	bool have_list;				/* the resolver has given a list (it may be empty) */
+	char reason[512];			/* what lb_unavailable_reason() returns */
 } Lb;
 
 /* the watcher is the balancer itself */
@@ -222,6 +224,9 @@ lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
 	free(lb->order);
 	lb->order = order;
 	lb->n_order = m;
+	lb->have_list = true;
+	free(lb->error_message);	/* the resolver has found out: what it failed of before is over */
+	lb->error_message = NULL;
 	order = NULL;
 	if (lb->policy != NULL)
 		lb->policy->update(lb->policy, (ProtobufCGrpcLbSubchannel *const *) lb->order, lb->n_order);
@@ -339,6 +344,24 @@ lb_last_failure(const void *self)
 	return NULL;
 }
 
+static const char *
+lb_unavailable_reason(const void *self)
+{
+	Lb *lb = (Lb *) self;
+
+	if (lb->n_order > 0)
+		return NULL;			/* there are addresses: they are only backing off */
+	if (!lb->have_list) {
+		if (lb->error_message != NULL)
+			snprintf(lb->reason, sizeof lb->reason, "name resolution failed: %s", lb->error_message);
+		else
+			snprintf(lb->reason, sizeof lb->reason, "name resolution has not finished: no addresses yet");
+	} else {
+		snprintf(lb->reason, sizeof lb->reason, "name resolution found no addresses");
+	}
+	return lb->reason;
+}
+
 static void
 lb_destroy(void *self)
 {
@@ -396,6 +419,7 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 	vt.shutdown = lb_shutdown;
 	vt.busy = lb_busy;
 	vt.last_failure = lb_last_failure;
+	vt.unavailable_reason = lb_unavailable_reason;
 	vt.destroy = lb_destroy;
 	target = options->target != NULL ? options->target : resolver->target != NULL ? resolver->target : "lb:";
 	client = protobuf_c_grpc__client_new_with_provider(options->client, target, &vt, &env);

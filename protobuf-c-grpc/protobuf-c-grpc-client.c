@@ -431,6 +431,12 @@ client_subchannel_changed(void *arg)
 	client_finalize_if_done(arg);
 }
 
+const char *
+protobuf_c_grpc__client_unavailable_reason(const ProtobufCGrpcClient *c)
+{
+	return c->prov.unavailable_reason != NULL ? c->prov.unavailable_reason(c->prov.self) : NULL;
+}
+
 const ProtobufCGrpc__Failure *
 protobuf_c_grpc__client_last_failure(const ProtobufCGrpcClient *c)
 {

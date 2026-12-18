@@ -122,6 +122,10 @@ typedef struct ClientProvider {
 	bool (*busy)(const void *self);
 	/* why the last attempt failed, or NULL */
 	const ProtobufCGrpc__Failure *(*last_failure)(const void *self);
+	/* optional: when `acquire` gives no connection because there is nowhere to connect (no addresses yet, or none at
+	 * all), what to tell the call, as a sentence; NULL if it is for the usual reason (the connections are backing off).
+	 * The string is valid until the provider is next called. */
+	const char *(*unavailable_reason)(const void *self);
 	/* the client is gone: free `self` */
 	void (*destroy)(void *self);
 } ClientProvider;
