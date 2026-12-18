@@ -886,6 +886,13 @@ if(BUILD_TESTS)
   target_link_libraries(test-unpack protobuf-c-grpc)
   add_test(NAME unpack COMMAND test-unpack)
 
+  add_executable(test-syncsvc t/syncsvc.c
+    ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+  target_include_directories(test-syncsvc PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_BINARY_DIR}/examples)
+  target_link_libraries(test-syncsvc protobuf-c-grpc)
+  add_test(NAME syncsvc COMMAND test-syncsvc)
+
   grpc_protoc(t loopback)
   add_executable(test-loopback t/loopback.c
     ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/t/loopback.svc.pb-c.c)

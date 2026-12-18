@@ -432,6 +432,80 @@ main(void)
 			protobuf_c_grpc_client_free(fc);
 		}
 	}
+	/* the DNS resolver looks again: by its timer, after a failed lookup, and when a connection fails */
+	{
+		static ProtobufCGrpcObserver *obs[1];
+		ProtobufCGrpcLbResolverDnsOptions dopt = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
+		ProtobufCGrpcClient *dc;
+		ProtobufCGrpcServer *sc;
+		unsigned pc;
+
+		obs[0] = &recorder;
+		co.observers = obs;
+		co.n_observers = 1;
+		lo.policy = NULL;
+
+		/* every refresh_ms, a list comes (unchanged lists are told too) */
+		memset(&seen, 0, sizeof seen);
+		dopt.host = "127.0.0.1";
+		dopt.port = pa;
+		dopt.refresh_ms = 30;
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
+		test_assert(lo.resolver != NULL);
+		dc = new_client(&co, &lo, loop);
+		test_assert(dc != NULL);
+		wait_ms(loop, 300);
+		test_assert(seen.n_lists >= 4);
+		test_assert(protobuf_c_grpc_lb_client_n_subchannels(dc) == 1);
+		protobuf_c_grpc_client_free(dc);
+
+		/* a name that does not resolve is tried again, and each failure is told */
+		memset(&seen, 0, sizeof seen);
+		dopt.host = "no-such-host.invalid";
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
+		test_assert(lo.resolver != NULL);
+		dc = new_client(&co, &lo, loop);
+		test_assert(dc != NULL);
+		wait_ms(loop, 300);
+		test_assert(seen.n_failed >= 4 && seen.n_lists == 0);
+		protobuf_c_grpc_client_free(dc);
+
+		/* a connection that is lost asks for a new lookup at once (no limit on how often) ... */
+		pc = test_free_port();
+		sc = start(loop, &svc_a, pc);
+		memset(&seen, 0, sizeof seen);
+		dopt.host = "127.0.0.1";
+		dopt.port = pc;
+		dopt.refresh_ms = 600000;
+		dopt.resolve_now_interval_ms = 0;
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
+		dc = new_client(&co, &lo, loop);
+		test_assert(dc != NULL);
+		r = call(dc, loop);
+		test_assert(r.code == 0 && seen.n_lists == 1);
+		protobuf_c_grpc_server_free(sc);
+		wait_ms(loop, 200);
+		test_assert(seen.n_lists >= 2);
+		protobuf_c_grpc_client_free(dc);
+
+		/* ... and with the default limit, a second lookup is not made so soon */
+		pc = test_free_port();
+		sc = start(loop, &svc_a, pc);
+		memset(&seen, 0, sizeof seen);
+		dopt.port = pc;
+		dopt.resolve_now_interval_ms = 5000;
+		lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dopt);
+		dc = new_client(&co, &lo, loop);
+		test_assert(dc != NULL);
+		r = call(dc, loop);
+		test_assert(r.code == 0 && seen.n_lists == 1);
+		protobuf_c_grpc_server_free(sc);
+		wait_ms(loop, 200);
+		test_assert(seen.n_lists == 1);
+		protobuf_c_grpc_client_free(dc);
+		co.observers = NULL;
+		co.n_observers = 0;
+	}
 	protobuf_c_grpc_server_free(sa);
 	protobuf_c_grpc_server_free(sb);
 	test_loop_run(loop);

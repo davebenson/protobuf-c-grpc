@@ -15,7 +15,6 @@
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
 
 #define DEFAULT_REFRESH_MS 30000
-#define MIN_RESOLVE_NOW_MS 5000
 #define RETRY_INITIAL_MS 1000
 
 typedef struct Dns Dns;
@@ -43,6 +42,7 @@ struct Dns {
 	unsigned port;
 	unsigned refresh_ms;
 	unsigned first_wait_ms;
+	unsigned resolve_now_interval_ms;
 	bool host_is_ip;
 	void *timer;
 	Req *inflight;
@@ -280,7 +280,7 @@ dns_resolve_now(ProtobufCGrpcLbResolver *self)
 	if (d->io == NULL || d->inflight != NULL)
 		return;
 	since = now_ms() - d->last_start_ms;
-	if (since >= MIN_RESOLVE_NOW_MS) {
+	if (since >= d->resolve_now_interval_ms) {
 		d->io->timer_stop(d->io, d->timer);
 		start_lookup(d);
 	}
@@ -342,6 +342,7 @@ protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *opt
 	d->port = port;
 	d->refresh_ms = o.refresh_ms != 0 ? o.refresh_ms : DEFAULT_REFRESH_MS;
 	d->first_wait_ms = o.first_wait_ms;
+	d->resolve_now_interval_ms = o.resolve_now_interval_ms;
 	d->host_is_ip = inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1;
 	d->base.target = d->target;
 	d->base.start = dns_start;

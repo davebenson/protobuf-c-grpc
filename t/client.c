@@ -309,6 +309,109 @@ test_free_while_connecting(void)
 	puts("client: free while connecting ok");
 }
 
+/* ---- a connection attempt that never finishes: connect_timeout_ms ---- */
+
+static int hang_attempts, hang_cancelled;
+static int hang_done, hang_code;
+static char hang_text[200];
+static int hang_events;
+static char hang_event_text[200];
+
+static int
+hang_connect(ProtobufCGrpcIoSystem *io, const char *host, unsigned port,
+	     void (*connected)(void *, void *, int), void *connected_data, void **handle)
+{
+	static int token;
+
+	(void) io; (void) host; (void) port; (void) connected; (void) connected_data;
+	hang_attempts++;
+	*handle = &token;	/* the attempt is under way, and never reports */
+	return 0;
+}
+
+static void
+hang_cancel(ProtobufCGrpcIoSystem *io, void *handle)
+{
+	(void) io; (void) handle;
+	hang_cancelled++;
+}
+
+static void
+hang_call_done(const ProtobufCSvcMethodDescriptor *m, const ProtobufCGrpcCallStatus *status, void *ud)
+{
+	(void) m; (void) ud;
+	hang_done++;
+	hang_code = status->code;
+	snprintf(hang_text, sizeof hang_text, "%s", status->message != NULL ? status->message : "");
+}
+
+static void
+hang_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	hang_events++;
+	snprintf(hang_event_text, sizeof hang_event_text, "%s", ev->message != NULL ? ev->message : "");
+}
+
+static ProtobufCGrpcObserver hang_observer = {
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED), 0, hang_event, NULL, NULL,
+	PROTOBUF_C_GRPC_LOG_DEBUG };
+
+static void
+test_connect_timeout(void)
+{
+	TestLoop *l = test_loop_new();
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcObserver *observers[1] = { &hang_observer };
+	ProtobufCGrpcClient *c;
+	ProtobufCAsyncSvc *s;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	ProtobufCGrpcIoSystem *io = test_loop_new_io(l);
+	int rv;
+
+	/* the adapter's connect() is made to hang: only the client's own timeout ends the attempt */
+	io->connect = hang_connect;
+	io->cancel_connect = hang_cancel;
+	co.host = "127.0.0.1";
+	co.port = 9;
+	co.io = io;
+	co.connect_timeout_ms = 40;
+	co.initial_backoff_ms = 20;
+	co.max_backoff_ms = 20;
+	co.on_call_done = hang_call_done;
+	co.observers = observers;
+	co.n_observers = 1;
+	c = protobuf_c_grpc_client_new(&co);
+	test_assert(c != NULL);
+	s = protobuf_c_grpc_client_get_service(c, &example__greeter__svc_descriptor);
+	req.name = "x";
+	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);
+	test_loop_run(l);		/* the timeout, and then the backoff */
+	test_assert(hang_attempts == 1 && hang_cancelled == 1);
+	test_assert(hang_done == 1 && hang_code == PROTOBUF_C_ERROR_UNAVAILABLE);
+	test_assert(strstr(hang_text, "timed out") != NULL);
+	test_assert(hang_events == 1 && strstr(hang_event_text, "timed out") != NULL);
+	/* the failure says where the attempt went, and what happened to it */
+	test_assert(strcmp(hang_text, "could not connect to 127.0.0.1:9: the connection attempt timed out") == 0);
+	test_assert(strcmp(hang_event_text, hang_text) == 0);
+
+	/* after the backoff, the next call starts another attempt, which times out in its turn */
+	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);
+	test_loop_run(l);
+	test_assert(hang_attempts == 2 && hang_cancelled == 2);
+	test_assert(hang_done == 2 && hang_code == PROTOBUF_C_ERROR_UNAVAILABLE);
+	test_assert(hang_events == 2);
+
+	/* freeing the client while an attempt hangs cancels it */
+	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);
+	protobuf_c_grpc_client_free(c);
+	test_loop_run(l);
+	test_assert(hang_done == 3 && hang_cancelled == 3);
+	rv = test_loop_close(l);
+	test_assert(rv == 0);
+	printf("client[%s]: connect timeout ok\n", test_backend_name());
+}
+
 /* The adapter's own description of its error codes: an errno, and a resolver
  * error (which each adapter has its own code for). */
 static void
@@ -476,6 +579,7 @@ main(void)
 	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	test_unix_socket();
 	test_free_while_connecting();
+	test_connect_timeout();
 	port = test_free_port();
 	loop = test_loop_new();
 

@@ -105,9 +105,13 @@ typedef struct ProtobufCGrpcLbResolverDnsOptions {
 	 * the lookup goes on, and its answer comes by the loop as the later ones do.
 	 */
 	unsigned first_wait_ms;
+	/** The least time between two lookups that the client asks for (after a connection failed): it asks at
+	 *  every failure, and a name server should not be asked as often. (The INIT value is 5000; 0 is no limit.) The
+	 *  periodic lookups are not limited by it. */
+	unsigned resolve_now_interval_ms;
 } ProtobufCGrpcLbResolverDnsOptions;
 
-#define PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT { sizeof(ProtobufCGrpcLbResolverDnsOptions), NULL, 0, 30000, 5000 }
+#define PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT { sizeof(ProtobufCGrpcLbResolverDnsOptions), NULL, 0, 30000, 5000, 5000 }
 
 /**
  * The addresses of a DNS name (A and AAAA records, by getaddrinfo(), as the system's own programs see them), looked up
