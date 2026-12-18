@@ -1,0 +1,5 @@
+// processed into services.output.proto by example-config-server/gen-services.py
+import "cfgtest.proto"
+package "cfgtest"
+
+config_server Settings Key -> Value;

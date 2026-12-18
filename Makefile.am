@@ -457,6 +457,26 @@ third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3
 BUILT_SOURCES += third-party/protobuf-c/t/issue375/issue375.pb-c.c third-party/protobuf-c/t/issue375/issue375.pb-c.h third-party/protobuf-c/t/issue440/issue440.pb-c.c third-party/protobuf-c/t/issue440/issue440.pb-c.h third-party/protobuf-c/t/issue804/issue804.pb-c.c third-party/protobuf-c/t/issue804/issue804.pb-c.h third-party/protobuf-c/t/test.pb-c.c third-party/protobuf-c/t/test.pb-c.h third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.h third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3.pb-c.h
 CLEANFILES += third-party/protobuf-c/t/issue375/issue375.pb-c.c third-party/protobuf-c/t/issue375/issue375.pb-c.h third-party/protobuf-c/t/issue440/issue440.pb-c.c third-party/protobuf-c/t/issue440/issue440.pb-c.h third-party/protobuf-c/t/issue804/issue804.pb-c.c third-party/protobuf-c/t/issue804/issue804.pb-c.h third-party/protobuf-c/t/test.pb-c.c third-party/protobuf-c/t/test.pb-c.h third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.h third-party/protobuf-c/t/test-proto3.pb-c.c third-party/protobuf-c/t/test-proto3.pb-c.h
 EXTRA_DIST += third-party/protobuf-c t/unpack-shim.c
+# the configuration server of example-config-server: its .proto is made by gen-services.py from t/config-service/services
+if BUILD_CONFIG_SERVICE_TESTS
+check_PROGRAMS += t/test-config-service t/test-config-service-net
+TESTS += t/test-config-service t/test-config-service-net
+t_test_config_service_SOURCES = t/config-service.c example-config-server/config-service.c
+nodist_t_test_config_service_SOURCES = t/config-service/cfgtest.pb-c.c t/config-service/cfgtest.pb-c.h t/config-service/services.output.pb-c.c t/config-service/services.output.pb-c.h t/config-service/services.output.svc.pb-c.c t/config-service/services.output.svc.pb-c.h
+t_test_config_service_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(srcdir)/example-config-server -I$(builddir)/t/config-service
+t_test_config_service_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+t_test_config_service_net_SOURCES = t/config-service-net.c t/loop-backend-poll.c example-config-server/config-service.c
+nodist_t_test_config_service_net_SOURCES = t/config-service/cfgtest.pb-c.c t/config-service/cfgtest.pb-c.h t/config-service/services.output.pb-c.c t/config-service/services.output.pb-c.h t/config-service/services.output.svc.pb-c.c t/config-service/services.output.svc.pb-c.h
+t_test_config_service_net_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(srcdir)/example-config-server -I$(builddir)/t/config-service
+t_test_config_service_net_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+# one run of the generator and of protoc makes all of these
+t/config-service/stamp: $(PROTOC_GEN_C_SVC_DEP) $(top_srcdir)/t/config-service/services $(top_srcdir)/t/config-service/cfgtest.proto $(top_srcdir)/example-config-server/gen-services.py
+	$(AM_V_GEN)$(MKDIR_P) t/config-service && $(PYTHON3) $(top_srcdir)/example-config-server/gen-services.py $(top_srcdir)/t/config-service/services -o t/config-service/services.output.proto && $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) -I$(top_srcdir)/t/config-service -It/config-service --c_out=t/config-service $(top_srcdir)/t/config-service/cfgtest.proto t/config-service/services.output.proto && $(PROTOC) --plugin=protoc-gen-c-svc=$(PROTOC_GEN_C_SVC) -I$(top_srcdir)/t/config-service -It/config-service --c-svc_out=t/config-service $(top_srcdir)/t/config-service/cfgtest.proto t/config-service/services.output.proto && touch $@
+t/config-service/cfgtest.pb-c.c t/config-service/cfgtest.pb-c.h t/config-service/services.output.pb-c.c t/config-service/services.output.pb-c.h t/config-service/services.output.svc.pb-c.c t/config-service/services.output.svc.pb-c.h: t/config-service/stamp
+BUILT_SOURCES += t/config-service/stamp
+CLEANFILES += t/config-service/stamp t/config-service/services.output.proto t/config-service/cfgtest.pb-c.c t/config-service/cfgtest.pb-c.h t/config-service/services.output.pb-c.c t/config-service/services.output.pb-c.h t/config-service/services.output.svc.pb-c.c t/config-service/services.output.svc.pb-c.h
+EXTRA_DIST += example-config-server/gen-services.py example-config-server/config-service.c example-config-server/config-service.h t/config-service.c t/config-service-net.c t/config-service/services t/config-service/cfgtest.proto
+endif
 check_PROGRAMS += t/test-syncsvc
 TESTS += t/test-syncsvc
 t_test_syncsvc_SOURCES = t/syncsvc.c

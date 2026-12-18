@@ -1,0 +1,88 @@
+/*
+ * A configuration server: a table from keys to values (messages), with Get, Set, and
+ * Watch, which sends the value of a key as it is now and each time that it changes.
+ *
+ * The service is made from a service descriptor, so that one implementation serves
+ * every table. gen-services.py makes the .proto of the service from the line
+ *
+ *     config_server LocationConfig XY -> LocationMetadata;
+ *
+ * of a `services` file; protoc, protoc-gen-c and protoc-gen-c-svc make its C code; and
+ * config_service_implement() makes the service, to give to a server:
+ *
+ *     ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+ *     ProtobufCAsyncSvc *locations =
+ *         config_service_implement(&mygame__location_config__svc_descriptor, &error);
+ *     if (locations == NULL) { fprintf(stderr, "%s\n", error.message); ... }
+ *     ProtobufCAsyncSvc *services[] = { locations };
+ *     ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+ *     so.services = services;
+ *     so.n_services = 1;
+ *     ...
+ *     protobuf_c_async_svc_destroy(locations);       // after the server is freed
+ *
+ * What the methods do (the .proto that gen-services.py writes has the same):
+ *
+ *   Get(key) -> value
+ *       The value of the key, or NOT_FOUND.
+ *   Set(KeyValue) -> OptionalValue
+ *       Stores the value, and answers with the value that it replaced (absent if the
+ *       key had none). The watchers of the key are told of the new value, unless it is
+ *       the one that was there already.
+ *   Watch(key) -> stream of values
+ *       Sends the value that the key has now, if it has one, and then every value that
+ *       it is given, until the caller cancels (or the service is destroyed, which ends
+ *       the stream with UNAVAILABLE). A key that has no value yet may be watched.
+ *
+ * Keys are told apart by what they serialize to, so two messages that mean the same
+ * key are the same key. A key cannot be removed, and a value is not removed by being
+ * set to an empty message: it is a value.
+ *
+ * Everything runs on the thread of the server's event loop, in the handlers: the
+ * service has no locks. A watcher whose caller has gone away is dropped, and its stream
+ * finished (with CANCELLED), the next time that the service is called or destroyed:
+ * a producer must not finish a stream from inside its cancel(), and there is no loop here
+ * to do it from later.
+ */
+#ifndef CONFIG_SERVICE_H
+#define CONFIG_SERVICE_H
+
+#include <protobuf-c-grpc/protobuf-c-grpc.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-svc.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * The service of the table that `descriptor` describes, or NULL if it does not describe one.
+ *
+ * A descriptor does if it has these three methods, and no other:
+ *
+ *     Get(K) returns (V)
+ *     Watch(K) returns (stream V)
+ *     Set(KV) returns (OV)
+ *
+ * with K and V messages, KV a message with exactly the fields `required K key = 1;` and
+ * `required V value = 2;`, and OV one with exactly `optional V value = 1;` (this is what
+ * gen-services.py writes). On failure `*error`, if not NULL, says what is wrong (code
+ * INVALID_ARGUMENT, and a message that the caller releases with protobuf_c_error_clear()).
+ *
+ * The service is the caller's: give it to a server, which does not own it, and free it
+ * with protobuf_c_async_svc_destroy() once the server is gone. That ends the streams of
+ * the watchers that are left.
+ */
+ProtobufCAsyncSvc *config_service_implement(const ProtobufCSvcDescriptor *descriptor,
+					    ProtobufCError *error);
+
+/** The number of keys that have a value now. */
+size_t config_service_n_keys(const ProtobufCAsyncSvc *service);
+
+/** The number of watchers that are watching now (not counting those that have been cancelled). */
+size_t config_service_n_watchers(const ProtobufCAsyncSvc *service);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CONFIG_SERVICE_H */

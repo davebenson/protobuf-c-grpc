@@ -182,6 +182,8 @@ AC_ARG_WITH([protoc-gen-c], AS_HELP_STRING([--with-protoc-gen-c=PATH], [protoc-g
 AS_IF([test "x$with_protoc" != x], [PROTOC="$with_protoc"], [AC_PATH_PROG([PROTOC], [protoc])])
 AS_IF([test "x$with_protoc_gen_c" != x], [PROTOC_GEN_C="$with_protoc_gen_c"], [AC_PATH_PROG([PROTOC_GEN_C], [protoc-gen-c])])
 AC_SUBST([PROTOC])
+# the generator of the configuration server example (example-config-server/gen-services.py)
+AC_PATH_PROG([PYTHON3], [python3])
 AC_SUBST([PROTOC_GEN_C])
 
 # The code of services is made by protoc-gen-c-svc: the one given, or the one
@@ -229,6 +231,7 @@ AM_CONDITIONAL([BUILD_STRESS_CPP],
                [test "$have_grpcpp" = yes -a -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
 AC_ARG_ENABLE([examples], AS_HELP_STRING([--disable-examples], [do not build the libuv examples]))
 AM_CONDITIONAL([BUILD_TESTS], [test -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
+AM_CONDITIONAL([BUILD_CONFIG_SERVICE_TESTS], [test -n "$PYTHON3" -a -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
 AM_CONDITIONAL([BUILD_ENDPOINTS_TEST],
                [test -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC" -a "$have_uv" = yes -a "$have_openssl" = yes])
 AM_CONDITIONAL([BUILD_PROTOVALIDATE_TESTS],

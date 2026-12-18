@@ -1,0 +1,14 @@
+syntax = "proto2";
+
+package cfgtest;
+
+// the key and value types that the tests of config_service_implement() use
+message Key {
+  optional string name = 1;
+  optional uint32 n = 2;
+}
+
+message Value {
+  optional string text = 1;
+  optional int32 num = 2;
+}

@@ -923,6 +923,44 @@ if(BUILD_TESTS)
   upstream_test(issue440 SOURCES ${UP}/t/issue440/issue440.c PROTOS t/issue440/issue440)
   upstream_test(issue804 SOURCES ${UP}/t/issue804/issue804.c PROTOS t/issue804/issue804)
 
+  # the configuration server of example-config-server: its .proto is made by gen-services.py from t/config-service/services
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    set(CSX ${CMAKE_CURRENT_SOURCE_DIR}/example-config-server)
+    set(CS ${CMAKE_CURRENT_SOURCE_DIR}/t/config-service)
+    set(CSB ${CMAKE_CURRENT_BINARY_DIR}/t/config-service)
+    file(MAKE_DIRECTORY ${CSB})
+    add_custom_command(
+      OUTPUT ${CSB}/services.output.proto
+      COMMAND ${Python3_EXECUTABLE} ${CSX}/gen-services.py ${CS}/services -o ${CSB}/services.output.proto
+      DEPENDS ${CS}/services ${CSX}/gen-services.py)
+    add_custom_command(
+      OUTPUT ${CSB}/cfgtest.pb-c.c ${CSB}/cfgtest.pb-c.h ${CSB}/services.output.pb-c.c ${CSB}/services.output.pb-c.h
+      COMMAND ${PROTOC} --plugin=protoc-gen-c=${PROTOC_GEN_C} -I${CS} -I${CSB} --c_out=${CSB}
+              ${CS}/cfgtest.proto ${CSB}/services.output.proto
+      DEPENDS ${CS}/cfgtest.proto ${CSB}/services.output.proto)
+    add_custom_command(
+      OUTPUT ${CSB}/services.output.svc.pb-c.c ${CSB}/services.output.svc.pb-c.h
+      COMMAND ${PROTOC} --plugin=protoc-gen-c-svc=${PROTOC_GEN_C_SVC} -I${CS} -I${CSB} --c-svc_out=${CSB}
+              ${CS}/cfgtest.proto ${CSB}/services.output.proto
+      DEPENDS ${CS}/cfgtest.proto ${CSB}/services.output.proto protoc-gen-c-svc)
+    add_executable(test-config-service t/config-service.c ${CSX}/config-service.c
+      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c)
+    target_include_directories(test-config-service PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t ${CSX} ${CSB} ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test-config-service protobuf-c-grpc)
+    add_test(NAME config-service COMMAND test-config-service)
+    add_executable(test-config-service-net t/config-service-net.c t/loop-backend-poll.c ${CSX}/config-service.c
+      ${CSB}/cfgtest.pb-c.c ${CSB}/services.output.pb-c.c ${CSB}/services.output.svc.pb-c.c)
+    target_include_directories(test-config-service-net PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t ${CSX} ${CSB} ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test-config-service-net protobuf-c-grpc)
+    add_test(NAME config-service-net COMMAND test-config-service-net)
+    set_tests_properties(config-service-net PROPERTIES TIMEOUT 60)
+    add_test(NAME config-service-gen
+      COMMAND ${Python3_EXECUTABLE} ${CSX}/gen-services.py ${CS}/services)
+  endif()
+
   add_executable(test-syncsvc t/syncsvc.c
     ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
   target_include_directories(test-syncsvc PRIVATE
