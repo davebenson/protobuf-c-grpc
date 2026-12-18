@@ -6,48 +6,76 @@ What exists: Get, Set, Watch of one table (`config-service.h`), values as files 
 ## Decisions
 
 1. **The generated API may change now** (nothing depends on it). So the changes that alter it come first.
-2. **Signing is not a requirement, but it is designed for**: a signed write carries a nonce and a timestamp, and
-   the data model must not make signing impossible later (see "Versions", and "Signing").
-3. **High availability is: readers load-balance, the writer sends to ALL nodes.** There is no leader and no consensus.
-   This makes a write an *idempotent, commutative set-if-newer*, and so the version of a value is chosen by the
-   writer, not by a server (see "Versions" and "High availability").
+2. **A version is an incrementing `uint64`, kept per key.** The first value of a key is version 1; each Set or Delete is the next.
+   The timestamp and the size of the value are *metadata*, beside the version.
+3. **A reconnecting watcher is given only the current state** of what it watches, and then the changes. There is no resume position.
+4. **A watcher is given an entry, not the bare value**: a generated message with the value and its metadata. The same message is
+   what a Get answers and what a file holds (see "The entry").
+5. **Signing is not a requirement, but it is designed for**: a signed write carries a nonce and a timestamp.
+6. **High availability is: readers load-balance, the writer sends to ALL nodes.** There is no leader and no consensus.
+
+## The entry
+
+Two generated messages, the same on the wire, in memory and in the files:
+
+```proto
+// examples/config-server/config-meta.proto: one for all the tables (package config_server)
+message Meta {
+  uint64 version = 1;              // of this key: 1, 2, 3...
+  uint64 modified_time_ms = 2;     // when it was written, ms since the epoch (the writer's clock if the writer gave it, else the server's)
+  uint32 value_size = 3;           // the serialized size of the value (0 for a deletion)
+  bool   deleted = 4;              // a tombstone: the key had a value, and has none
+}
+
+// gen-services.py writes one for each table
+message LocationConfig_Entry {
+  required config_server.Meta meta = 1;
+  optional LocationMetadata value = 2;       // absent exactly when meta.deleted
+}
+```
+
+* **A file is a serialized `NAME_Entry`** (this replaces "a naked Value"; there is nothing to migrate that anyone depends on).
+  Unknown fields in it are kept, so a newer server can add metadata and an older one does not lose it.
+* The table holds Entries; Get, Watch, WatchAll and List all deal in them.
 
 ## The service, redesigned
 
-Today: `Get(K) -> V`, `Watch(K) -> stream V`, `Set(KV) -> OptionalValue`. Proposed, with **Meta** = `{version, modified_time, size}`
-(`writer` too, once there is authentication):
-
 | method | |
 |---|---|
-| `Get(K) -> GetReply {optional V value, Meta meta}` | the value with its metadata; `NOT_FOUND` if the key never had one. A deleted key answers with `meta` and no value (a tombstone). |
-| `GetMeta(K) -> Meta` | version, time and size without the value: cheap polling, ETags, and "is my copy current?" (this is the `GetVersion` that was asked for) |
-| `Set(SetRequest {K key, V value, optional uint64 version, optional uint64 expected_version}) -> SetReply {Meta meta, optional V replaced}` | `version`: the writer's version of this value (see below); the server accepts it only if it is newer than what it has (otherwise `ALREADY_EXISTS` with the current meta in the details, and it is not an error to a writer that is sending to all nodes). `expected_version`: compare-and-set. |
-| `Delete(K, optional expected_version) -> SetReply` | leaves a tombstone with a version, so that a delete can be replicated and a late old Set cannot bring the key back |
-| `Watch(K, optional since_version) -> stream WatchEvent {Meta meta, optional V value}` | an event with no value is a deletion. The first event is the current state (unless `since_version` is current). A level-triggered stream: a slow watcher is sent the latest state and never a queue (see "Backpressure"). |
-| `List(ListRequest {optional prefix?, page_token, page_size}) -> stream ListEntry {K key, Meta meta}` | enumeration; needs the key to be recoverable from the file name (below). What a "prefix" of a message key is, is open: probably none at first. |
-| `WatchAll(optional since_version) -> stream ChangeEvent {K key, Meta meta, optional V value}` | every change, in order of arrival on this node, with a resume position. For mirrors, backups, the web UI, and for catching a restarted node up. |
-| `GetVersion` of the *table* | the highest version seen, for "are two nodes the same?" |
+| `Get(K) -> Entry` | the current entry. `NOT_FOUND` if the key has no value (never set, or deleted: `GetMeta` tells which). |
+| `GetMeta(K) -> Meta` | the metadata only: version, time, size, deleted. Cheap polling, "is my copy current?"; this is the `GetVersion`. `NOT_FOUND` if the key was never set. |
+| `Set(SetRequest {K key, V value, optional uint64 version, optional uint64 modified_time_ms, optional uint64 expected_version}) -> SetReply {Meta meta, optional Entry replaced}` | `expected_version`: compare-and-set (`FAILED_PRECONDITION` if the key is not at that version). `version`, `modified_time_ms`: for a writer that sends to every node (see "Versions"). `meta` is the new metadata; `replaced` the entry that it replaced. |
+| `Delete(DeleteRequest {K key, optional uint64 version, optional uint64 modified_time_ms, optional uint64 expected_version}) -> SetReply` | a tombstone, which is itself a version, so that the delete can be sent to every node and a late old Set does not bring the key back |
+| `Watch(K) -> stream Entry` | the current entry (a tombstone, if the key was deleted; nothing if it was never set), and then every change, *conflated*: a slow watcher is given the latest, not a queue. No resume position: a reconnecting client is given the current entry again, which is the whole state. |
+| `WatchAll(()) -> stream KeyEntry {K key, Entry entry}` | a snapshot of every key (tombstones too), then each change; the same on a reconnect. For mirrors, backups and the web UI. |
+| `List({page_token, page_size}) -> ListReply {repeated KeyMeta {K key, Meta meta}, next_page_token}` | enumeration with metadata but not values, in pages (for the web UI). |
 | (later) `ListVersions(K)`, `GetAtVersion(K, v)`, `Revert` | history, see below |
 
-* `config_service_implement()` accepts a service that has the **required** methods (Get, Set, Watch) and any of the optional ones;
-  `gen-services.py` writes the methods that the `config_server` line asks for (`config_server X K -> V with history 10, list;`).
-* The generated messages are all of the form `NAME_...`, so a table can have a key and value type of its own and still a fixed shape.
-* Open: should Get keep returning a bare V for the common case? (`GetReply` is more honest and costs one nested message.)
+* `config_service_implement()` takes a service with the **required** methods (Get, Set, Watch) and any of the optional ones; `gen-services.py`
+  writes the methods that the `config_server` line asks for (`config_server X K -> V with list, watch_all, delete;`).
+* **One kind of watcher, or two?** The question was whether to also have a watcher of bare values. Both are the same machinery (one
+  conflated pending entry for each watcher), so a `WatchValue(K) -> stream V` is cheap to add. But it cannot say that a key was deleted: it
+  would have to end the stream (`NOT_FOUND`) or stay silent. **Suggestion: start with `Watch -> Entry` only**, and add `WatchValue` if
+  readers want it, with the end-of-stream on delete (never silent).
 
 ## Versions: the thing everything else depends on
 
-A version is a `uint64` that **orders the writes of one key** and is chosen by the writer, so that it is the same on every
-node that is sent the write:
+* **One node.** The server assigns: the next version of the key (`current + 1`, or 1). `expected_version` makes a Set a compare-and-set.
+* **Several nodes, one writer that sends to all** (the high-availability plan). The writer reads the highest version it can (`GetMeta` on the
+  nodes), and sends **version = that + 1, and its own `modified_time_ms`**, to every node. A node accepts a write if it *orders after* what it has:
 
-* the default: milliseconds since the epoch of the writer's clock, bumped so that it is always above the version of the
-  last value that the writer *read* (a hybrid logical clock, so a slow clock cannot lose to an older value);
-* a node keeps the highest version of each key (with the value, or the tombstone), and **ignores a Set that is not newer**:
-  last-writer-wins by version, with the writer's id to break ties. Every node, in any order of arrival, ends up with the same value.
-* a server may also *assign* the version (`version` absent): the next of its own counter. That is for a single node, and for
-  tests; it is not for sending to all nodes.
-* `modified_time` is the server's clock when it stored the value (for people); the version is what orders.
-* A signed write includes the version, a **nonce** and a timestamp, so that a replay of an old signed Set is refused by the same rule
-  (not newer), and a node can say how old a write may be (`max_clock_skew`).
+      order of two entries of a key:  by version, then by modified_time_ms, then by the bytes of the serialized value
+
+  so that **every node, whatever order the writes arrive in, ends up with the same entry**, and a node that missed writes can catch up by
+  taking whatever is greater. A write that does not order after the current entry is refused with `ALREADY_EXISTS` and the current meta; to a
+  writer that is sending to every node that is not an error (the node is ahead or has the same).
+* Two writers at once can choose the same version: the order above decides, identically everywhere. (The loser's write is simply gone; the
+  loser sees it from the refusals or with `GetMeta`.) A writer that cares uses `expected_version` on every node, and retries.
+* Versions of a key need not be consecutive across nodes (a node may skip those it missed); they only increase.
+* A **signed** write includes the version, `modified_time_ms`, a nonce and a signer; a replay of an old one does not order after the current
+  entry and is refused by the same rule.
+* The server's own clock is used for `modified_time_ms` only when the writer gives none; the order never depends on a server's clock
+  (only on what the writer sent), so it is the same on every node.
 
 ## Backpressure and limits (a correctness fix, first)
 
@@ -61,14 +89,15 @@ node that is sent the write:
 
 ## Storage
 
-* [ ] The key must be recoverable from the file name for `List` and for catching up: the default base64 name is; a custom
-  `key_to_filename` then needs `filename_to_key`, or the file holds the key (a small header: then a file is no longer a naked Value; decide).
-* [ ] Meta must be stored with the value (version, time, tombstone): a header or a sidecar file. The "naked Value" file stays an option for
-  tables that need no versions (a read-only table), or the Value can be read with `protoc --decode`.
-* [ ] Clean up `.tmp-*` files left by a crash, at startup. `--check-config`: read every file, report the ones that are not values.
-* [ ] Reload: SIGHUP, or noticing a changed mtime, so a file that is changed by hand or by a deploy tool is seen. An optional text format
-  (text or JSON) so the files diff well.
-* [ ] fsync policy (always, interval, never).
+* [ ] The file of a key is the serialized `NAME_Entry` (see above): value, version, time, size, deletion. Written as now (temporary file, fsync,
+  rename) *before* the table changes.
+* [ ] The key must be recoverable from the file name, for `List` and `WatchAll` and for catching up: the default base64 name is; a custom
+  `key_to_filename` then needs `filename_to_key` (or: the Entry file also holds the key; decide when `List` is built).
+* [ ] **Tombstones** are kept (they are Entries with `deleted`) for `--tombstone-ttl`, then the file is removed.
+* [ ] Clean up `.tmp-*` files left by a crash, at startup. `--check-config`: read every file, report the ones that are not Entries or whose value is not a V.
+* [ ] Reload: SIGHUP, or noticing a changed mtime, so that a file that is changed by hand or by a deploy tool is seen (its version must then
+  be bumped by the server, or the edit refused: a hand edit that does not raise the version is not a newer entry).
+* [ ] An optional text format (text or JSON) for the files, so that they diff well. fsync policy (always, interval, never).
 
 ## History and audit
 
@@ -105,19 +134,21 @@ node that is sent the write:
 ## High availability: readers balance, the writer sends to all
 
 * [ ] **Readers**: the `protobuf-c-grpc-lb` client (DNS or a static list, `round_robin`). A reader that wants to see its own write uses
-  `GetMeta` and the version it got back, or `Watch(since_version)`.
+  `GetMeta` and compares the version with the one its write returned, or `Watch`es the key (a watcher is given the current entry first).
 * [ ] **A writer client library** that sends a Set (or Delete) to every node: with one version for all; in parallel; waiting for a configurable
   number of acknowledgements (`all`, `majority`, `any`); a write to a node that is down is **remembered and retried** (the node is behind, not wrong).
   It reports which nodes took it.
 * [ ] **Anti-entropy** so that a node that missed writes catches up: at start, and every so often, a node compares its table version and
-  `WatchAll`/`List` with its peers (a list of peers: `--peer HOST:PORT`) and takes whatever is newer. Because a write is set-if-newer, this is safe in any order.
-  Also a `Digest` (a hash of every key and version) to compare cheaply.
+  `WatchAll`/`List` with its peers (a list of peers: `--peer HOST:PORT`) and takes every entry that orders after its own (version, then time, then
+  value bytes: see "Versions"). Because every node applies the same order, this is safe in any order and converges. Also a `Digest` (a hash of every
+  key and its version) to compare cheaply, so that a node that is up to date asks for nothing.
 * [ ] **Tombstones** are kept for a time, so that a node that missed a delete does not bring the key back; then forgotten (`--tombstone-ttl`).
 * [ ] A read-only **mirror** (a node that has only peers to take from and refuses Set), for regions and caches.
 * [ ] Not planned: leader election, quorum writes with ordering, consensus (Raft). If it is wanted, it is a different server.
 * Things to think through: a writer that crashes half way (some nodes have the new value: that is fine, the next write or the anti-entropy finishes it);
-  two writers at once (last version wins on all nodes, the other is told `ALREADY_EXISTS` with the winning meta); clock skew between writers (the
-  hybrid clock bounds it; the server may refuse a version far in the future: `max_clock_skew`).
+  two writers at once (the order of "Versions" picks the same winner on every node, and the other is told `ALREADY_EXISTS` with the winning meta);
+  a writer that picks a version far above the others (a bug, or an attack: a node may refuse a version more than N above its own, `--max-version-jump`,
+  since a huge version would make every later write lose).
 
 ## Interfaces
 
@@ -140,16 +171,16 @@ TTLs and expiring keys, scheduled activation, per-client overrides and gradual r
 ## Suggested order
 
 1. Reflection and health in `main()` (small), and **conflation + limits** (a fix).
-2. **The API redesign**: versions, Meta, `GetMeta`, `Delete`, `WatchEvent`, `List`, `WatchAll`; storage with Meta; the key recoverable from the file name.
+2. **The API redesign**: the Entry and Meta messages, per-key versions, `GetMeta`, `Delete`, `Watch` of entries, `List`, `WatchAll`; files that are Entries; the key recoverable from the file name.
 3. Validation wiring; TLS flags; authorization; audit log; history.
 4. The writer-to-all client library and anti-entropy (they need 2).
 5. Rate limiting; the web interface; signing; mirrors.
 
 ## Open questions
 
-* Is a version a `uint64` with the writer's clock in it (as above), or a `(timestamp, writer_id)` pair? The pair avoids collisions between
-  writers by construction and costs a message; a `uint64` is simpler to compare, store and sign.
-* What does Watch tell a reader that reconnects? The current state only (conflated, simplest), or every change since `since_version` (needs a
-  log per table; `WatchAll` wants one anyway)?
-* Do tombstones need their own `Delete` method, or is "a Set of an absent value" enough (`Set` with no value)?
-* `List` of a key that is a message: a page token and no prefix; or may a table declare which field of the key is the "prefix" part?
+* The tie-break after the version is `modified_time_ms`, then the value's bytes. Is that enough, or should a Set carry a `writer_id` that
+  comes before the bytes (so that two writers never tie on time)?
+* Should `Get` of a deleted key be `NOT_FOUND` (suggested: simple clients) or an Entry with `deleted`?
+* `WatchValue` as well as `Watch`, or only `Watch`? (Suggested: only `Watch` first.)
+* Does `List` need a prefix, if the key is a message? (Suggested: no; pages only.)
+* A file that a person edits by hand: refused, or the server bumps the version on reload?
