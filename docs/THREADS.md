@@ -64,7 +64,8 @@ the method and ending `__sync`:
     protobuf_c_error_clear(&error);
 
 Each service allocates its responses its own way, so release one only with
-`protobuf_c_sync_svc_free_message()`. These are copies in one allocation: do
+`protobuf_c_sync_svc_free_message()`, or with the method's generated
+`..__sync_svc__<method>__free_response(svc, reply)`, which also checks the type. These are copies in one allocation: do
 not free parts of them, and `protobuf_c_message_free_unpacked()` (or a
 generated `__free_unpacked()`) of one stops the program. A `ProtobufCGrpcSyncCaller` sets a
 timeout (a `status` callback, request headers, and a `headers` callback for the

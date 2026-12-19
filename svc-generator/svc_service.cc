@@ -213,6 +213,14 @@ void ServiceGenerator::GenerateSyncSvcCallersDeclarations(google::protobuf::io::
     for (const std::string& param : SyncParameters(method))
       text += ",\n" + pad + param;
     printer->PrintRaw(text + ");\n");
+    if (!method->server_streaming()) {
+      // the response is the service's to release, not __free_unpacked()'s
+      std::string name = lcfullname + "__sync_svc__" + CamelToLower(method->name());
+      printer->PrintRaw(
+          "static inline void\n" + name + "__free_response(ProtobufCSyncSvc *service,\n" +
+          std::string(name.size() + 16, ' ') + SyncReturnType(method) + "response)\n" +
+          "{\n  protobuf_c_sync_svc_free_message(service, response);\n}\n");
+    }
   }
 }
 void ServiceGenerator::GenerateSvcVfuncs(google::protobuf::io::Printer* printer)

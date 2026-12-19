@@ -29,7 +29,7 @@ int main(int argc, char **argv)
 	}
 	puts(reply->text);
 
-	protobuf_c_sync_svc_free_message(service, reply);	/* not demo__note__free_unpacked() */
+	demo__echo__sync_svc__say__free_response(service, reply);
 	protobuf_c_grpc_sync_client_free(client);
 	return 0;
 }

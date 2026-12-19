@@ -59,6 +59,12 @@ void opentelemetry__proto__collector__metrics__v1__metrics_service__sync_svc_ini
 Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse *opentelemetry__proto__collector__metrics__v1__metrics_service__sync_svc__export(ProtobufCSyncSvc *service,
                                                                                                                                                             const Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceRequest *input,
                                                                                                                                                             ProtobufCError *error);
+static inline void
+opentelemetry__proto__collector__metrics__v1__metrics_service__sync_svc__export__free_response(ProtobufCSyncSvc *service,
+                                                                                               Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse *response)
+{
+  protobuf_c_sync_svc_free_message(service, response);
+}
 
 PROTOBUF_C__END_DECLS
 
