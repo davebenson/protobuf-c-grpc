@@ -199,6 +199,7 @@ struct Call {
 	char *path;
 	int http_error;			/* HTTP status to reject the request with */
 	bool saw_content_type;
+	int page_method;		/* 'G' or 'H': a GET or HEAD that a page may answer */
 	bool replied;			/* response headers have been submitted */
 	bool headers_done;		/* request headers processed */
 	bool dispatched;
@@ -2808,6 +2809,56 @@ server_reject(Call *c, int status, const char *message, bool http)
 		server_finish(c, status, message);
 }
 
+/* A GET or HEAD that the server's page function knows. Returns false if it
+ * does not, and nothing has been done. */
+static bool
+server_page(Call *c)
+{
+	ProtobufCGrpcServer *srv = c->conn->server;
+	ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", NULL, 0 };
+	nghttp2_data_reader dr;
+	nghttp2_nv nva[4];
+	size_t n = 0;
+	char code[16], length[24], *path;
+	bool found;
+
+	/* a request that says it is gRPC is refused as gRPC is */
+	if (c->page_method == 0 || srv->page == NULL || c->path == NULL ||
+	    (c->saw_content_type && c->http_error != 415))
+		return false;
+	path = xstrndup((const uint8_t *) c->path, strcspn(c->path, "?"));
+	if (path == NULL)
+		return false;
+	found = srv->page(srv->page_data, path, &page);
+	free(path);
+	if (!found || c->done || c->conn == NULL) {
+		free(page.body);
+		return found;
+	}
+	snprintf(code, sizeof code, "%d", page.status);
+	snprintf(length, sizeof length, "%zu", page.body_len);
+	nva[n++] = nv_lit(":status", code);
+	nva[n++] = nv_lit("content-type", page.content_type);
+	nva[n++] = nv_lit("content-length", length);
+	if (c->conn->options.server_header != NULL)
+		nva[n++] = nv_lit("server", c->conn->options.server_header);
+	call_mark_done(c, PROTOBUF_C_ERROR_OK, "page");
+	call_report_done(c, PROTOBUF_C_ERROR_OK, "page");
+	c->replied = true;
+	c->out_finished = true;
+	if (c->page_method == 'G' && page.body_len > 0) {
+		c->pend = (uint8_t *) page.body;	/* read_data_cb sends it */
+		c->pend_len = c->pend_cap = page.body_len;
+		page.body = NULL;
+	}
+	dr.read_data = read_data_cb;
+	if (!c->stream_gone)
+		nghttp2_conn_submit_response(ng_out(c->conn), c->stream_id, nva, n,
+					     c->pend != NULL ? &dr : NULL);
+	free(page.body);
+	return true;
+}
+
 static void
 server_on_headers_end(Call *c, bool fin)
 {
@@ -2817,6 +2868,8 @@ server_on_headers_end(Call *c, bool fin)
 	size_t i, j;
 
 	server_arm_deadline(c);
+	if (server_page(c))
+		return;
 	if (!c->saw_content_type && c->http_error == 0)
 		c->http_error = 415;
 	if (c->http_error != 0) {
@@ -4070,6 +4123,10 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 			free(c->path);
 			c->path = xstrndup(v.base, v.len);
 		} else if (token == NGHTTP2_HPACK_TOKEN__METHOD) {
+			if (v.len == 3 && memcmp(v.base, "GET", 3) == 0)
+				c->page_method = 'G';
+			else if (v.len == 4 && memcmp(v.base, "HEAD", 4) == 0)
+				c->page_method = 'H';
 			if (!(v.len == 4 && memcmp(v.base, "POST", 4) == 0) &&
 			    c->http_error == 0)
 				c->http_error = 405;

@@ -575,6 +575,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	server->obs.tracer_data = o.tracer_data;
 	server->vfactory = o.validator_factory;
 	server->http1 = o.http1;
+	server->page = o.page;
+	server->page_data = o.page_data;
 	for (i = 0; i < o.n_services; i++) {
 		if (protobuf_c_grpc_server_add_service(server, o.services[i], NULL) != 0) {
 			protobuf_c_grpc__server_free_registry(server);

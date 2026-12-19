@@ -255,6 +255,8 @@ typedef struct ServerShared {
 } ServerShared;
 
 struct ProtobufCGrpcServer {
+	ProtobufCGrpcPageFunc page;	/* the options' */
+	void *page_data;
 	ProtobufCAsyncSvc **services;
 	char **service_paths;		/* by service: the URL prefix its methods are under (malloc'd) */
 	size_t n_services;

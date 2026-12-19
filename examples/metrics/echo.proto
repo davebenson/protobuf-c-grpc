@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package demo;
+
+message Note {
+  string text = 1;
+}
+
+service Echo {
+  rpc Say(Note) returns (Note);
+}

@@ -241,3 +241,9 @@ The endpoint speaks HTTP/1.1 on the loop of the I/O system it is given, with
 404 for another path and 405 for another method. It has no TLS and no
 authentication: bind it to a local address, or to an interface that only
 Prometheus can reach.
+
+## On the server's own port
+
+`ProtobufCGrpcServerOptions::page` answers GET and HEAD requests on the gRPC port, over HTTP/2 and (with `http1`)
+HTTP/1.1: for `/healthz`, `/metrics` and the like. See `examples/metrics/metrics-server.c`. These pages are not
+authenticated; where others can reach the port, serve them from a second server on a private address instead.

@@ -235,7 +235,9 @@ send_response(Gateway *g, int status, const char *content_type, const void *body
 	snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nDate: %s\r\n%sContent-Length: %zu\r\n%s%s\r\n",
 		 status, reason_phrase(status), date, ctype, len,
 		 keep_alive ? "" : "Connection: close\r\n", extra != NULL ? extra : "");
-	if (!out_str(g, head) || !out_append(g, body, len)) {
+	if (!out_str(g, head) ||
+	    (!(g->req.method != NULL && strcmp(g->req.method, "HEAD") == 0) &&
+	     !out_append(g, body, len))) {
 		g->close_after = true;		/* out of memory: nothing more can be said */
 		return;
 	}
@@ -994,6 +996,21 @@ dispatch(Gateway *g)
 			slash = target + i - 1;
 			break;
 		}
+	if (srv->page != NULL &&
+	    (strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0)) {
+		ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", NULL, 0 };
+		char path[MAX_TARGET + 1];
+
+		memcpy(path, target, plen);	/* the parser limits the target */
+		path[plen] = 0;
+		if (srv->page(srv->page_data, path, &page)) {
+			send_response(g, page.status, page.content_type, page.body,
+				      page.body_len, NULL, keep);
+			free(page.body);
+			return;
+		}
+		free(page.body);
+	}
 	if (strcmp(r->method, "POST") != 0) {
 		send_error(g, PROTOBUF_C_ERROR_UNIMPLEMENTED, 405, "only POST calls a method", keep,
 			   "Allow: POST\r\n");

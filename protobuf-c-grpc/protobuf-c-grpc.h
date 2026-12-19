@@ -92,6 +92,23 @@ typedef void (*ProtobufCGrpcCallDoneFn)(const ProtobufCSvcMethodDescriptor *meth
  */
 typedef struct ProtobufCGrpcServerOptions ProtobufCGrpcServerOptions;
 
+/* The answer to a GET or HEAD of a server's `page` function. */
+typedef struct ProtobufCGrpcPage {
+	int status;			/* preset to 200 */
+	const char *content_type;	/* a constant string; preset to "text/plain; charset=utf-8" */
+	char *body;			/* from malloc(); the library frees it */
+	size_t body_len;
+} ProtobufCGrpcPage;
+
+/**
+ * Pages on the server's own port, for operators (health checks, metrics): see
+ * ProtobufCGrpcServerOptions::page. `path` has no query string. Return true
+ * after filling in `page`, or false if there is no such page (then the request
+ * is refused as it would have been without this function).
+ */
+typedef bool (*ProtobufCGrpcPageFunc)(void *page_data, const char *path,
+				      ProtobufCGrpcPage *page);
+
 /**
  * Create a server from `options` (which may be NULL for an empty registry
  * with default settings). Services are not owned by the server; they must
@@ -383,6 +400,16 @@ struct ProtobufCGrpcServerOptions {
 	 * closed.
 	 */
 	bool http1;
+	/**
+	 * Answers GET and HEAD requests, over HTTP/2 and (with `http1`) over
+	 * HTTP/1.1; gRPC and unary HTTP/1.1 calls are POSTs and are not affected.
+	 * It is called on the loop's thread and must not block. NULL: none.
+	 *
+	 * These pages are NOT authenticated: whoever can reach the port can read
+	 * them. Put what is private on a server of its own, on a private address.
+	 */
+	ProtobufCGrpcPageFunc page;
+	void *page_data;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

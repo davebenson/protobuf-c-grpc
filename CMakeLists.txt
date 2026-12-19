@@ -1788,6 +1788,23 @@ if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C)
   set_tests_properties(examples-files PROPERTIES TIMEOUT 90)
 endif()
 
+# ops pages (/healthz, /metrics) on the gRPC server's own port
+if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C)
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/examples/metrics)
+  grpc_protoc(examples/metrics echo)
+  add_executable(metrics-server examples/metrics/metrics-server.c
+    ${CMAKE_CURRENT_BINARY_DIR}/examples/metrics/echo.pb-c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/examples/metrics/echo.svc.pb-c.c)
+  target_include_directories(metrics-server PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/examples/metrics)
+  target_link_libraries(metrics-server protobuf-c-grpc-prometheus protobuf-c-grpc-poll)
+  find_program(CURL_PROGRAM curl)
+  if(CURL_PROGRAM)
+    add_test(NAME examples-metrics
+      COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/examples/metrics/smoke-test.sh $<TARGET_FILE:metrics-server>)
+    set_tests_properties(examples-metrics PROPERTIES TIMEOUT 60)
+  endif()
+endif()
+
 # gRPC in a thread of its own, on the poll adapter (no other dependencies)
 if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C)
   grpc_protoc(examples greeter)
