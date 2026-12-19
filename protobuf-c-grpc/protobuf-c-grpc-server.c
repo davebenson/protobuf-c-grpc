@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "protobuf-c-grpc-internal.h"
+#include "protobuf-c-grpc-main.h"
 
 #define IO_CHUNK 16384
 
@@ -556,10 +557,17 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	if (options != NULL &&
 	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
 		return NULL;
-	if ((o.n_services > 0 && o.services == NULL) ||
-	    (o.io == NULL && o.secure_transport != NULL))
+	if (o.n_services > 0 && o.services == NULL)
 		return NULL;
-	if (o.thread_safe && (o.io == NULL || o.io->post == NULL))
+	/* TLS and thread safety are set up with the I/O system, so it is needed now;
+	 * otherwise the default is taken only by listen(), as a server may be fed
+	 * its bytes by the program and have none */
+	if (o.io == NULL && (o.secure_transport != NULL || o.thread_safe)) {
+		o.io = protobuf_c_grpc_main_get_io();
+		if (o.io == NULL)
+			return NULL;
+	}
+	if (o.thread_safe && o.io->post == NULL)
 		return NULL;
 	if (protobuf_c_grpc__compressors_check(o.compressors, o.n_compressors) != 0)
 		return NULL;
@@ -698,8 +706,19 @@ protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
 	void **l;
 	void *listener = NULL;
 
-	if (server->io == NULL || server->shutting_down)
+	if (server->shutting_down)
 		return -1;
+	if (server->io == NULL) {
+		ProtobufCGrpcIoSystem *io = protobuf_c_grpc_main_get_io();
+
+		if (io == NULL)
+			return -1;
+		server->hook = io->add_iteration_hook(io, server_iteration_hook, server);
+		if (server->hook == NULL)
+			return -1;
+		server->io = io;
+		io->ref(io);
+	}
 	l = realloc(server->listeners, (server->n_listeners + 1) * sizeof(*l));
 	if (l == NULL)
 		return -1;

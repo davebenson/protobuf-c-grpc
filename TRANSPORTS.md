@@ -158,6 +158,13 @@ it (failing if anything created on it is still alive). Host names given to
 never block. `poll(2)` is linear in the number of descriptors, which is fine
 for thousands of connections but not for far more.
 
+## The default: no choice to make
+
+A server or client whose `io` is NULL uses the program's default I/O system, epoll on Linux and poll(2) elsewhere,
+and `protobuf_c_grpc_main_run()` (`protobuf-c-grpc-main.h`) runs it until it is idle or
+`protobuf_c_grpc_main_stop()` is called. `protobuf_c_grpc_main_set_io()` names another, before the default is first
+used.
+
 ## On epoll: the epoll adapter
 
 `protobuf-c-grpc-epoll.h` is the poll adapter's loop on Linux's `epoll`, with

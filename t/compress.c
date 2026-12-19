@@ -579,9 +579,9 @@ test_ownership(void)
 	list[0] = owned_new("one", &d);
 	so.compressors = list;
 	so.n_compressors = 1;
-	so.thread_safe = true;		/* needs an I/O system with post() */
+	so.n_services = 1;		/* and no `services` */
 	test_assert(protobuf_c_grpc_server_new(&so) == NULL && d == 0);
-	so.thread_safe = false;
+	so.n_services = 0;
 	list[0]->destroy(list[0]);
 	/* what is not a compressor: no name, "identity", a comma, no list */
 	refused[0] = &bad_name.k;

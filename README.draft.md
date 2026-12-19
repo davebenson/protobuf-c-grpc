@@ -4,7 +4,8 @@ gRPC for C: servers and clients for [protobuf-c](https://github.com/protobuf-c/p
 [nghttp2 version 2][ng2].
 
 * Unary and all three kinds of streaming calls.
-* No required event loop or TLS library: both are plugins, and a `poll(2)` loop is built in.
+* You need not choose an event loop: there is a default one (epoll on Linux, `poll(2)` elsewhere). Others, and
+  TLS libraries, are plugins.
 * One port can serve gRPC, unary calls as JSON over HTTP/1.1, and ops pages such as `/healthz` and `/metrics`.
 * Deadlines, metadata, authentication, compression, reflection, load balancing and Prometheus metrics.
 
@@ -26,6 +27,10 @@ service Echo {
 implement its method, and listen:
 
 ```c
+#include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-main.h"
+#include "echo.svc.pb-c.h"	/* generated from echo.proto */
+
 static void
 say(Demo__Echo_AsyncSvc *svc, const Demo__Note *req,
     Demo__Note_AsyncSvcClosure closure, void *closure_data)
@@ -40,20 +45,16 @@ static Demo__Echo_AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
 
 int main(void)
 {
-	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCAsyncSvc *services[] = { &echo.base };
 	ProtobufCGrpcServer *server;
 
-	po.loop = loop;
-	so.io = protobuf_c_grpc_io_system_new_poll(&po);
 	so.services = services;
 	so.n_services = 1;
 	server = protobuf_c_grpc_server_new(&so);
 	if (server == NULL || protobuf_c_grpc_server_listen(server, "127.0.0.1", 50051) != 0)
 		return 1;
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_main_run();
 	return 0;
 }
 ```
@@ -81,8 +82,8 @@ Each has its own pkg-config file, so they can be packaged separately.
 
 | library | what it adds |
 |---|---|
-| `protobuf-c-grpc` | HTTP/2 and gRPC engine, clients, servers, poll(2) loop; JSON, text and YAML formats; type registry |
-| `-uv`, `-glib`, `-epoll`, `-uring`, `-dispatch` | event loops |
+| `protobuf-c-grpc` | HTTP/2 and gRPC engine, clients, servers, epoll and poll(2) loops; JSON, text and YAML formats; type registry |
+| `-uv`, `-glib`, `-uring`, `-dispatch` | other event loops |
 | `-openssl`, `-gnutls` | TLS |
 | `-zlib`, `-zstd`, `-snappy` | message compression |
 | `-lb` | load balancing: static or DNS resolver, `pick_first` or `round_robin` |

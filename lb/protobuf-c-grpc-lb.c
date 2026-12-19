@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
 #include "protobuf-c-grpc-subchannel.h"
 
@@ -394,12 +395,17 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 	ProtobufCGrpcLbResolver *resolver;
 	ProtobufCGrpcLbPolicy *policy;
 	SubchannelEnv *env = NULL;
+	ProtobufCGrpcClientOptions co;
 	const char *target;
 
 	if (options == NULL || options->struct_size < sizeof *options || options->client == NULL ||
 	    options->resolver == NULL || options->resolver->start == NULL ||
-	    options->resolver->destroy == NULL || options->client->host == NULL ||
-	    options->client->io == NULL)
+	    options->resolver->destroy == NULL || options->client->host == NULL)
+		return NULL;
+	memset(&co, 0, sizeof co);
+	memcpy(&co, options->client, options->client->struct_size < sizeof co ? options->client->struct_size : sizeof co);
+	co.struct_size = sizeof co;
+	if (co.io == NULL && (co.io = protobuf_c_grpc_main_get_io()) == NULL)
 		return NULL;
 	resolver = options->resolver;
 	policy = options->policy != NULL ? options->policy : protobuf_c_grpc_lb_policy_pick_first_new();
@@ -422,7 +428,7 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 	vt.unavailable_reason = lb_unavailable_reason;
 	vt.destroy = lb_destroy;
 	target = options->target != NULL ? options->target : resolver->target != NULL ? resolver->target : "lb:";
-	client = protobuf_c_grpc__client_new_with_provider(options->client, target, &vt, &env);
+	client = protobuf_c_grpc__client_new_with_provider(&co, target, &vt, &env);
 	if (client == NULL) {
 		free(w);
 		if (options->policy == NULL)
@@ -433,7 +439,7 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 	lb->client = client;
 	lb->resolver = resolver;
 	lb->policy = policy;
-	if (resolver->start(resolver, options->client->io, w) != 0) {
+	if (resolver->start(resolver, co.io, w) != 0) {
 		/* nothing was taken: the client goes without them */
 		lb->resolver = NULL;
 		if (options->policy != NULL)

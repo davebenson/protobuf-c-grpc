@@ -14,6 +14,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-prometheus.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-svc.h"
 
@@ -1617,8 +1618,12 @@ protobuf_c_grpc_prometheus_listen(ProtobufCGrpcPrometheus *prom,
 {
 	ProtobufCGrpcPrometheusEndpoint *ep = calloc(1, sizeof(*ep));
 
-	if (ep == NULL)
+	if (io == NULL)
+		io = protobuf_c_grpc_main_get_io();
+	if (ep == NULL || io == NULL) {
+		free(ep);
 		return NULL;
+	}
 	ep->prom = prom;
 	ep->io = io;
 	ep->path = strdup(path != NULL ? path : "/metrics");

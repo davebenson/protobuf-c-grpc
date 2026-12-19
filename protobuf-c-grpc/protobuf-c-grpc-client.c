@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "protobuf-c-grpc-internal.h"
+#include "protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc-subchannel.h"
 
 #define DEFAULT_MAX_PENDING 16
@@ -175,7 +176,9 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 	if (options == NULL ||
 	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
 		return NULL;
-	if (o.io == NULL || o.host == NULL)
+	if (o.host == NULL)
+		return NULL;
+	if (o.io == NULL && (o.io = protobuf_c_grpc_main_get_io()) == NULL)
 		return NULL;
 	if (o.thread_safe && o.io->post == NULL)
 		return NULL;

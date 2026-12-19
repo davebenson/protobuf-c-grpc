@@ -227,6 +227,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-sync.c
   protobuf-c-grpc/protobuf-c-grpc-threadpool.c
   poll/protobuf-c-grpc-poll.c
+  protobuf-c-grpc/protobuf-c-grpc-main.c
   protobuf-c-grpc/protobuf-c-grpc-pipe.c
   protobuf-c-grpc/protobuf-c-grpc-file.c
   protobuf-c-grpc/protobuf-c-grpc-auth.c
@@ -270,6 +271,7 @@ install(FILES
   protobuf-c-grpc/protobuf-c-grpc-conn.h
   protobuf-c-grpc/protobuf-c-grpc-synchronous.h
   protobuf-c-grpc/protobuf-c-grpc-io.h
+  protobuf-c-grpc/protobuf-c-grpc-main.h
   protobuf-c-grpc/protobuf-c-grpc-threadpool.h
   protobuf-c-grpc/protobuf-c-grpc-pipe.h
   protobuf-c-grpc/protobuf-c-grpc-file.h
@@ -459,18 +461,15 @@ if(OAUTH_FOUND AND OPENSSL_FOUND)
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-gcp)
 endif()
+# The epoll adapter is part of the core library too, as it is the default I/O
+# system on Linux. This target remains for programs that link it.
 if(EPOLL_FOUND)
-  add_library(protobuf-c-grpc-epoll epoll/protobuf-c-grpc-epoll.c)
-  target_link_libraries(protobuf-c-grpc-epoll PUBLIC protobuf-c-grpc)
-  target_compile_options(protobuf-c-grpc-epoll PRIVATE -Wall -Wextra)
-  set_target_properties(protobuf-c-grpc-epoll PROPERTIES
-    VERSION ${PROJECT_VERSION} SOVERSION 0)
-  install(TARGETS protobuf-c-grpc-epoll
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  target_sources(protobuf-c-grpc PRIVATE epoll/protobuf-c-grpc-epoll.c)
+  target_compile_definitions(protobuf-c-grpc PRIVATE PROTOBUF_C_GRPC_HAVE_EPOLL)
+  add_library(protobuf-c-grpc-epoll INTERFACE)
+  target_link_libraries(protobuf-c-grpc-epoll INTERFACE protobuf-c-grpc)
   install(FILES protobuf-c-grpc/protobuf-c-grpc-epoll.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
-  grpc_pc(protobuf-c-grpc-epoll)
 endif()
 if(LIBURING_FOUND)
   add_library(protobuf-c-grpc-uring uring/protobuf-c-grpc-uring.c)
@@ -1803,6 +1802,17 @@ if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C)
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/examples/metrics/smoke-test.sh $<TARGET_FILE:metrics-server>)
     set_tests_properties(examples-metrics PROPERTIES TIMEOUT 60)
   endif()
+endif()
+
+# the default I/O system
+if(BUILD_TESTS AND PROTOC AND PROTOC_GEN_C)
+  grpc_protoc(examples greeter)
+  add_executable(test-main-loop t/main-loop.c
+    ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+  target_include_directories(test-main-loop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/examples)
+  target_link_libraries(test-main-loop protobuf-c-grpc)
+  add_test(NAME main-loop COMMAND test-main-loop)
+  set_tests_properties(main-loop PROPERTIES TIMEOUT 30)
 endif()
 
 # gRPC in a thread of its own, on the poll adapter (no other dependencies)

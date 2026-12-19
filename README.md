@@ -53,7 +53,7 @@ distributions can split it into separate packages:
 | `protobuf-c-grpc-password` | crypt_r(3) and/or libsodium | password checkers for basic authentication (bcrypt via crypt, argon2/scrypt via libsodium) |
 | `protobuf-c-grpc-http1`    | none (llhttp is vendored in `third-party/llhttp`) | An HTTP/1.1 client on the I/O and TLS plugins: one request per connection, the whole answer buffered |
 | `protobuf-c-grpc-oauth`    | libcurl (optional, for its curl transport) | OAuth 2.0 client credentials: the client-credentials and refresh-token grants, with token caching and renewal |
-| `protobuf-c-grpc-epoll`    | Linux            | an epoll event loop and I/O system; the one to use on Linux without an event loop of your own |
+| `protobuf-c-grpc-epoll`    | Linux            | in the core library: an epoll event loop and I/O system, the default on Linux |
 | `protobuf-c-grpc-uring`    | Linux 5.6+, liburing | an io_uring event loop and I/O system, for programs without an event loop of their own |
 | `protobuf-c-grpc-dispatch` | protobuf-c-rpc (with prepare functions) | an I/O system on protobuf-c-rpc's `ProtobufCRPCDispatch`, to share a main-loop with protobuf-c-rpc services |
 | `protobuf-c-grpc-glib`     | GLib >= 2.36, GIO | an I/O system on a `GMainContext`, to run gRPC from a GLib or GTK main-loop |

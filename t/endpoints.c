@@ -269,12 +269,12 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 
 	test_assert(io != NULL);
 
-	/* a registry for the sans-I/O API: no options, no I/O, cannot listen */
+	/* a registry for the sans-I/O API: no options, no I/O; listening takes the default one */
 	server = protobuf_c_grpc_server_new(NULL);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == -1);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", 1) == -1);
+	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", test_free_port()) == 0);
 	protobuf_c_grpc_server_free(server);
 
 	/* struct_size is required */
@@ -290,20 +290,20 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 	so.services = twice;
 	so.n_services = 2;
 	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
-	/* TLS without an event loop makes no sense */
 	so.services = services;
 	so.n_services = 1;
-	so.io = NULL;
-	so.secure_transport = (ProtobufCGrpcSecureTransportSystem *) io;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
-	so.secure_transport = NULL;
 
-	/* a client needs a host and an I/O system */
+	/* a client needs a host; without an I/O system it takes the default one */
 	co.io = io;
 	test_assert(protobuf_c_grpc_client_new(&co) == NULL);	/* no host */
 	co.host = "localhost";
 	co.io = NULL;
-	test_assert(protobuf_c_grpc_client_new(&co) == NULL);	/* no io */
+	{
+		ProtobufCGrpcClient *def = protobuf_c_grpc_client_new(&co);
+
+		test_assert(def != NULL);
+		protobuf_c_grpc_client_free(def);
+	}
 
 	/* a struct from an older version of the library (fewer fields) works:
 	 * the newer fields are read as zero, whatever the memory holds */
