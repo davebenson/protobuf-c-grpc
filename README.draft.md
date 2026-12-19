@@ -1,0 +1,117 @@
+# protobuf-c-grpc
+
+gRPC for C: servers and clients for [protobuf-c](https://github.com/protobuf-c/protobuf-c), over HTTP/2 using
+[nghttp2 version 2][ng2].
+
+* Unary and all three kinds of streaming calls.
+* No required event loop or TLS library: both are plugins, and a `poll(2)` loop is built in.
+* One port can serve gRPC, unary calls as JSON over HTTP/1.1, and ops pages such as `/healthz` and `/metrics`.
+* Deadlines, metadata, authentication, compression, reflection, load balancing and Prometheus metrics.
+
+## A server
+
+Write a `.proto`:
+
+```proto
+syntax = "proto3";
+package demo;
+
+message Note { string text = 1; }
+
+service Echo {
+  rpc Say(Note) returns (Note);
+}
+```
+
+implement its method, and listen:
+
+```c
+static void
+say(Demo__Echo_AsyncSvc *svc, const Demo__Note *req,
+    Demo__Note_AsyncSvcClosure closure, void *closure_data)
+{
+	Demo__Note reply = DEMO__NOTE__INIT;
+
+	reply.text = req->text;
+	closure(&reply, NULL, closure_data);
+}
+
+static Demo__Echo_AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
+
+int main(void)
+{
+	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
+	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCAsyncSvc *services[] = { &echo.base };
+	ProtobufCGrpcServer *server;
+
+	po.loop = loop;
+	so.io = protobuf_c_grpc_io_system_new_poll(&po);
+	so.services = services;
+	so.n_services = 1;
+	server = protobuf_c_grpc_server_new(&so);
+	if (server == NULL || protobuf_c_grpc_server_listen(server, "127.0.0.1", 50051) != 0)
+		return 1;
+	protobuf_c_grpc_poll_loop_run(loop);
+	return 0;
+}
+```
+
+The full program is [examples/metrics/metrics-server.c](examples/metrics/metrics-server.c).
+
+## Building
+
+You need [protobuf-c](https://github.com/protobuf-c/protobuf-c) 1.5.x with its `protoc-gen-c`, `libnghttp2v2`,
+and, for the service code generator, a C++ compiler and libprotoc.
+
+    cmake -S . -B build && cmake --build build && ctest --test-dir build
+    # or
+    autoreconf -i && ./configure && make && make check
+
+A newer protobuf-c, with edition features, manifests and the map flag, adds editions, `json_name` and map
+support and the type registry. Those are not released yet. The build says what it found.
+
+Optional dependencies (libuv, GLib, liburing, OpenSSL, GnuTLS, zlib, zstd, snappy, libsodium, libcurl) are used
+if found.
+
+## Libraries
+
+Each has its own pkg-config file, so they can be packaged separately.
+
+| library | what it adds |
+|---|---|
+| `protobuf-c-grpc` | HTTP/2 and gRPC engine, clients, servers, poll(2) loop; JSON, text and YAML formats; type registry |
+| `-uv`, `-glib`, `-epoll`, `-uring`, `-dispatch` | event loops |
+| `-openssl`, `-gnutls` | TLS |
+| `-zlib`, `-zstd`, `-snappy` | message compression |
+| `-lb` | load balancing: static or DNS resolver, `pick_first` or `round_robin` |
+| `-prometheus`, `-otlp` | metrics |
+| `-password`, `-oauth` | password checking, OAuth 2.0 client credentials |
+| `-http1` | a small HTTP/1.1 client |
+
+## Documentation
+
+| | |
+|---|---|
+| [USING.md](USING.md) | options, timeouts, streaming, errors, threads, HTTP/1.1, reflection, authentication, metrics, logging |
+| [GUIDES_FOR_C.md](GUIDES_FOR_C.md) | gRPC's guides one by one: what is here and what is missing |
+| [TRANSPORTS.md](TRANSPORTS.md) | event loops and TLS |
+| [AUTH.md](AUTH.md), [METRICS.md](METRICS.md), [EVENTS.md](EVENTS.md) | authentication, metrics, events |
+| [LOAD_BALANCING.md](LOAD_BALANCING.md), [THREADS.md](THREADS.md) | load balancing, threads |
+| [BENCHMARKS.md](BENCHMARKS.md), [COMPARISONS.md](COMPARISONS.md) | speed and size |
+
+More programs are in [examples/](examples/), including a [file store](examples/files/README.md) that streams
+both ways and a [configuration server](examples/config-server/README.md).
+
+## Status
+
+New and changing: expect API changes. There are no retries or request hedging.
+
+This was formerly `protobuf-c-grpc2`; the `2` is gone from all names.
+
+## License
+
+BSD 2-clause, the same as protobuf-c; see `LICENSE`.
+
+[ng2]: https://github.com/nghttp2/nghttp2
