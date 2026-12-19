@@ -1809,6 +1809,31 @@ examples/files/files.pb-c.c examples/files/files.svc.pb-c.c examples/files/files
 endif
 EXTRA_DIST += examples/files/files.proto examples/files/smoke-test.sh examples/files/README.md
 
+# the smallest server and clients (examples/minimal/)
+if BUILD_POLL_TESTS
+check_PROGRAMS += examples/minimal/minimal-server
+examples_minimal_minimal_server_SOURCES = examples/minimal/server.c
+nodist_examples_minimal_minimal_server_SOURCES = examples/minimal/echo.pb-c.c examples/minimal/echo.svc.pb-c.c examples/minimal/echo.pb-c.h examples/minimal/echo.svc.pb-c.h
+examples_minimal_minimal_server_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/examples/minimal
+examples_minimal_minimal_server_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += examples/minimal/minimal-client-sync
+examples_minimal_minimal_client_sync_SOURCES = examples/minimal/client-sync.c
+nodist_examples_minimal_minimal_client_sync_SOURCES = examples/minimal/echo.pb-c.c examples/minimal/echo.svc.pb-c.c examples/minimal/echo.pb-c.h examples/minimal/echo.svc.pb-c.h
+examples_minimal_minimal_client_sync_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/examples/minimal
+examples_minimal_minimal_client_sync_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += examples/minimal/minimal-client-async
+examples_minimal_minimal_client_async_SOURCES = examples/minimal/client-async.c
+nodist_examples_minimal_minimal_client_async_SOURCES = examples/minimal/echo.pb-c.c examples/minimal/echo.svc.pb-c.c examples/minimal/echo.pb-c.h examples/minimal/echo.svc.pb-c.h
+examples_minimal_minimal_client_async_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/examples/minimal
+examples_minimal_minimal_client_async_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+TESTS += t/minimal-example.sh
+BUILT_SOURCES += examples/minimal/echo.pb-c.c examples/minimal/echo.svc.pb-c.c examples/minimal/echo.pb-c.h examples/minimal/echo.svc.pb-c.h
+CLEANFILES += examples/minimal/echo.pb-c.c examples/minimal/echo.svc.pb-c.c examples/minimal/echo.pb-c.h examples/minimal/echo.svc.pb-c.h
+examples/minimal/echo.pb-c.c examples/minimal/echo.svc.pb-c.c examples/minimal/echo.pb-c.h examples/minimal/echo.svc.pb-c.h: $(top_srcdir)/examples/minimal/echo.proto $(PROTOC_GEN_C_SVC_DEP)
+	$(AM_V_GEN)$(MKDIR_P) examples/minimal && $(PROTOC) --plugin=protoc-gen-c=$(PROTOC_GEN_C) -I$(top_srcdir)/examples/minimal --c_out=$(top_builddir)/examples/minimal $(top_srcdir)/examples/minimal/echo.proto && $(PROTOC) --plugin=protoc-gen-c-svc=$(PROTOC_GEN_C_SVC) -I$(top_srcdir)/examples/minimal --c-svc_out=$(top_builddir)/examples/minimal $(top_srcdir)/examples/minimal/echo.proto
+endif
+EXTRA_DIST += examples/minimal/echo.proto examples/minimal/README.md t/minimal-example.sh
+
 # gRPC in a thread of its own (examples/background-rpc.c), on the poll adapter
 if BUILD_POLL_TESTS
 check_PROGRAMS += examples/background-rpc

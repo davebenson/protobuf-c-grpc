@@ -1787,6 +1787,25 @@ if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C)
   set_tests_properties(examples-files PROPERTIES TIMEOUT 90)
 endif()
 
+# the smallest server and clients
+if(BUILD_EXAMPLES AND PROTOC AND PROTOC_GEN_C)
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/examples/minimal)
+  grpc_protoc(examples/minimal echo)
+  foreach(prog server client-sync client-async)
+    add_executable(minimal-${prog} examples/minimal/${prog}.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/minimal/echo.pb-c.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/minimal/echo.svc.pb-c.c)
+    target_include_directories(minimal-${prog} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/examples/minimal)
+    target_link_libraries(minimal-${prog} protobuf-c-grpc)
+  endforeach()
+  if(BUILD_TESTS AND UNIX)
+    add_test(NAME examples-minimal
+      COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/t/minimal-example.sh $<TARGET_FILE:minimal-server>
+        $<TARGET_FILE:minimal-client-sync> $<TARGET_FILE:minimal-client-async>)
+    set_tests_properties(examples-minimal PROPERTIES TIMEOUT 60)
+  endif()
+endif()
+
 # ops pages (/healthz, /metrics) on the gRPC server's own port
 if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C)
   file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/examples/metrics)

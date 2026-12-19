@@ -2,7 +2,8 @@
 
 | program | what it shows |
 |---|---|
-| [metrics-server](metrics/metrics-server.c) | the smallest server here: the default event loop, with `/healthz` and `/metrics` on the gRPC port |
+| [minimal](minimal/README.md) | the smallest server, synchronous client and asynchronous client: start here |
+| [metrics-server](metrics/metrics-server.c) | a server with `/healthz` and `/metrics` on the gRPC port |
 | [libuv-server, libuv-client](libuv-server.c) | a Greeter service and its client on libuv, with optional TLS ([client](libuv-client.c)) |
 | [background-rpc](background-rpc.c) | gRPC in a thread of its own, that the rest of the program can ignore |
 | [files](files/README.md) | a file store that streams records both ways, with and without an event loop |

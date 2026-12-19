@@ -34,6 +34,14 @@ ProtobufCGrpcIoSystem *protobuf_c_grpc_main_get_io(void);
  */
 int protobuf_c_grpc_main_run(void);
 
+/**
+ * Call `callback(data)` every `millis` milliseconds (the first time that long
+ * from now) while the default loop runs, for the life of the program. Call it
+ * on the loop's thread, or before the loop runs. Returns 0, or -1.
+ */
+int protobuf_c_grpc_main_add_periodic(uint64_t millis, void (*callback)(void *data),
+				      void *data);
+
 /** Make protobuf_c_grpc_main_run() return; from any thread. */
 void protobuf_c_grpc_main_stop(void);
 

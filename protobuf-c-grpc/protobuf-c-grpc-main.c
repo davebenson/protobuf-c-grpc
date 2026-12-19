@@ -1,4 +1,5 @@
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "protobuf-c-grpc-main.h"
@@ -92,4 +93,41 @@ protobuf_c_grpc_main_stop(void)
 	__atomic_store_n(&stop_requested, 1, __ATOMIC_RELEASE);
 	if (io != NULL && io->post != NULL)
 		(void) io->post(io, nothing, NULL);	/* ends the wait */
+}
+
+typedef struct {
+	uint64_t millis;
+	void (*callback)(void *);
+	void *data;
+	void *timer;
+} Periodic;
+
+static void
+periodic_fired(void *data)
+{
+	Periodic *p = data;
+
+	/* again first, so that the callback may take as long as it likes */
+	main_io->timer_start(main_io, p->timer, p->millis);
+	p->callback(p->data);
+}
+
+int
+protobuf_c_grpc_main_add_periodic(uint64_t millis, void (*callback)(void *), void *data)
+{
+	ProtobufCGrpcIoSystem *io = protobuf_c_grpc_main_get_io();
+	Periodic *p;
+
+	if (io == NULL || millis == 0 || callback == NULL || (p = malloc(sizeof *p)) == NULL)
+		return -1;
+	p->millis = millis;
+	p->callback = callback;
+	p->data = data;
+	p->timer = io->timer_new(io, periodic_fired, p);
+	if (p->timer == NULL) {
+		free(p);
+		return -1;
+	}
+	io->timer_start(io, p->timer, millis);
+	return 0;
 }

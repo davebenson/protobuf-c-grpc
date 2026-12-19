@@ -163,7 +163,7 @@ for thousands of connections but not for far more.
 A server or client whose `io` is NULL uses the program's default I/O system, epoll on Linux and poll(2) elsewhere,
 and `protobuf_c_grpc_main_run()` (`protobuf-c-grpc-main.h`) runs it until it is idle or
 `protobuf_c_grpc_main_stop()` is called. `protobuf_c_grpc_main_set_io()` names another, before the default is first
-used.
+used. `protobuf_c_grpc_main_add_periodic()` calls a function at a fixed interval on that loop.
 
 ## On epoll: the epoll adapter
 
