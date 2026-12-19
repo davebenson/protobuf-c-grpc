@@ -84,6 +84,8 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	size_t n_compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
+	/** As ProtobufCGrpcClientOptions::status_registry. */
+	const struct ProtobufCRegistry *status_registry;
 } ProtobufCGrpcSyncClientOptions;
 
 #define PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT \

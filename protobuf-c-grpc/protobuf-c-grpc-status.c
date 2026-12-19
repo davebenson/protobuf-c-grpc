@@ -53,8 +53,26 @@ protobuf_c_grpc_status_free(ProtobufCGrpcStatus *status)
 	for (i = 0; i < status->n_details; i++)
 		protobuf_c_message_free_unpacked(status->details[i], NULL);
 	free(status->details);
+	for (i = 0; i < status->n_left_out; i++)
+		free(status->left_out[i]);
+	free(status->left_out);
 	free(status->message);
 	free(status);
+}
+
+static int
+add_left_out(ProtobufCGrpcStatus *s, const char *type_name)
+{
+	char **names = realloc(s->left_out, (s->n_left_out + 1) * sizeof *names);
+
+	if (names == NULL)
+		return -1;
+	s->left_out = names;
+	names[s->n_left_out] = strdup(type_name);
+	if (names[s->n_left_out] == NULL)
+		return -1;
+	s->n_left_out++;
+	return 0;
 }
 
 ProtobufCGrpcStatus *
@@ -70,6 +88,11 @@ protobuf_c_grpc_status_copy(const ProtobufCGrpcStatus *status)
 		return NULL;
 	for (i = 0; i < status->n_details; i++)
 		if (protobuf_c_grpc_status_add_detail(c, status->details[i]) != 0) {
+			protobuf_c_grpc_status_free(c);
+			return NULL;
+		}
+	for (i = 0; i < status->n_left_out; i++)
+		if (add_left_out(c, status->left_out[i]) != 0) {
 			protobuf_c_grpc_status_free(c);
 			return NULL;
 		}
@@ -465,8 +488,13 @@ protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const ProtobufCRe
 				desc = protobuf_c_registry_find_message(registry, name);
 				m = desc != NULL ? protobuf_c_message_unpack(desc, NULL, vlen,
 									    val != NULL ? val : no_bytes) : NULL;
-				free(url);
 				free(val);
+				if (m == NULL && add_left_out(s, name) != 0) {
+					free(url);
+					*error = "out of memory";
+					goto fail;
+				}
+				free(url);
 				if (m != NULL && add_detail_owned(s, m) != 0) {
 					*error = "out of memory";
 					goto fail;

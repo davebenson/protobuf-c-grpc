@@ -95,6 +95,11 @@ for api in async sync; do
 	check "$api: describe a message" 0 "int32 count = 2;" $c $p describe example.HelloRequest
 	check "$api: describe nothing" 1 "Symbol not found" $c $p describe nope.Missing
 	check "$api: unary" 0 '"message": "Hello, world!"' $c -d '{"name":"world"}' $p example.Greeter/SayHello
+	# a failure with a google.rpc.Status (libuv-server has one when protobuf-c has the features)
+	check "$api: status details" 67 '"@type": "type.googleapis.com/google.rpc.BadRequest"' $c -d '{"name":"details"}' $p example.Greeter/SayHello
+	grep -qF '"description": "\"details\" asks for this"' "$dir/out" || fail "$api: no field violation"
+	grep -qF '"@type": "type.googleapis.com/example.HelloRequest"' "$dir/out" || fail "$api: no detail of the server's own type"
+	grep -qF '3)	Error parsing detail message: google.protobuf.SourceCodeInfo' "$dir/out" || fail "$api: the unknown detail is not said"
 	check "$api: server streaming" 0 '"message": "Hello #2, bob!"' $c -d '{"name":"bob","count":2}' $p example.Greeter/SayHelloMany
 	check "$api: client streaming" 0 '"message": "Hello, a, b!"' $c -d '{"name":"a"} {"name":"b"}' $p example.Greeter/Collect
 	check "$api: an empty request" 0 '"message": "Hello, !"' $c $p example.Greeter/SayHello

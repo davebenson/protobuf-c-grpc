@@ -76,10 +76,11 @@ wrote has everything and is the way for those.
 What writing it showed that protobuf-c-grpc (or protobuf-c) does not have, most
 important first:
 
-1. **Status details.** An error carries a code and a message, and library-made
-   details (`ProtobufCGrpcTlsFailure`, `ProtobufCGrpcIoFailure`), but not the
-   `grpc-status-details-bin` that servers send (a `google.rpc.Status` with
-   `Any` details), which grpcurl prints.
+1. **Unknown status details.** The details of a `grpc-status-details-bin` are
+   printed as grpcurl prints them, if their types are known: the standard error
+   details, the messages of the server (by reflection) or of `-proto`, and those
+   compiled in. Of any other only the type name is shown, as the library does not
+   keep its bytes.
 2. **Not gaps of the library, but simplifications:**
    a server that refuses `-use-compression` (UNIMPLEMENTED) is not retried
    without it (a client that goes on learns, but this makes one call); the requests are all read

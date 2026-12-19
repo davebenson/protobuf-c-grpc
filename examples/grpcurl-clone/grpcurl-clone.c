@@ -35,6 +35,7 @@
 #include <protobuf-c-grpc/protobuf-c-grpc-synchronous.h>
 #include <protobuf-c-grpc/protobuf-c-json.h>
 #include <protobuf-c-grpc/protobuf-c-registry-reflection.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-status.h>
 #include <protobuf-c-grpc/protobuf-c-text.h>
 #ifdef HAVE_ZLIB
 #include <protobuf-c-grpc/protobuf-c-grpc-zlib.h>
@@ -633,6 +634,8 @@ typedef struct {
 	ResponseFn on_response;
 	void *on_response_data;
 	/* the outcome */
+	ProtobufCGrpcStatus *status;		/* the details of a failure, if any */
+	const ProtobufCRegistry *status_registry; /* the types that they are read as */
 	ProtobufCErrorCode code;
 	char message[400];
 } Call;
@@ -654,6 +657,17 @@ set_outcome(Call *c, ProtobufCErrorCode code, const char *message)
 {
 	c->code = code;
 	snprintf(c->message, sizeof c->message, "%s", message != NULL ? message : "");
+}
+
+/* keep the google.rpc.Status of a failed call, if the server sent one */
+static void
+keep_status(Call *c, const ProtobufCError *error)
+{
+	ProtobufCGrpcStatus *st = error != NULL && error->code != PROTOBUF_C_ERROR_OK ?
+		protobuf_c_error_get_detail(error, &protobuf_c_grpc_status_key) : NULL;
+
+	if (st != NULL && c->status == NULL)
+		c->status = protobuf_c_grpc_status_copy(st);
 }
 
 static uint64_t
@@ -709,6 +723,7 @@ async_unary(const ProtobufCMessage *response, const ProtobufCError *error, void 
 
 	if (response != NULL)
 		a->call->on_response(response, a->call->on_response_data);
+	keep_status(a->call, error);
 	async_finish(a, error != NULL ? error->code : PROTOBUF_C_ERROR_OK,
 		     error != NULL ? error->message : NULL);
 }
@@ -730,6 +745,7 @@ async_end(ProtobufCPushStream *s)
 static void
 async_error(ProtobufCPushStream *s, const ProtobufCError *error)
 {
+	keep_status(((Async *) s->consumer_data)->call, error);
 	async_finish(s->consumer_data, error->code, error->message);
 }
 
@@ -763,6 +779,7 @@ call_async(Call *c)
 	co.connect_timeout_ms = ms(o->connect_timeout);
 	co.keepalive_time_ms = ms(o->keepalive_time);
 	co.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
+	co.status_registry = c->status_registry;
 	if (!o->plaintext)
 		co.secure_transport = make_tls(o);
 	a.client = protobuf_c_grpc_client_new(&co);
@@ -884,6 +901,7 @@ call_sync(Call *c)
 	so.connect_timeout_ms = ms(o->connect_timeout);
 	so.keepalive_time_ms = ms(o->keepalive_time);
 	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
+	so.status_registry = c->status_registry;
 	if (!o->plaintext)
 		so.secure_transport = make_tls(o);
 	client = protobuf_c_grpc_sync_client_new(&so);
@@ -920,6 +938,7 @@ call_sync(Call *c)
 			protobuf_c_sync_svc_free_message(svc, response);
 		}
 		set_outcome(c, error.code, error.message);
+		keep_status(c, &error);
 		protobuf_c_error_clear(&error);
 	} else if (responses == NULL) {
 		set_outcome(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
@@ -934,8 +953,10 @@ call_sync(Call *c)
 				protobuf_c_pull_stream_free_message(responses, response);
 				continue;
 			}
-			if (r == PROTOBUF_C_PULL_ERROR)
+			if (r == PROTOBUF_C_PULL_ERROR) {
 				set_outcome(c, error.code, error.message);
+				keep_status(c, &error);
+			}
 			else if (r == PROTOBUF_C_PULL_END)
 				set_outcome(c, PROTOBUF_C_ERROR_OK, NULL);
 			else
@@ -1723,6 +1744,112 @@ print_response(const ProtobufCMessage *m, void *data)
 	print_json(m, ((const Opts *) data)->emit_defaults);
 }
 
+/* The types that a failure's details are read as: the standard error details, the server's
+ * or the files' messages, and those compiled in. NULL: only the standard ones. */
+static void
+add_types(ProtobufCRegistry *to, const ProtobufCRegistryNamespace *ns)
+{
+	size_t i;
+
+	for (i = 0; i < protobuf_c_registry_namespace_n_messages(ns); i++) {
+		const ProtobufCMessageDescriptor *d = protobuf_c_registry_namespace_message(ns, i);
+
+		if (protobuf_c_registry_find_message(to, d->name) == NULL)
+			protobuf_c_registry_add_message(to, d);
+	}
+	for (i = 0; i < protobuf_c_registry_namespace_n_namespaces(ns); i++)
+		add_types(to, protobuf_c_registry_namespace_namespace(ns, i));
+}
+
+static ProtobufCRegistry *
+detail_types(void)
+{
+	ProtobufCRegistry *r = protobuf_c_grpc_status_registry_new();
+	size_t i;
+
+	if (r == NULL)
+		return NULL;
+	if (any_registry != NULL)
+		add_types(r, protobuf_c_registry_root(any_registry));
+	collect_known();
+	for (i = 0; i < n_seen_msgs; i++)
+		if (protobuf_c_registry_find_message(r, seen_msgs[i]->name) == NULL)
+			protobuf_c_registry_add_message(r, seen_msgs[i]);
+	return r;
+}
+
+/* one detail, as grpcurl has it: the JSON of the google.protobuf.Any that carried it, with
+ * the lines after the first under the first */
+static void
+print_detail(const ProtobufCMessage *m, size_t number)
+{
+	uint8_t pad[512];
+	ProtobufCBufferSimple buf = PROTOBUF_C_BUFFER_SIMPLE_INIT(pad);
+	const char *name = m->descriptor->name, *line, *end;
+	char prefix[32];
+	int width = snprintf(prefix, sizeof prefix, "  %zu)", number);
+	size_t len;
+	bool ok, first = true;
+
+	if (text_output) {
+		ProtobufCTextPrintOptions to = PROTOBUF_C_TEXT_PRINT_OPTIONS_INIT;
+
+		to.resolve = any_resolve;
+		to.flags = PROTOBUF_C_TEXT_PRINT_EXPAND_ANY | PROTOBUF_C_TEXT_PRINT_UTF8 |
+			   PROTOBUF_C_TEXT_PRINT_SORT_MAPS;
+		ok = protobuf_c_text_print(m, &buf.base, &to);
+		fprintf(stderr, "%s\t[type.googleapis.com/%s]:\n", prefix, name);
+		first = false;
+	} else {
+		ProtobufCJsonPrintOptions po = PROTOBUF_C_JSON_PRINT_OPTIONS_INIT;
+
+		po.resolve = any_resolve;
+		po.format = PROTOBUF_C_JSON_PRINT_FORMAT_PRETTY;
+		ok = protobuf_c_json_print(m, &buf.base, &po);
+	}
+	if (!ok) {
+		fprintf(stderr, "%s\tError parsing detail message: cannot write a %s\n", prefix, name);
+		PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&buf);
+		return;
+	}
+	line = (const char *) buf.data;
+	len = buf.len;
+	for (end = line + len; line < end;) {
+		const char *nl = memchr(line, '\n', (size_t) (end - line));
+		int n = (int) ((nl != NULL ? nl : end) - line);
+
+		if (first) {
+			/* "@type" goes first in the object, as an Any's JSON has it */
+			bool empty = n >= 2 && line[0] == '{' && line[1] == '}';
+
+			fprintf(stderr, "%s\t{\n%*s\t  \"@type\": \"type.googleapis.com/%s\"%s\n", prefix,
+				width, "", name, empty ? "" : ",");
+			if (empty)
+				fprintf(stderr, "%*s\t}\n", width, "");
+			first = false;
+		} else if (n > 0) {
+			fprintf(stderr, "%*s\t%s%.*s\n", width, "", text_output ? "  " : "", n, line);
+		}
+		line += n + 1;
+	}
+	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&buf);
+}
+
+static void
+print_details(const ProtobufCGrpcStatus *st)
+{
+	size_t i;
+
+	if (st == NULL || st->n_details + st->n_left_out == 0)
+		return;
+	fputs("  Details:\n", stderr);
+	for (i = 0; i < st->n_details; i++)
+		print_detail(st->details[i], i + 1);
+	for (i = 0; i < st->n_left_out; i++)
+		fprintf(stderr, "  %zu)\tError parsing detail message: %s is not a type that is known here\n",
+			st->n_details + i + 1, st->left_out[i]);
+}
+
 static int
 cmd_invoke(const Opts *o, const char *host, unsigned port, const char *method_name)
 {
@@ -1777,10 +1904,12 @@ cmd_invoke(const Opts *o, const char *host, unsigned port, const char *method_na
 	c.n_requests = reqs.n;
 	c.on_response = print_response;
 	c.on_response_data = (void *) o;
+	c.status_registry = detail_types();	/* kept: the status's messages are of its types */
 	run_call(&c);
 	if (c.code != PROTOBUF_C_ERROR_OK) {
 		fprintf(stderr, "ERROR:\n  Code: %s\n  Message: %s\n", protobuf_c_grpc_status_name(c.code),
 			c.message);
+		print_details(c.status);
 		return EXIT_RPC_BASE + (int) c.code;
 	}
 	return 0;

@@ -55,13 +55,12 @@ mean keeping a copy of the request): the modes negotiate instead.
 What [grpcurl](https://github.com/fullstorydev/grpcurl) has and
 `examples/grpcurl-clone` does not (its README says what it does):
 
-- [ ] `grpc-status-details-bin`: `ProtobufCGrpcStatus` (`protobuf-c-grpc-status.h`) is a
+- [x] `grpc-status-details-bin`: `ProtobufCGrpcStatus` (`protobuf-c-grpc-status.h`) is a
   `google.rpc.Status` as a struct, its details messages of the types of a registry (the standard
-  `google.rpc.error_details` ones by default; the others are left out), read from binary or base64 and
-  packed again, and `protobuf_c_grpc_status_key` makes it a detail of an error (protobuf-c 1.5.3).
-  Calls use it: a handler's error with the status as a detail is sent, and a client's error has it
-  (`status_registry` in its options). The sync client's errors carry it too. Left: print it as grpcurl does, and an
-  observer event for a status.
+  `google.rpc.error_details` ones by default; of the others the type names are kept, in `left_out`). Calls
+  use it: a handler's error with the status as a detail is sent, and a client's error has it
+  (`status_registry` in its options, sync clients too). grpcurl-clone prints it as grpcurl does.
+- [ ] An observer event for a status.
 - [ ] `-format-error`: errors in the output format.
 - [ ] `-protoset-out FILE`: write the descriptors of what was asked about (it
   has them, from reflection, as a descriptor set).

@@ -13,8 +13,8 @@
  * LocalizedMessage), whose generated structs and descriptors (Google__Rpc__BadRequest,
  * google__rpc__bad_request__descriptor, ...) are in <protobuf-c-grpc/google/rpc/error_details.pb-c.h>:
  * include it to build a detail or to read one.
- * A detail of a type that the registry does not have is ignored (and so is one that does not
- * parse as its type): it is not in the status.
+ * A detail of a type that the registry does not have is not in `details` (nor is one that does
+ * not parse as its type): only its type name is kept, in `left_out`.
  *
  *     const char *error;
  *     ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(value, len, NULL, &error);
@@ -63,6 +63,10 @@ typedef struct ProtobufCGrpcStatus {
 	 *  of those types (`descriptor->name` says which), owned by the status. */
 	size_t n_details;
 	ProtobufCMessage **details;
+	/** The type names of the details that are not in `details`: the registry did not have
+	 *  them, or they did not parse. So that a program can say that there was more. */
+	size_t n_left_out;
+	char **left_out;
 } ProtobufCGrpcStatus;
 
 /** A status with no details (copies `message`, which may be NULL); NULL if out of memory. */

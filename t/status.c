@@ -84,6 +84,15 @@ test_wire(void)
 			test_assert(t != NULL && t->n_details == 1);
 			test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__bad_request__descriptor) != NULL);
 			test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__error_info__descriptor) == NULL);
+			/* but it is said to be there, by a copy too */
+			test_assert(t->n_left_out == 1 && strcmp(t->left_out[0], "google.rpc.ErrorInfo") == 0);
+			{
+				ProtobufCGrpcStatus *u = protobuf_c_grpc_status_copy(t);
+
+				test_assert(u != NULL && u->n_left_out == 1 && u->left_out[0] != t->left_out[0]);
+				test_assert(strcmp(u->left_out[0], "google.rpc.ErrorInfo") == 0);
+				protobuf_c_grpc_status_free(u);
+			}
 			protobuf_c_grpc_status_free(t);
 			protobuf_c_registry_free(only);
 		}

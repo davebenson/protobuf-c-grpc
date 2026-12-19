@@ -307,6 +307,7 @@ protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
 	o.n_compressors = so.n_compressors;
 	o.compression = so.compression;
 	o.compression_min_size = so.compression_min_size;
+	o.status_registry = so.status_registry;
 	o.io = w->io;
 	o.thread_safe = true;
 	s = calloc(1, sizeof(*s));

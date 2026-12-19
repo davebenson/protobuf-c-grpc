@@ -4,7 +4,8 @@
  *   usage: libuv-server [port [cert.pem key.pem]]   (default port 50051)
  *
  * Implements the Greeter service from greeter.proto:
- *   SayHello      unary
+ *   SayHello      unary; the name "details" is refused with a google.rpc.Status, to
+ *                 show what a client can be told about a failure
  *   SayHelloMany  server streaming; replies come from a libuv timer, which
  *                 shows a handler answering asynchronously
  *   Collect       client streaming; greets everybody in the request stream
@@ -18,6 +19,12 @@
 
 #include <protobuf-c-grpc/protobuf-c-grpc.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-uv.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-features.h>
+#if PROTOBUF_C_GRPC_USE_FEATURES
+#include <protobuf-c-grpc/protobuf-c-grpc-status.h>
+#include <protobuf-c-grpc/google/rpc/error_details.pb-c.h>
+#include <protobuf-c-grpc/google/protobuf/descriptor.pb-c.h>
+#endif
 #ifdef HAVE_ZLIB
 #include <protobuf-c-grpc/protobuf-c-grpc-zlib.h>
 #endif
@@ -34,6 +41,44 @@
 
 /* ---- SayHello: unary ---- */
 
+#if PROTOBUF_C_GRPC_USE_FEATURES
+/* The call fails, and grpc-status-details-bin says why: a standard detail, one of this
+ * service's own messages (which a client learns of by reflection), and one of a type
+ * that a client is not likely to know. */
+static void
+refuse_with_details(Example__HelloReply_AsyncSvcClosure closure, void *closure_data)
+{
+	ProtobufCError error;
+	ProtobufCGrpcStatus *st = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+							      "that name is not acceptable");
+	Google__Rpc__BadRequest__FieldViolation violation = GOOGLE__RPC__BAD_REQUEST__FIELD_VIOLATION__INIT;
+	Google__Rpc__BadRequest__FieldViolation *violations[1] = { &violation };
+	Google__Rpc__BadRequest bad = GOOGLE__RPC__BAD_REQUEST__INIT;
+	Example__HelloRequest instead = EXAMPLE__HELLO_REQUEST__INIT;
+	Google__Protobuf__SourceCodeInfo other = GOOGLE__PROTOBUF__SOURCE_CODE_INFO__INIT;
+
+	if (st == NULL) {
+		closure(NULL, NULL, closure_data);
+		return;
+	}
+	violation.field = "name";
+	violation.description = "\"details\" asks for this";
+	bad.n_field_violations = 1;
+	bad.field_violations = violations;
+	instead.name = "world";
+	protobuf_c_grpc_status_add_detail(st, &bad.base);
+	protobuf_c_grpc_status_add_detail(st, &instead.base);
+	protobuf_c_grpc_status_add_detail(st, &other.base);
+
+	protobuf_c_error_init(&error);
+	error.code = (ProtobufCErrorCode) st->code;
+	error.message = st->message;
+	protobuf_c_error_add_detail(&error, &protobuf_c_grpc_status_key, st);	/* the error's now */
+	closure(NULL, &error, closure_data);
+	protobuf_c_error_clear(&error);
+}
+#endif
+
 static void
 greeter_say_hello(Example__Greeter_AsyncSvc *service, const Example__HelloRequest *req,
 	  Example__HelloReply_AsyncSvcClosure closure, void *closure_data)
@@ -45,6 +90,12 @@ greeter_say_hello(Example__Greeter_AsyncSvc *service, const Example__HelloReques
 	ProtobufCGrpcHeader trailer[1];
 	(void) service;
 
+#if PROTOBUF_C_GRPC_USE_FEATURES
+	if (strcmp(req->name, "details") == 0) {
+		refuse_with_details(closure, closure_data);
+		return;
+	}
+#endif
 	snprintf(text, sizeof text, "Hello, %s!", req->name);
 	reply.message = text;
 	/* headers go before the reply, trailers after it: metadata, as for any
