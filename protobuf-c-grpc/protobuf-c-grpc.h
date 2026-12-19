@@ -4,7 +4,7 @@
  * Servers and clients are both described using the standard ProtobufCAsyncSvc
  * interface; streaming methods use ProtobufCPushStream (see
  * protobuf-c-streams.h). Most programs give a server or client an I/O system and
- * let it run its own connections (see README.md).
+ * let it run its own connections (see docs/USING.md).
  *
  * Two parts have headers of their own:
  *  - protobuf-c-grpc-synchronous.h: calls that wait for their answers;

@@ -38,7 +38,7 @@ AM_CFLAGS = -Wall -Wextra
 grpcincludedir = $(includedir)/protobuf-c-grpc
 
 EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
-	AUTH.md BENCHMARKS.md COMPARISONS.md GUIDES_FOR_C.md \
+	docs/AUTH.md docs/BENCHMARKS.md docs/COMPARISONS.md docs/GUIDES_FOR_C.md \
 	stress/compare/README.md stress/compare/compare.py stress/compare/load.c stress/compare/stress-main.c \
 	stress/compare/min-c/server.c stress/compare/min-c/client.c stress/compare/min-cpp/server.cc stress/compare/min-cpp/client.cc \
 	stress/go/min-server/main.go stress/go/min-client/main.go stress/rust/src/bin/min-server.rs stress/rust/src/bin/min-client.rs \
@@ -48,7 +48,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	stress/java/pom.xml stress/java/src/main/java/impl/StressMain.java stress/java/src/main/java/impl/MinServer.java stress/java/src/main/java/impl/MinClient.java \
 	stress/dotnet/Stress/Stress.csproj stress/dotnet/Stress/Program.cs stress/dotnet/MinServer/MinServer.csproj stress/dotnet/MinServer/Program.cs \
 	stress/dotnet/MinClient/MinClient.csproj stress/dotnet/MinClient/Program.cs \
-	METRICS.md THREADS.md TRANSPORTS.md LOAD_BALANCING.md stress/README.md \
+	docs/METRICS.md docs/THREADS.md docs/TRANSPORTS.md docs/LOAD_BALANCING.md stress/README.md \
 	libprotobuf-c-grpc.pc.in libprotobuf-c-grpc-uv.pc.in \
 	libprotobuf-c-grpc-openssl.pc.in libprotobuf-c-grpc-zlib.pc.in libprotobuf-c-grpc-zstd.pc.in libprotobuf-c-grpc-lb.pc.in libprotobuf-c-grpc-protovalidate.pc.in libprotobuf-c-grpc-snappy.pc.in protobuf-c-grpc/protobuf-c-grpc-zstd.h protobuf-c-grpc/protobuf-c-grpc-snappy.h protobuf-c-grpc/protobuf-c-grpc-compress.h t/compress.c libprotobuf-c-grpc-uring.pc.in libprotobuf-c-grpc-password.pc.in libprotobuf-c-grpc-oauth.pc.in libprotobuf-c-grpc-http1.pc.in libprotobuf-c-grpc-gcp.pc.in gcp/service-account-key.proto t/gcp.c examples/gcp-service-account.c \
 	t/registry/registry.c t/registry/parse.c t/registry/descriptors.c t/registry/reflection.c t/registry/descriptor-sets.sh \
@@ -70,7 +70,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
-	t/threads.c t/threads-server.c t/idmap.c t/status.c t/status-calls.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/lb.c t/syncsvc.c t/auth.c t/stats.c t/prometheus.c t/prometheus-labels.c t/otlp.c t/log.c t/trace.c t/validator.c EVENTS.md libprotobuf-c-grpc-prometheus.pc.in METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
+	t/threads.c t/threads-server.c t/idmap.c t/status.c t/status-calls.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/lb.c t/syncsvc.c t/auth.c t/stats.c t/prometheus.c t/prometheus-labels.c t/otlp.c t/log.c t/trace.c t/validator.c docs/EVENTS.md libprotobuf-c-grpc-prometheus.pc.in docs/METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
 	t/protovalidate/checker.proto t/protovalidate/grpc-test.c t/http1-server.c \
 	examples/greeter.proto examples/libuv-server.c \
@@ -1853,3 +1853,5 @@ endif
 endif
 endif
 endif
+
+EXTRA_DIST += docs/USING.md docs/TODO.md docs/OLD_README.md examples/README.md

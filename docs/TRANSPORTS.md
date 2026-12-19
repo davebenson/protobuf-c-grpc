@@ -1,6 +1,6 @@
 # TLS and event loops
 
-Details of the adapters; see [README.md](README.md) for how they fit into a
+Details of the adapters; see [README.md](OLD_README.md) for how they fit into a
 server or client.
 
 ## TLS with OpenSSL

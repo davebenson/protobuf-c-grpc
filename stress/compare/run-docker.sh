@@ -40,6 +40,6 @@ else
 	ssh "$host" "docker build -q -t grpc-compare $remote"
 	ssh "$host" "$run -v \$HOME/$remote/out:/out grpc-compare $cmd"
 	case " $* " in *" --check "*) exit 0;; esac
-	ssh "$host" "cat $remote/out/COMPARISONS.md" > "$root/COMPARISONS.md"
+	ssh "$host" "cat $remote/out/COMPARISONS.md" > "$root/docs/COMPARISONS.md"
 fi
-echo "wrote $root/COMPARISONS.md"
+echo "wrote $root/docs/COMPARISONS.md"

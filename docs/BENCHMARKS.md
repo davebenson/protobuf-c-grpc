@@ -192,4 +192,4 @@ takes about 50 minutes on this machine):
 
 With `--host NAME`, `run-docker.sh` builds the image on another machine over
 ssh; run the second command there. The driver is described in
-[stress/README.md](stress/README.md).
+[stress/README.md](../stress/README.md).

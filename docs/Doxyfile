@@ -12,8 +12,8 @@ GENERATE_XML           = NO
 HTML_OUTPUT            = html
 
 # the public headers, and the README as the front page
-INPUT                  = README.md AUTH.md TRANSPORTS.md THREADS.md METRICS.md \
-                         BENCHMARKS.md COMPARISONS.md GUIDES_FOR_C.md \
+INPUT                  = README.md docs/USING.md docs/AUTH.md docs/TRANSPORTS.md docs/THREADS.md docs/METRICS.md \
+                         docs/BENCHMARKS.md docs/COMPARISONS.md docs/GUIDES_FOR_C.md \
                          protobuf-c-grpc
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = NO

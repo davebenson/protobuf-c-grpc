@@ -1,6 +1,6 @@
 /*
  * protobuf-c-grpc: clients whose calls wait, for programs (or threads) that
- * would rather not work with callbacks. See also THREADS.md.
+ * would rather not work with callbacks. See also docs/THREADS.md.
  *
  * The counterpart of ProtobufCGrpcClient, ProtobufCGrpcClientCaller and the
  * rest of protobuf-c-grpc.h, with the same names preceded by "Sync", and a

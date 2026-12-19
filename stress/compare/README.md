@@ -1,7 +1,7 @@
 # Making COMPARISONS.md
 
 `compare.py` builds the implementations, measures them and writes
-[COMPARISONS.md](../../COMPARISONS.md). It is for Linux, and runs in Docker:
+[COMPARISONS.md](../../docs/COMPARISONS.md). It is for Linux, and runs in Docker:
 
     stress/compare/run-docker.sh                  # on this machine
     stress/compare/run-docker.sh --host NAME      # on one reached by ssh NAME

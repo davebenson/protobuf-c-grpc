@@ -58,7 +58,7 @@ On a client, send `authorization: Bearer <token>` with every call:
 
 Credentials of your own are told which call they are for:
 `info->call_id` is the ID that the program's `begin_call` was told (see
-[README.md](README.md)), so a program can note something about a call there,
+[README.md](USING.md)), so a program can note something about a call there,
 such as whose behalf it is on, and look it up when asked for the headers.
 
 On a server, give a `verify` function that checks the token and answers with a

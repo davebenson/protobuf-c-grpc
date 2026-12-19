@@ -1,5 +1,5 @@
 #!/bin/sh
-# The runs of BENCHMARKS.md, in the image of stress/compare (which
+# The runs of docs/BENCHMARKS.md, in the image of stress/compare (which
 # run-docker.sh builds):
 #
 #   docker run --rm --network host --ulimit nofile=8192:8192 grpc-compare stress/bench.sh

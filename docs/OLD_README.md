@@ -1,6 +1,82 @@
-# Using protobuf-c-grpc
+# protobuf-c-grpc
 
-Reference notes, by topic. Start with the [README](README.md).
+(Formerly protobuf-c-grpc2: the `2` is gone from the names of everything, the
+libraries, headers, functions and types, in this repository, which started from
+the last state of that one.)
+
+gRPC over HTTP/2 for protobuf-c, built on [nghttp2 version 2][ng2]
+(`libnghttp2v2`).
+
+Servers and clients are created from an options struct that names pluggable
+event-loop and TLS components, so the core has no dependency on any particular event
+loop or TLS library. Unary calls and all three streaming modes are
+supported.
+
+## Requirements
+
+* **protobuf-c** and its `protoc-gen-c`: any 1.5.x release works, with less. With
+  **1.5.3** or newer (which has the edition features, `FieldDescriptorExt` and
+  `PROTOBUF_C_FIELD_FLAG_MAP`; before its release see
+  <https://github.com/protobuf-c/protobuf-c/pull/832>) the JSON, text and YAML
+  code knows editions, `json_name` and maps, and the **registry**
+  (`protobuf-c-registry.h`, with its reflection client) and what is built on it
+  (the grpcurl-clone example) are built. With an older one they are left out and
+  the rest uses the defaults (open enums, UTF-8 checked, camelCase names, maps as
+  repeated messages); the build says which. `protobuf-c-grpc-features.h` has the
+  macros (`PROTOBUF_C_GRPC_USE_JSON_NAMES` and its siblings) that code which has to
+  work with both tests. The generated code of this package's own .proto files
+  is then taken from `legacy/`. Everything else this package uses (the streams,
+  errors, `ProtobufCAsyncSvc`, `ProtobufCSyncSvc` and the descriptors of services
+  that stream, the JSON parser and printer, and the descriptors-to-messages code of
+  the reflection service) is part of it.
+* **protoc-gen-c-svc**, built here (it needs a C++ compiler and libprotoc; or pass
+  `--with-protoc-gen-c-svc=PATH` to use another), which generates the code of services, `foo.svc.pb-c.[ch]`, next to
+  protoc-gen-c's `foo.pb-c.[ch]`.
+* **nghttp2 version 2** (`libnghttp2v2`, pkg-config `libnghttp2v2`).
+* Optionally libuv, OpenSSL or GnuTLS, for the adapters below.
+
+The libraries build against *installed* copies of these, so this package can
+be released and packaged separately from protobuf-c itself.
+
+It builds a number of libraries (those below that are not built into the core one), each with its own pkg-config file and headers, so
+distributions can split it into separate packages:
+
+| library                     | needs            | provides |
+|-----------------------------|------------------|----------|
+| `protobuf-c-grpc`          | protobuf-c, nghttp2-v2 | the HTTP/2+gRPC engine, servers and clients, and the plugin interfaces (no event loop or TLS) |
+| (in the core library)      | none             | the text formats, which need no I/O: JSON (`protobuf-c-json.h`, a streaming parser and a printer, with the well-known types and `Any`), the protobuf text format (`protobuf-c-text.h`: `protobuf_c_text_parse()`, `protobuf_c_text_print()`) and YAML output (`protobuf-c-yaml.h`); all have a *secure* mode that wipes what they used |
+| (in the core library)      | none             | `protobuf_c_message_unpack_with_options()` (`protobuf-c-message-unpack.h`): unpacking with a limit on how deeply submessages nest (100, so that a small hostile input cannot overflow the stack), a policy for unknown fields (keep, discard or fail), wire types that do not match a field treated as unknown, and the reason for a failure as a `ProtobufCError`. It is protobuf-c PR #830 under the same names, with that code copied here (`protobuf_c_message_unpack()` is unchanged) |
+| (in the core library)      | none             | a type registry (`protobuf-c-registry.h`): message, enum and service descriptors made at run time from `.proto` text, descriptor sets, the manifests of generated code (protoc-gen-c's `ProtobufCManifest` for messages and enums, protoc-gen-c-svc's `ProtobufCSvcManifest` for services, both from `manifest-tag=<tag>`) or a server's reflection service (`protobuf-c-registry-reflection.h`) |
+| (in the core library, protobuf-c 1.5.3) | none | `ProtobufCGrpcStatus` (`protobuf-c-grpc-status.h`): a `google.rpc.Status` (the `grpc-status-details-bin` of the richer error model) read from binary or base64 and packed again, with its details as messages. The common error detail types, `ErrorInfo`, `RetryInfo`, `DebugInfo`, `QuotaFailure`, `PreconditionFailure`, `BadRequest`, `RequestInfo`, `ResourceInfo`, `Help` and `LocalizedMessage`, are in `<protobuf-c-grpc/google/rpc/error_details.pb-c.h>` (generated from googleapis' `error_details.proto`), and are what the details are read as by default; details of other types are left out unless you give a registry that has them |
+| `protobuf-c-grpc-uv`       | libuv            | a libuv I/O system |
+| `protobuf-c-grpc-poll.h`   | POSIX            | a small poll(2) event loop and I/O system, for programs without an event loop of their own: built into the core library, which runs the loop of sync clients with it |
+| `protobuf-c-grpc-password` | crypt_r(3) and/or libsodium | password checkers for basic authentication (bcrypt via crypt, argon2/scrypt via libsodium) |
+| `protobuf-c-grpc-http1`    | none (llhttp is vendored in `third-party/llhttp`) | An HTTP/1.1 client on the I/O and TLS plugins: one request per connection, the whole answer buffered |
+| `protobuf-c-grpc-oauth`    | libcurl (optional, for its curl transport) | OAuth 2.0 client credentials: the client-credentials and refresh-token grants, with token caching and renewal |
+| `protobuf-c-grpc-epoll`    | Linux            | in the core library: an epoll event loop and I/O system, the default on Linux |
+| `protobuf-c-grpc-uring`    | Linux 5.6+, liburing | an io_uring event loop and I/O system, for programs without an event loop of their own |
+| `protobuf-c-grpc-dispatch` | protobuf-c-rpc (with prepare functions) | an I/O system on protobuf-c-rpc's `ProtobufCRPCDispatch`, to share a main-loop with protobuf-c-rpc services |
+| `protobuf-c-grpc-glib`     | GLib >= 2.36, GIO | an I/O system on a `GMainContext`, to run gRPC from a GLib or GTK main-loop |
+| `protobuf-c-grpc-openssl`  | OpenSSL          | an OpenSSL secure transport |
+| `protobuf-c-grpc-gnutls`   | GnuTLS           | a GnuTLS secure transport |
+| `protobuf-c-grpc-zlib`     | zlib             | message compression: `gzip` and `deflate` |
+| `protobuf-c-grpc-zstd`     | libzstd          | message compression: `zstd` |
+| `protobuf-c-grpc-snappy`   | libsnappy        | message compression: `snappy` (raw blocks) |
+| `protobuf-c-grpc-prometheus` | none           | Prometheus metrics (`protobuf-c-grpc-prometheus.h`): counters per method and status, latency and message-size histograms and a `GET /metrics` endpoint, in go-grpc-prometheus' names or gRPC's own OpenTelemetry names (gRFC A66); see [METRICS.md](METRICS.md) |
+| `protobuf-c-grpc-lb`       | none             | client-side load balancing (`protobuf-c-grpc-lb.h`): a client over several servers, with a static or DNS resolver and `pick_first` or `round_robin`; see [LOAD_BALANCING.md](LOAD_BALANCING.md) |
+| `protobuf-c-grpc-otlp`     | protobuf-c 1.5.3 or newer | an OTLP/gRPC metrics exporter (`protobuf-c-grpc-otlp.h`): pushes the A66 metrics of a Prometheus registry to an OpenTelemetry Collector; see [METRICS.md](METRICS.md) |
+
+Adapters are built when their dependencies are found; `--without-<name>` (or
+`-DWITH_<NAME>=OFF`) skips one.
+
+## Building
+
+    autoreconf -i && ./configure && make && make check
+    # or
+    cmake -S . -B build && cmake --build build && ctest --test-dir build
+
+Tests and examples need `protoc` and an installed `protoc-gen-c`
+(`--with-protoc`, `--with-protoc-gen-c` select them).
 
 ## Options structs
 
@@ -326,3 +402,42 @@ sent without checking it.) A client uploads a file with a reader and
 a sync client (`files__file_store__sync_svc__upload()`), or `protobuf_c_grpc_pipe()`,
 and downloads one with a writer, using `protobuf_c_grpc_copy()` for a call
 that waits.
+
+## Examples
+
+`examples/` has a libuv server and client for a small Greeter service:
+
+    ./examples/libuv-server 50051 &
+    ./examples/libuv-client 127.0.0.1 50051 world
+
+Add `cert.pem key.pem` to the server's arguments, and a CA file to the
+client's, for TLS. `examples/background-rpc.c` runs gRPC in a thread of its own, and
+[examples/files/](../examples/files/README.md) is a file store, with servers and
+clients that stream records both ways, with and without an event loop.
+
+Stress testing against this and other gRPC implementations is described in
+[stress/README.md](../stress/README.md), and results in
+[BENCHMARKS.md](BENCHMARKS.md). Code size, disk, memory and CPU time are
+compared in [COMPARISONS.md](COMPARISONS.md).
+
+## The gRPC guides
+
+[GUIDES_FOR_C.md](GUIDES_FOR_C.md) goes through
+[gRPC's guides](https://grpc.io/docs/guides/) one by one: what this library
+does for each, and what it still lacks.
+
+## Limitations
+
+Message compression is a plugin interface (`protobuf-c-grpc-compress.h`) with a zlib
+implementation; a call that a server refuses for its encoding is not retried with another. Clients and servers can send and read headers and trailers (see
+the caller and `protobuf_c_grpc_current_call()` in `protobuf-c-grpc.h`), and
+handlers are told of cancellation and can read their deadline
+(through that call). The client has no retries, load
+balancing or name-resolution policies, and uses a single connection. Apart
+from thread safe clients and servers, nothing is thread safe.
+
+[ng2]: https://github.com/nghttp2/nghttp2
+
+## License
+
+BSD 2-clause, the same as protobuf-c; see `LICENSE`.

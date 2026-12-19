@@ -5,7 +5,7 @@ libraries of [awesome-grpc](https://github.com/grpc-ecosystem/awesome-grpc) (rea
 in December 2026), the gaps of the grpcurl clone, and compression.
 
 Not repeated here: the other languages for the stress test are in
-[stress/TODO.md](stress/TODO.md), and the gaps against gRPC's own guides are
+[stress/TODO.md](../stress/TODO.md), and the gaps against gRPC's own guides are
 under **To improve** in [GUIDES_FOR_C.md](GUIDES_FOR_C.md). A box is checked
 when it is done.
 
@@ -273,7 +273,7 @@ resolution, load balancing and service config.
   the metadata server and service accounts), Envoy's access log and rate limit
   services.
 - [ ] More languages for the stress test than the ones in
-  [stress/TODO.md](stress/TODO.md): awesome-grpc also lists Swift, PHP,
+  [stress/TODO.md](../stress/TODO.md): awesome-grpc also lists Swift, PHP,
   Objective-C, Ballerina and Qt (`qtgrpc`), and C++ over Asio (`asio-grpc`).
 - [ ] Documentation generators that read the `.proto` files
   ([protoc-gen-doc](https://github.com/pseudomuto/protoc-gen-doc),
