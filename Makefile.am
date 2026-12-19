@@ -422,6 +422,14 @@ third_party_protobuf_c_pbc_generated_code2_SOURCES = third-party/protobuf-c/t/ge
 nodist_third_party_protobuf_c_pbc_generated_code2_SOURCES = third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-optimized.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h third-party/protobuf-c/t/test-optimized.pb-c.h
 third_party_protobuf_c_pbc_generated_code2_CPPFLAGS = $(UPSTREAM_CPPFLAGS)
 third_party_protobuf_c_pbc_generated_code2_LDADD = libpbc-unpack-shim.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+# protobuf_c_grpc_message_copy(), on the same messages
+check_PROGRAMS += t/test-copy
+TESTS += t/test-copy
+t_test_copy_SOURCES = t/copy.c
+nodist_t_test_copy_SOURCES = third-party/protobuf-c/t/test-full.pb-c.c third-party/protobuf-c/t/test-full.pb-c.h
+t_test_copy_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/third-party/protobuf-c
+t_test_copy_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/copy.c
 check_PROGRAMS += third-party/protobuf-c/pbc-issue375
 TESTS += third-party/protobuf-c/pbc-issue375
 third_party_protobuf_c_pbc_issue375_SOURCES = third-party/protobuf-c/t/issue375/issue375.c

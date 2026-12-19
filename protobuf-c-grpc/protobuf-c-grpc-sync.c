@@ -331,7 +331,7 @@ static void
 face_free_message(ProtobufCSyncSvc *service, ProtobufCMessage *message)
 {
 	(void) service;
-	free(message);		/* one allocation, by the default allocator */
+	protobuf_c_grpc_message_copy_free(message, NULL);
 }
 
 /* a handle belongs to its client */
@@ -501,7 +501,7 @@ unary_status(const ProtobufCGrpcCallStatus *status, void *data)
 	if (code == PROTOBUF_C_ERROR_OK) {
 		u->result.error.code = code;
 	} else {
-		free(response);
+		protobuf_c_grpc_message_copy_free(response, NULL);
 		u->result = result_error(code, message);
 		/* what the server said of the failure (a status, say), as far as it can be copied */
 		if (status_error(status) != NULL)
@@ -614,7 +614,7 @@ stream_unref(Stream *s)
 	free(s->text);
 	protobuf_c_error_clear(&s->final);
 	free(s->failed_copy);
-	free(s->response);
+	protobuf_c_grpc_message_copy_free(s->response, NULL);
 	free(s);
 }
 
@@ -626,7 +626,7 @@ stream_drop_pending(Stream *s)
 		Pending *p = s->first;
 
 		s->first = p->next;
-		free(p->message);
+		protobuf_c_grpc_message_copy_free(p->message, NULL);
 		free(p);
 	}
 	s->last = NULL;
@@ -663,7 +663,7 @@ queue_message(ProtobufCPushStream *push, const ProtobufCMessage *message)
 	id = s->call_id;
 	if (s->closed || s->failed != PROTOBUF_C_ERROR_OK) {
 		if (p != NULL) {
-			free(p->message);
+			protobuf_c_grpc_message_copy_free(p->message, NULL);
 			free(p);
 		}
 	} else if (p == NULL || p->message == NULL) {
@@ -938,7 +938,7 @@ static void
 pull_free_message(ProtobufCPullStream *pull, ProtobufCMessage *message)
 {
 	(void) pull;
-	free(message);
+	protobuf_c_grpc_message_copy_free(message, NULL);
 }
 
 /* The caller closes the stream. */

@@ -100,9 +100,10 @@ ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_new(
  * and is cheap. Every call has one outcome:
  *
  *  - a method with one response gives it, or an error, as the result of its
- *    generated helper (see ProtobufCSyncSvc). The response is one
- *    allocation, so do not free parts of it: release it with
- *    protobuf_c_sync_svc_free_message().
+ *    generated helper (see ProtobufCSyncSvc). Release it with
+ *    protobuf_c_sync_svc_free_message() only: a service allocates its
+ *    responses as it likes, and protobuf_c_message_free_unpacked() (or the
+ *    generated __free_unpacked()) of one of this library's aborts.
  *  - a method with a stream of responses gives a ProtobufCPullStream:
  *    protobuf_c_pull_stream_get_message() waits, and so never says BLOCKED.
  *    PROTOBUF_C_PULL_END means that the call succeeded; a failure of any kind,

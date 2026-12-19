@@ -922,6 +922,14 @@ if(BUILD_TESTS)
   upstream_test(issue440 SOURCES ${UP}/t/issue440/issue440.c PROTOS t/issue440/issue440)
   upstream_test(issue804 SOURCES ${UP}/t/issue804/issue804.c PROTOS t/issue804/issue804)
 
+  # the message copy, on protobuf-c's test messages
+  add_executable(test-copy t/copy.c ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc/protobuf-c-grpc-copy.c
+    ${UPB}/t/test-full.pb-c.c)
+  target_include_directories(test-copy PRIVATE ${UPB} ${CMAKE_CURRENT_SOURCE_DIR} ${PROTOBUF_C_INCLUDE_DIRS})
+  target_link_libraries(test-copy protobuf-c-grpc)
+  add_dependencies(test-copy pbc-generated-code2)
+  add_test(NAME copy COMMAND test-copy)
+
   # the configuration server of examples/config-server: its .proto is made by gen-services.py from t/config-service/services
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)

@@ -347,7 +347,7 @@ reader_free_message(ProtobufCPullStream *stream, ProtobufCMessage *message)
 	Reader *r = stream->producer_data;
 
 	if (r->format == PROTOBUF_C_GRPC_FILE_JSON_LINES)
-		free(message);		/* a contiguous copy */
+		protobuf_c_grpc_message_copy_free(message, NULL);
 	else
 		protobuf_c_message_free_unpacked(message, NULL);
 }
@@ -359,7 +359,7 @@ reader_free(Reader *r)
 		Parsed *p = r->first;
 
 		r->first = p->next;
-		free(p->message);
+		protobuf_c_grpc_message_copy_free(p->message, NULL);
 		free(p);
 	}
 	protobuf_c_json_parser_free(r->json);

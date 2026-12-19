@@ -297,6 +297,16 @@ pack_contiguous(const ProtobufCMessage *message, uint8_t *output_buffer)
 	return used;
 }
 
+/*
+ * Zero bytes before the message, so that the pointer to it is not the one that
+ * was allocated: a program that gives a copy to
+ * protobuf_c_message_free_unpacked(), which is wrong, is stopped by the
+ * allocator (the zeros are where glibc looks for the size of a block) rather
+ * than freeing it and going on. What it may do to the heap before that, on the
+ * pieces inside the block, a memory checker will report.
+ */
+#define PREFIX	16	/* keeps the message aligned as an allocation is */
+
 ProtobufCMessage *
 protobuf_c_grpc_message_copy(const ProtobufCMessage *message,
 				   ProtobufCAllocator *allocator)
@@ -307,12 +317,24 @@ protobuf_c_grpc_message_copy(const ProtobufCMessage *message,
 	if (message == NULL)
 		return NULL;
 	size = get_contiguous_message_size(message);
-	rv = allocator != NULL ? allocator->alloc(allocator->allocator_data, size)
-			       : malloc(size);
+	rv = allocator != NULL ? allocator->alloc(allocator->allocator_data, PREFIX + size)
+			       : malloc(PREFIX + size);
 	if (rv == NULL)
 		return NULL;
-	used = pack_contiguous(message, rv);
+	memset(rv, 0, PREFIX);
+	used = pack_contiguous(message, rv + PREFIX);
 	assert(used == size);
 	(void) used;
-	return (ProtobufCMessage *) rv;
+	return (ProtobufCMessage *) (rv + PREFIX);
+}
+
+void
+protobuf_c_grpc_message_copy_free(ProtobufCMessage *copy, ProtobufCAllocator *allocator)
+{
+	if (copy == NULL)
+		return;
+	if (allocator != NULL)
+		allocator->free(allocator->allocator_data, (uint8_t *) copy - PREFIX);
+	else
+		free((uint8_t *) copy - PREFIX);
 }
