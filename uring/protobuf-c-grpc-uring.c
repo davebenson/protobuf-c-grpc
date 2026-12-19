@@ -892,6 +892,10 @@ uring_unlisten(ProtobufCGrpcIoSystem *io, void *listener)
 	if (l->closing)
 		return;
 	l->closing = true;
+	/* The socket is closed only when the pending accept has been cancelled,
+	 * some turns of the loop from now; but the port must be free to listen on
+	 * again as soon as this returns. shutdown() stops the listening at once. */
+	(void) shutdown(l->fd, SHUT_RDWR);
 	if (l->retry != NULL)
 		l->retry->active = false;
 	if (l->pending)
