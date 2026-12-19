@@ -50,8 +50,8 @@ static int
 field_is_delimited(const ProtobufCFieldDescriptor *f)
 {
 #if PROTOBUF_C_GRPC_USE_FEATURES
-	return f->ext != NULL && f->ext->features != NULL &&
-	       f->ext->features->message_encoding == PROTOBUF_C_MESSAGE_ENCODING_DELIMITED;
+	return f->features != NULL &&
+	       f->features->message_encoding == PROTOBUF_C_MESSAGE_ENCODING_DELIMITED;
 #else
 	(void) f;
 	return 0;
@@ -62,7 +62,7 @@ static const char *
 field_json_name(const ProtobufCFieldDescriptor *f)
 {
 #if PROTOBUF_C_GRPC_USE_JSON_NAMES
-	return f->ext != NULL ? f->ext->json_name : NULL;
+	return f->json_name;
 #else
 	(void) f;
 	return NULL;

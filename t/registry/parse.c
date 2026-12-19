@@ -71,10 +71,8 @@ effective_json_name(const ProtobufCFieldDescriptor *f, char *buf)
 	char *o = buf;
 	int up = 0;
 
-	if (f->ext != NULL && f->ext->struct_size >= offsetof(ProtobufCFieldDescriptorExt, json_name) +
-						      sizeof f->ext->json_name &&
-	    f->ext->json_name != NULL)
-		return f->ext->json_name;
+	if (f->json_name != NULL)
+		return f->json_name;
 	for (n = f->name; *n != '\0'; n++) {
 		if (*n == '_') {
 			up = 1;
@@ -91,10 +89,8 @@ effective_json_name(const ProtobufCFieldDescriptor *f, char *buf)
 static const ProtobufCFeatures *
 effective_features(const ProtobufCFieldDescriptor *f, const ProtobufCMessageDescriptor *m)
 {
-	if (f->ext != NULL && f->ext->struct_size >= offsetof(ProtobufCFieldDescriptorExt, features) +
-						      sizeof f->ext->features &&
-	    f->ext->features != NULL)
-		return f->ext->features;
+	if (f->features != NULL)
+		return f->features;
 	return m->features;
 }
 

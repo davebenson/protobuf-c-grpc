@@ -1343,19 +1343,14 @@ test_write_basics(void)
 	{
 		ProtobufCMessageDescriptor old = *ALL_DESC;
 		ProtobufCFieldDescriptor *fl = malloc(old.n_fields * sizeof *fl);
-		ProtobufCFieldDescriptorExt weird;
 		unsigned i;
-
-		memset(&weird, 0, sizeof weird);
-		weird.struct_size = sizeof weird;
-		weird.json_name = "we\"ird\xc3\xa9";
 
 		memcpy(fl, old.fields, old.n_fields * sizeof *fl);
 		for (i = 0; i < old.n_fields; i++) {
 			if (strcmp(fl[i].name, "snake_case_name") == 0)
-				fl[i].ext = NULL;	/* no JSON name: derived */
+				fl[i].json_name = NULL;	/* no JSON name: derived */
 			else if (strcmp(fl[i].name, "renamed") == 0)
-				fl[i].ext = &weird;
+				fl[i].json_name = "we\"ird\xc3\xa9";
 		}
 		old.fields = fl;
 		all.base.descriptor = &old;

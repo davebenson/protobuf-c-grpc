@@ -1165,20 +1165,16 @@ build_message(Parser *P, Message *m)
 			/* the features and the JSON name are always recorded here (generated
 			 * code leaves out what the message's own features and the derived
 			 * name already say) */
-			ProtobufCFieldDescriptorExt *ext = pnew(P, sizeof *ext);
-
-			ext->struct_size = sizeof *ext;
-			ext->features = get_features(P, &f->features);
+			fd->features = get_features(P, &f->features);
 			if (f->json_name != NULL) {
-				ext->json_name = f->json_name;
+				fd->json_name = f->json_name;
 			} else {
 				char *lower = pstrdup(P, camel(P, f->name));
 
 				if (lower[0] >= 'A' && lower[0] <= 'Z')
 					lower[0] = (char) (lower[0] - 'A' + 'a');
-				ext->json_name = lower;
+				fd->json_name = lower;
 			}
-			fd->ext = ext;
 		}
 		names[i].name = f->name;
 		names[i].index = (unsigned) i;
@@ -1363,10 +1359,8 @@ json_name_of(Parser *P, const ProtobufCFieldDescriptor *f)
 {
 	char *lower;
 
-	if (f->ext != NULL && f->ext->struct_size >= offsetof(ProtobufCFieldDescriptorExt, json_name) +
-						     sizeof f->ext->json_name &&
-	    f->ext->json_name != NULL)
-		return f->ext->json_name;
+	if (f->json_name != NULL)
+		return f->json_name;
 	lower = pstrdup(P, camel(P, f->name));
 	if (lower[0] >= 'A' && lower[0] <= 'Z')
 		lower[0] = (char) (lower[0] - 'A' + 'a');
@@ -1447,8 +1441,8 @@ same_message(Parser *P, const ProtobufCMessageDescriptor *a,
 		    !same_text(type_name_of(fa), type_name_of(fb)))
 			return 0;
 		{
-			const ProtobufCFeatures *ffa = fa->ext != NULL ? fa->ext->features : NULL;
-			const ProtobufCFeatures *ffb = fb->ext != NULL ? fb->ext->features : NULL;
+			const ProtobufCFeatures *ffa = fa->features;
+			const ProtobufCFeatures *ffb = fb->features;
 
 			if (ffa != NULL && ffb != NULL &&
 			    (ffa->utf8_validation != ffb->utf8_validation ||

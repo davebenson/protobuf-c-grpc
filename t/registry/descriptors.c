@@ -202,8 +202,8 @@ test_editions(const uint8_t *data, size_t len)
 	test_assert(*(const int *) field(m, "closed")->default_value == 6);
 	test_assert(field(m, "loose")->flags & PROTOBUF_C_FIELD_FLAG_MAP);
 	entry = field(m, "loose")->descriptor;
-	test_assert(field(entry, "value")->ext != NULL &&
-		    field(entry, "value")->ext->features->utf8_validation ==
+	test_assert(field(entry, "value")->features != NULL &&
+		    field(entry, "value")->features->utf8_validation ==
 		    PROTOBUF_C_UTF8_VALIDATION_NONE);
 
 	/* (that unpack refuses a string that is not UTF-8 where the features say it

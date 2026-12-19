@@ -3,8 +3,8 @@
  *
  * protobuf-c 1.5.3 added what the JSON, text and YAML code, the descriptor
  * printer and the registry make use of: the resolved edition features of
- * messages, enums and fields (ProtobufCFeatures), a field's ProtobufCFieldDescriptorExt
- * (the `json_name`, and the features that differ), PROTOBUF_C_FIELD_FLAG_MAP,
+ * messages, enums and fields (ProtobufCFeatures), a field's `json_name` and `features`
+ * (those that differ from its message's), PROTOBUF_C_FIELD_FLAG_MAP,
  * and ProtobufCManifest. Against an older protobuf-c this library builds
  * without them:
  *

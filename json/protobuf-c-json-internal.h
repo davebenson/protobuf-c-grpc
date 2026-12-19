@@ -159,11 +159,7 @@ static inline const char *
 json_field_json_name(const ProtobufCFieldDescriptor *f)
 {
 #if PROTOBUF_C_GRPC_USE_JSON_NAMES
-	const ProtobufCFieldDescriptorExt *e = f->ext;
-
-	if (e != NULL && e->struct_size >= offsetof(ProtobufCFieldDescriptorExt, json_name) +
-					   sizeof e->json_name)
-		return e->json_name;
+	return f->json_name;
 #else
 	(void) f;
 #endif
@@ -175,7 +171,7 @@ static inline int
 json_field_checks_utf8(const ProtobufCFieldDescriptor *f)
 {
 #if PROTOBUF_C_GRPC_USE_FEATURES
-	const ProtobufCFeatures *ft = f->ext != NULL ? f->ext->features : NULL;
+	const ProtobufCFeatures *ft = f->features;
 
 	return ft == NULL || ft->utf8_validation != PROTOBUF_C_UTF8_VALIDATION_NONE;
 #else
