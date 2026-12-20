@@ -161,7 +161,7 @@ peak varied from run to run (29 to 36 MB with the C client).
   speed, see `glitch_ratelim_burst` in the server options.
 * Versions: gRPC C++ 1.51.1 (callback API), tonic 0.14.9 on tokio 1.x (rustc
   1.98), grpc-go 1.85.0 (Go 1.27.1), grpc-java 1.86.0 (OpenJDK 21), grpcio
-  1.86.0 (asyncio, Python 3.13), @grpc/grpc-js 1.14.7 (Node 22), Grpc.AspNetCore
+  1.86.0 (asyncio, Python 3.13), `@grpc/grpc-js` 1.14.7 (Node 22), Grpc.AspNetCore
   and Grpc.Net.Client 2.85.0 (.NET 9), protobuf-c-grpc and nghttp2-v2 as in
   this tree. Release builds.
 

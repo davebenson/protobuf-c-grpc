@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Validators: checks of the messages of a service, made when the service is added
  * to a server or a client, run on each message that goes through.
  *

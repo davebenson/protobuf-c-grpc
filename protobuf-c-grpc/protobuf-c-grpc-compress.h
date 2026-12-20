@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Message compression: the plugin interface.
  *
  * gRPC compresses messages one at a time. A client names the algorithm of its

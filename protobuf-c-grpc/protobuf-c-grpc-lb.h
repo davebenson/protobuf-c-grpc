@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Client-side load balancing: a client that connects to several servers, the addresses of which a *resolver*
  * says (and tells again, when they change), and gives each call to the connection that a *policy* picks.
  * Link protobuf-c-grpc-lb. A program that has a load balancer of its own (a proxy, a service mesh, DNS

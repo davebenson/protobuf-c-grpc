@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * io_uring adapter for protobuf-c-grpc (library: protobuf-c-grpc-uring).
  *
  * A small single-threaded event loop on Linux's io_uring (through liburing),

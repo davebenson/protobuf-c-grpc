@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * A small HTTP/1.1 client (library: protobuf-c-grpc-http1), on the same I/O
  * and TLS plugins as the rest of protobuf-c-grpc, with llhttp (vendored, in
  * third-party/llhttp) doing the parsing. It has no threads and needs no HTTP

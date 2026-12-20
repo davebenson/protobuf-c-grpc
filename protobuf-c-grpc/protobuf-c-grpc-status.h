@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * google.rpc.Status: the richer error model of gRPC. A server may send, in the
  * trailers of a call, `grpc-status-details-bin`: a google.rpc.Status (a code, a
  * message and any number of details, each a google.protobuf.Any holding a message such

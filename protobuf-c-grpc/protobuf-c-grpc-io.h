@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Plugin interfaces for protobuf-c-grpc.
  *
  * The core library has no dependency on any event loop or TLS library.
@@ -342,7 +343,7 @@ struct ProtobufCGrpcIoSystem {
 				   struct sockaddr_storage *addr, socklen_t *len);
 };
 
-/** getpeername() of a connected socket `fd`, for ::stream_peer_address. 0 or -1. */
+/** getpeername() of a connected socket `fd`, for `stream_peer_address`. 0 or -1. */
 int protobuf_c_grpc_io_fd_peer_address(int fd, struct sockaddr_storage *addr,
 					socklen_t *len);
 

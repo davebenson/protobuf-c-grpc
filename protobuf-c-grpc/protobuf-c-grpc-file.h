@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * protobuf-c-grpc-file: files of messages, read through a ProtobufCPullStream
  * and written through a ProtobufCPushStream. Part of the core library.
  */

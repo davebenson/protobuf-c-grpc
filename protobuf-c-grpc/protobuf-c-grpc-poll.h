@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * poll(2) adapter for protobuf-c-grpc (part of the core library).
  *
  * A small single-threaded event loop with no dependencies beyond POSIX

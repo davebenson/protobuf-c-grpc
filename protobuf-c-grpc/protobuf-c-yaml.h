@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Copyright (c) 2026, The protobuf-c authors.
  * All rights reserved.
  *

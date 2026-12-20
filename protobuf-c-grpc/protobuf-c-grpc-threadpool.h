@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * A small thread pool, for I/O systems that have none of their own (see
  * ProtobufCGrpcIoSystem::run_in_background), and for anyone else who wants
  * to run blocking work off the event loop's thread.

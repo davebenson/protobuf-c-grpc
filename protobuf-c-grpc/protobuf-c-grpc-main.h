@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * The program's default I/O system, for programs that do not want to choose one.
  *
  * A server or client (or load-balanced client, or Prometheus endpoint) whose

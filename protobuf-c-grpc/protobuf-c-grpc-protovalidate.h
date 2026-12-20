@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Validators for a server or a client from the code that protoc-gen-c-protovalidate makes
  * (protobuf-c-protovalidate: protovalidate's rules, CEL included): a factory (protobuf-c-grpc-validator.h) that knows the
  * validators of generated files, and checks the messages of the methods whose types

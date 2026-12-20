@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * An OTLP/gRPC metrics exporter: pushes the metrics of a Prometheus registry
  * (protobuf-c-grpc-prometheus.h) with the GRPC_OTEL style, which are gRPC's own
  * OpenTelemetry metrics (gRFC A66), to an OpenTelemetry collector or any

@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * libuv adapter for protobuf-c-grpc (library: protobuf-c-grpc-uv).
  */
 #ifndef PROTOBUF_C_GRPC_UV_H

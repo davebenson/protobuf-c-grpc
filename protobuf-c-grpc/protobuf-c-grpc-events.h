@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Events and observers: how a server, a client or a connection tells a program
  * what happens to its connections and calls, for logs, metrics and anything
  * else that wants to know.

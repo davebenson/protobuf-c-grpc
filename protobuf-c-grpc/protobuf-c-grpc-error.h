@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Copyright (c) 2008-2025, Dave Benson and the protobuf-c authors.
  * All rights reserved.
  *

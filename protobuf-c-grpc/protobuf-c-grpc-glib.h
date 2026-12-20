@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * GLib main-loop adapter for protobuf-c-grpc
  * (library: protobuf-c-grpc-glib).
  *

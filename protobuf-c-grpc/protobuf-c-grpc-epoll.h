@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * epoll(7) adapter for protobuf-c-grpc (library: protobuf-c-grpc-epoll).
  * Linux.
  *

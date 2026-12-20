@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * What this library can use of protobuf-c, by its version.
  *
  * protobuf-c 1.5.3 added what the JSON, text and YAML code, the descriptor

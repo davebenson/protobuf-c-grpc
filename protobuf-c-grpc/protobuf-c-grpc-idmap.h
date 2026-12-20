@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * A small hash table from positive int64_t IDs to pointers (private to the
  * library). Open addressing with linear probing; removal moves later entries
  * back, so there are no tombstones. A zeroed struct is an empty map.

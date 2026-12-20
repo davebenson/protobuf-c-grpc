@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * A subchannel: one address's connection, as a client keeps it: connecting (with a timeout), ready,
  * backing off after a failure, and the connections that the server asked to wind down (GOAWAY) while
  * their calls finish. It is what a client does to have a connection, apart from what it does with calls,

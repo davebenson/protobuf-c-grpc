@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * The zstd compression plugin: "zstd" for the `compressors` option (see
  * protobuf-c-grpc-compress.h). Link protobuf-c-grpc-zstd. Not every gRPC implementation
  * reads zstd (grpc-java and grpc-go need an extra package).

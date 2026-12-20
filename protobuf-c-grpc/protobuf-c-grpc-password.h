@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Password checkers for basic authentication
  * (library: protobuf-c-grpc-password).
  *

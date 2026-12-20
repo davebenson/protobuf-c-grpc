@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * protobuf-c-grpc: gRPC over HTTP/2 for protobuf-c, built on nghttp2-v2.
  *
  * Servers and clients are both described using the standard ProtobufCAsyncSvc

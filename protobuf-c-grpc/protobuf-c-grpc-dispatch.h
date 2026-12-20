@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * ProtobufCDispatch adapter for protobuf-c-grpc
  * (library: protobuf-c-grpc-dispatch).
  *

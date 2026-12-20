@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Statistics for protobuf-c-grpc: what a server or client counts.
  *
  * Statistics are kept by a *stats observer*: an observer of events

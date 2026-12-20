@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * protobuf-c-grpc: clients whose calls wait, for programs (or threads) that
  * would rather not work with callbacks. See also docs/THREADS.md.
  *

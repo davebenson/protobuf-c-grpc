@@ -1,4 +1,5 @@
-# API documentation: Doxygen over the public headers, published with GitHub
+# API documentation: Doxygen reads the public headers and the guides,
+# docs/gen-reference.py makes the pages from its XML; published with GitHub
 # Pages (the repository's Pages source must be "GitHub Actions").
 name: docs
 
@@ -24,7 +25,7 @@ jobs:
       - name: Install Doxygen
         run: sudo apt-get update && sudo apt-get install -y doxygen
       - name: Generate
-        run: doxygen docs/Doxyfile
+        run: doxygen docs/Doxyfile && python3 docs/gen-reference.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

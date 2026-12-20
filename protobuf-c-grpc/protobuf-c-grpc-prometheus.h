@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Prometheus metrics for servers and clients: counters per method and per
  * status code, and a histogram of call durations, in the names of
  * go-grpc-prometheus (grpc_server_handled_total, grpc_server_handling_seconds,

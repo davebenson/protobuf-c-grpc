@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * The zlib compression plugin: "gzip" (the usual gRPC algorithm) and "deflate" (zlib
  * format) for ProtobufCGrpcClientOptions::compressors and
  * ProtobufCGrpcServerOptions::compressors. Link protobuf-c-grpc-zlib.

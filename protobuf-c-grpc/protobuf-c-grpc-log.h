@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * A log of the events of servers, clients and connections
  * (protobuf-c-grpc-events.h): one line for each, as text or as JSON, to a
  * `FILE *` or to a function of yours.

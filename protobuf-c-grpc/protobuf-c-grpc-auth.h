@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Authentication for protobuf-c-grpc: call credentials for clients and an
  * authenticator for servers. Both are plugin objects like the I/O and TLS
  * systems: embed the base struct as the first member of your own and fill in

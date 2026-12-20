@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Google Cloud service accounts as call credentials for clients (library:
  * protobuf-c-grpc-gcp, which needs OpenSSL for the RS256 signatures).
  *

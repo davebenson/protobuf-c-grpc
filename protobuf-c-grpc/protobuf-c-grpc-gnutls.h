@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * GnuTLS adapter for protobuf-c-grpc (library: protobuf-c-grpc-gnutls).
  * Works with any I/O system: it hands GnuTLS memory buffers, never sockets.
  */

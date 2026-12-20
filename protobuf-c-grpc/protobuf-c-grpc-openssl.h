@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * OpenSSL adapter for protobuf-c-grpc (library: protobuf-c-grpc-openssl).
  * Works with any I/O system: it uses memory BIOs, never sockets.
  */

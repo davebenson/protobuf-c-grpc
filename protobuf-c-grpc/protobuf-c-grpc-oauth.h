@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * OAuth 2.0 call credentials for clients (library: protobuf-c-grpc-oauth).
  *
  * Credentials that fetch an access token from an authorization server's token

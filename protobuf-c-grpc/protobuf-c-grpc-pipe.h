@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * protobuf-c-grpc-pipe: feeding a ProtobufCPushStream (a server's stream of
  * responses, say, or a client's of requests) from a ProtobufCPullStream, as
  * fast as the push stream's consumer takes it. Part of the core library.

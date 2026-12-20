@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * The snappy compression plugin: "snappy" for the `compressors` option (see protobuf-c-grpc-compress.h). Link
  * protobuf-c-grpc-snappy.
  *
