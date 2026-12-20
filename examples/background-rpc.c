@@ -181,7 +181,6 @@ rpc_thread_main(void *arg)
 {
 	RpcThread *r = arg;
 	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
-	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
@@ -225,12 +224,11 @@ rpc_thread_main(void *arg)
 	/* 3. the server, listening, and the client of the same service.
 	 *    thread_safe: the client may be called, and the server's closures
 	 *    answered, from any thread. */
-	so.services = services;
-	so.n_services = 1;
 	so.io = r->io;
 	so.thread_safe = true;
 	r->server = protobuf_c_grpc_server_new(&so);
 	if (r->server == NULL ||
+	    protobuf_c_grpc_server_add_service(r->server, &greeter.base, NULL) != 0 ||
 	    protobuf_c_grpc_server_listen(r->server, "127.0.0.1", r->port) != 0) {
 		fprintf(stderr, "cannot listen on port %u\n", r->port);
 		rpc_thread_start_failed(r);

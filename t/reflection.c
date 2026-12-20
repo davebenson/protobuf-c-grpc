@@ -184,25 +184,34 @@ test_service(const ProtobufCSvcDescriptor *descriptor, const char *name)
 	printf("reflection service ok (%s)\n", name);
 }
 
-/* The application's own service under the v1 name: server_new() fails. */
+/* The application's own service under a reflection name: the v1 name is taken,
+ * the v1alpha one is the application's to serve. */
 static void
-test_name_taken(void)
+test_own_names(void)
 {
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCSvcDescriptor alpha =
+		pbc_grpc__reflection__server_reflection__svc_descriptor;
 	ProtobufCAsyncSvc mine = { 0 };
-	ProtobufCAsyncSvc *services[] = { &mine };
+	ProtobufCGrpcServer *server;
 
-	mine.descriptor = &pbc_grpc__reflection__server_reflection__svc_descriptor;
-	so.services = services;
-	so.n_services = 1;
 	so.reflection = true;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL);
+	mine.descriptor = &pbc_grpc__reflection__server_reflection__svc_descriptor;
+	test_assert(protobuf_c_grpc_server_add_service(server, &mine, NULL) == -1);
+	alpha.name = "grpc.reflection.v1alpha.ServerReflection";
+	mine.descriptor = &alpha;
+	test_assert(protobuf_c_grpc_server_add_service(server, &mine, NULL) == 0);
+	/* but only once */
+	test_assert(protobuf_c_grpc_server_add_service(server, &mine, NULL) == -1);
+	protobuf_c_grpc_server_free(server);
 }
 
 int
 main(void)
 {
-	test_name_taken();
+	test_own_names();
 	test_service(&pbc_grpc__reflection__server_reflection__svc_descriptor,
 		     "grpc.reflection.v1.ServerReflection");
 	test_service(&pbc_grpc__reflection__server_reflection__svc_descriptor,

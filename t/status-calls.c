@@ -328,16 +328,18 @@ main(void)
 	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	services[0] = &greeter.base;
 	loop = test_loop_new();
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 	so.io = test_loop_new_io(loop);
 	so.thread_safe = true;
 	server_b = protobuf_c_grpc_server_new(&so);
 	test_assert(server_b != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server_b,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server_b, "127.0.0.1", port_b) == 0);
 
 	co.host = "127.0.0.1";

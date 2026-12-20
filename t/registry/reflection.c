@@ -129,12 +129,12 @@ test(int with_reflection)
 	st.registry = protobuf_c_registry_new(NULL);
 	st.loop = test_loop_new();
 	services[0] = &greeter.base;
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(st.loop);
 	so.reflection = with_reflection != 0;
 	st.server = protobuf_c_grpc_server_new(&so);
 	test_assert(st.server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(st.server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(st.server, "127.0.0.1", port) == 0);
 	co.host = "127.0.0.1";
 	co.port = port;

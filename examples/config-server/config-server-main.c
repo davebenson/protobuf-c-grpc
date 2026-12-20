@@ -308,8 +308,6 @@ config_server_main_run(void)
 		goto done;
 	io->ref(io);				/* ours, besides the server's */
 	so.io = io;
-	so.services = services;
-	so.n_services = n_services;
 	if (g.verbose) {
 		log = protobuf_c_grpc_log_observer_new(NULL);
 		so.observers = &log;
@@ -320,6 +318,12 @@ config_server_main_run(void)
 		fprintf(stderr, "%s: cannot make the server\n", prog);
 		goto done;
 	}
+	for (i = 0; i < n_services; i++)
+		if (protobuf_c_grpc_server_add_service(server, services[i], NULL) != 0) {
+			fprintf(stderr, "%s: cannot serve %s\n", prog,
+				services[i]->descriptor->name);
+			goto done;
+		}
 	for (i = 0; i < g.n_listen; i++) {
 		char *host;
 		unsigned port;

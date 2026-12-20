@@ -489,12 +489,12 @@ main(void)
 	bo.verify = verify;
 	server_auth = protobuf_c_grpc_server_auth_new_bearer(&bo);
 	test_assert(server_auth != NULL);
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.auth = server_auth;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 
 	for (i = 0; i < N_CASES; i++) {

@@ -413,17 +413,15 @@ main(void)
 	app_port = test_free_port();
 
 	/* the collector */
-	so.services = coll_services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	coll_server = protobuf_c_grpc_server_new(&so);
 	test_assert(coll_server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(coll_server,
+			coll_services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(coll_server, "127.0.0.1", coll_port) == 0);
 
 	/* the application: its server and client count into the registry */
 	so = (ProtobufCGrpcServerOptions) PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
-	so.services = app_services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	app_sobs = protobuf_c_grpc_prometheus_observer_new_server(prom);
 	test_assert(app_sobs != NULL);
@@ -431,6 +429,8 @@ main(void)
 	so.n_observers = 1;
 	app_server = protobuf_c_grpc_server_new(&so);
 	test_assert(app_server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(app_server,
+			app_services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(app_server, "127.0.0.1", app_port) == 0);
 	co.host = "127.0.0.1";
 	co.port = app_port;

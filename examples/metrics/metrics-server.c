@@ -61,12 +61,9 @@ main(int argc, char **argv)
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(NULL);
 	ProtobufCGrpcObserver *observers[1];
-	ProtobufCAsyncSvc *services[1] = { &echo.base };
 	ProtobufCGrpcServer *server;
 
 	observers[0] = protobuf_c_grpc_prometheus_observer_new_server(prom);
-	so.services = services;
-	so.n_services = 1;
 	so.observers = observers;
 	so.n_observers = 1;
 	so.http1 = true;
@@ -74,6 +71,7 @@ main(int argc, char **argv)
 	so.page_data = prom;
 	server = protobuf_c_grpc_server_new(&so);
 	if (server == NULL ||
+	    protobuf_c_grpc_server_add_service(server, &echo.base, NULL) != 0 ||
 	    protobuf_c_grpc_server_listen(server, "127.0.0.1", port) != 0) {
 		fprintf(stderr, "metrics-server: cannot listen on port %u\n", port);
 		return 1;

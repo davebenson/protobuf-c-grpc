@@ -48,10 +48,10 @@ main(void)
 	ProtobufCGrpcServer *server;
 	ProtobufCGrpcClient *client;
 
-	so.services = services;
-	so.n_services = 1;
 	server = protobuf_c_grpc_server_new(&so);
 	check(server != NULL);
+	check(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	check(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 
 	co.host = "127.0.0.1";

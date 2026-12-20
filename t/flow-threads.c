@@ -306,12 +306,12 @@ main(void)
 
 	memset(padding, 'x', sizeof padding - 1);
 	test_assert(loop != NULL);
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.thread_safe = true;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 	co.host = "127.0.0.1";
 	co.port = port;

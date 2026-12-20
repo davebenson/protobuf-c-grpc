@@ -364,7 +364,6 @@ main(int argc, char **argv)
 {
 	static Files__FileStore_AsyncSvc store =
 		FILES__FILE_STORE__ASYNC_SVC_INIT(store_);
-	ProtobufCAsyncSvc *services[] = { &store.base };
 	ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 	ProtobufCGrpcPollLoop *loop;
@@ -383,12 +382,11 @@ main(int argc, char **argv)
 	loop = protobuf_c_grpc_poll_loop_new();
 	po.loop = loop;
 	io = protobuf_c_grpc_io_system_new_poll(&po);
-	o.services = services;
-	o.n_services = 1;
 	o.io = io;
 	o.thread_safe = threaded;	/* handlers' threads may answer */
 	server = protobuf_c_grpc_server_new(&o);
 	if (server == NULL ||
+	    protobuf_c_grpc_server_add_service(server, &store.base, NULL) != 0 ||
 	    protobuf_c_grpc_server_listen(server, "127.0.0.1",
 					   (unsigned) atoi(argv[1])) != 0) {
 		fprintf(stderr, "files-server: cannot listen on %s\n", argv[1]);

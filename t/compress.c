@@ -282,8 +282,6 @@ start_server(Run *r)
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(r->loop);
 	so.compressors = r->ss->list;
 	so.n_compressors = r->ss->n;
@@ -291,6 +289,8 @@ start_server(Run *r)
 	so.max_message_size = r->ss->max_message_size;
 	r->server = protobuf_c_grpc_server_new(&so);
 	test_assert(r->server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(r->server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(r->server, "127.0.0.1", r->port) == 0);
 }
 
@@ -579,9 +579,9 @@ test_ownership(void)
 	list[0] = owned_new("one", &d);
 	so.compressors = list;
 	so.n_compressors = 1;
-	so.n_services = 1;		/* and no `services` */
+	so.struct_size = 0;
 	test_assert(protobuf_c_grpc_server_new(&so) == NULL && d == 0);
-	so.n_services = 0;
+	so.struct_size = sizeof so;
 	list[0]->destroy(list[0]);
 	/* what is not a compressor: no name, "identity", a comma, no list */
 	refused[0] = &bad_name.k;

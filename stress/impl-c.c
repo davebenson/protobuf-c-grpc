@@ -148,7 +148,6 @@ void
 run_server_c(int out_fd)
 {
 	Stress__Stress_AsyncSvc service = STRESS__STRESS__ASYNC_SVC_INIT(stress_);
-	ProtobufCAsyncSvc *services[] = { &service.base };
 	ProtobufCGrpcServerOptions opts = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 	TestLoop *loop = test_loop_new();
@@ -156,13 +155,12 @@ run_server_c(int out_fd)
 	test_assert(loop != NULL);
 	server_io = test_loop_new_io(loop);
 	test_assert(server_io != NULL);
-	opts.services = services;
-	opts.n_services = 1;
 	opts.io = server_io;
 	opts.glitch_ratelim_burst = cfg.glitch_limit;
 	opts.glitch_ratelim_rate = cfg.glitch_limit;
 	server = protobuf_c_grpc_server_new(&opts);	/* takes its own ref */
 	if (server == NULL ||
+	    protobuf_c_grpc_server_add_service(server, &service.base, NULL) != 0 ||
 	    protobuf_c_grpc_server_listen(server, "127.0.0.1", cfg.port) != 0) {
 		fprintf(stderr, "stress: cannot listen on port %u\n", cfg.port);
 		_exit(1);

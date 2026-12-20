@@ -487,8 +487,9 @@ protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server)
 		free(r);
 		return -1;
 	}
-	/* (if the application serves its own v1alpha, leave it be) */
-	protobuf_c_grpc_server_add_service(server, &r->v1alpha, NULL);
+	/* (an application may serve v1alpha itself, in place of this) */
+	if (protobuf_c_grpc_server_add_service(server, &r->v1alpha, NULL) == 0)
+		server->replaceable = &r->v1alpha;
 	server->reflection = r;
 	return 0;
 }

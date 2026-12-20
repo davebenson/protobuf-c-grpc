@@ -267,7 +267,6 @@ main(int argc, char **argv)
 	/* The INIT macro takes a prefix and appends the lower-cased method
 	 * names: greeter_say_hello, greeter_say_hello_many, greeter_collect. */
 	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
-	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	uv_loop_t *loop = uv_default_loop();
 	/* the first argument is a port, or "unix:/path" for a unix-domain socket */
 	const char *listen_host = argc > 1 && strncmp(argv[1], "unix:", 5) == 0 ? argv[1] : "127.0.0.1";
@@ -276,8 +275,6 @@ main(int argc, char **argv)
 	ProtobufCGrpcUvOptions uvo = PROTOBUF_C_GRPC_UV_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 
-	opts.services = services;
-	opts.n_services = 1;
 	opts.server_header = "libuv-server";
 #ifdef HAVE_ZLIB
 	{	/* reads them all, best first; answers in the best that the client reads */
@@ -322,6 +319,7 @@ main(int argc, char **argv)
 
 	server = protobuf_c_grpc_server_new(&opts);
 	if (server == NULL ||
+	    protobuf_c_grpc_server_add_service(server, &greeter.base, NULL) != 0 ||
 	    protobuf_c_grpc_server_listen(server, listen_host, (unsigned) port) != 0) {
 		fprintf(stderr, "cannot listen on port %d\n", port);
 		return 1;

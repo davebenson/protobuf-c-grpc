@@ -286,12 +286,15 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 	test_assert(protobuf_c_grpc_client_new(&co) == NULL);
 	co.struct_size = sizeof co;
 
-	/* the same service twice is an error, and `io` stays ours */
-	so.services = twice;
-	so.n_services = 2;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
-	so.services = services;
-	so.n_services = 1;
+	/* the same service twice is an error */
+	{
+		ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(NULL);
+
+		test_assert(s != NULL);
+		test_assert(protobuf_c_grpc_server_add_service(s, twice[0], NULL) == 0);
+		test_assert(protobuf_c_grpc_server_add_service(s, twice[1], NULL) == -1);
+		protobuf_c_grpc_server_free(s);
+	}
 
 	/* a client needs a host; without an I/O system it takes the default one */
 	co.io = io;
@@ -312,6 +315,8 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 	so.struct_size = offsetof(ProtobufCGrpcServerOptions, max_message_size);
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);			/* it now owns io */
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	protobuf_c_grpc_server_free(server);
 	/* let the shutdown complete: it frees the I/O system */
 	test_loop_run(l);
@@ -341,8 +346,6 @@ run(int mode)
 	check_option_handling(loop, services);
 
 	/* ---- server and client options ---- */
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	test_assert(so.io != NULL);
 	so.on_call_done = NULL;
@@ -379,6 +382,8 @@ run(int mode)
 	}
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 
 	client = protobuf_c_grpc_client_new(&co);

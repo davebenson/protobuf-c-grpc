@@ -5164,12 +5164,25 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 	for (i = 0; i < server->n_services; i++)
 		if (strcmp(server->services[i]->descriptor->name, name) == 0 ||
 		    strcmp(server->service_paths[i], path) == 0) {
+			if (server->services[i] == server->replaceable)
+				break;
 			free(path);
 			return -1;
 		}
 	if (protobuf_c_grpc__validators_new(server->vfactory, true, service->descriptor, &mv) != 0) {
 		free(path);
 		return -1;
+	}
+	if (i < server->n_services) {	/* in place of the replaceable one */
+		protobuf_c_grpc__validators_free(
+			server->services[i]->descriptor->n_methods,
+			server->validators[i]);
+		free(server->service_paths[i]);
+		server->services[i] = service;
+		server->validators[i] = mv;
+		server->service_paths[i] = path;
+		server->replaceable = NULL;
+		return 0;
 	}
 	n = realloc(server->services, (server->n_services + 1) * sizeof(*n));
 	if (n != NULL)

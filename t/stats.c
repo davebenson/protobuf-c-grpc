@@ -667,14 +667,14 @@ main(void)
 	watchdog = tio->timer_new(tio, watchdog_cb, NULL);
 	tio->timer_start(tio, watchdog, 30000);
 
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	tally_obs = tally_new();
 	so.observers = &tally_obs;
 	so.n_observers = 1;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 
 	/* before anything has happened: no method listed */

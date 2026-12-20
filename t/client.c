@@ -100,14 +100,14 @@ start_server(void)
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	test_assert(so.io != NULL);
 	so.auth = &user_agent_auth;
 	so.server_header = "client-test";	/* only the library reads it back, see the smoke tests */
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 }
 
@@ -524,11 +524,11 @@ test_unix_socket(void)
 	test_assert(stat(path, &st) == 0 && S_ISSOCK(st.st_mode));
 
 	u.loop = test_loop_new();
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(u.loop);
 	u.server = protobuf_c_grpc_server_new(&so);
 	test_assert(u.server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(u.server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(u.server, host, 0) == 0);
 
 	co.host = host;

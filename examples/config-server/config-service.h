@@ -14,10 +14,8 @@
  *     ProtobufCAsyncSvc *locations =
  *         config_service_implement(&mygame__location_config__svc_descriptor, NULL, &error);
  *     if (locations == NULL) { fprintf(stderr, "%s\n", error.message); ... }
- *     ProtobufCAsyncSvc *services[] = { locations };
- *     ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
- *     so.services = services;
- *     so.n_services = 1;
+ *     ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
+ *     protobuf_c_grpc_server_add_service(server, locations, NULL);
  *     ...
  *     protobuf_c_async_svc_destroy(locations);       // after the server is freed
  *

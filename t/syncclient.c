@@ -372,8 +372,6 @@ serve(void *unused)
 	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	loopback__counter__async_svc_init(&counter, NULL);
 	counter.both = counter_both;
-	o.services = services;
-	o.n_services = 2;
 	o.auth = &x_test_auth;
 	pthread_mutex_lock(&mu);
 	server_io = test_loop_new_io(loop);
@@ -383,6 +381,8 @@ serve(void *unused)
 	memset(padding, 'x', sizeof padding - 1);
 	server = protobuf_c_grpc_server_new(&o);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == 0);
+	test_assert(protobuf_c_grpc_server_add_service(server, services[1], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 	pthread_cond_signal(&cond);
 	pthread_mutex_unlock(&mu);

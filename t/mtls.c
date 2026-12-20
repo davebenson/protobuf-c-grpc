@@ -252,8 +252,6 @@ main(void)
 		ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 
 		ports[i] = test_free_port();
-		so.services = services;
-		so.n_services = 1;
 		so.io = test_loop_new_io(loop);
 		so.secure_transport = test_tls_new_mtls_server(
 			i == 0 ? PROTOBUF_C_GRPC_CLIENT_AUTH_REQUIRED
@@ -264,6 +262,8 @@ main(void)
 		so.observers = server_observers;
 		servers[i] = protobuf_c_grpc_server_new(&so);
 		test_assert(servers[i] != NULL);
+		test_assert(protobuf_c_grpc_server_add_service(servers[i],
+				services[0], NULL) == 0);
 		test_assert(protobuf_c_grpc_server_listen(servers[i], "127.0.0.1",
 						      ports[i]) == 0);
 	}

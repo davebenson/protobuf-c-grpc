@@ -433,14 +433,14 @@ tick(void *unused)
 			ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 			ProtobufCGrpcObserver *obs[1] = { &recorder };
 
-			so.services = services;
-			so.n_services = 1;
 			so.io = test_loop_new_io(loop);
 			so.max_connection_idle_ms = 150;
 			so.observers = obs;
 			so.n_observers = 1;
 			server2 = protobuf_c_grpc_server_new(&so);
 			test_assert(server2 != NULL);
+			test_assert(protobuf_c_grpc_server_add_service(server2,
+					services[0], NULL) == 0);
 			test_assert(protobuf_c_grpc_server_listen(server2, "127.0.0.1", port2) == 0);
 			co.host = "127.0.0.1";
 			co.port = port2;
@@ -712,14 +712,14 @@ main(void)
 	server_obs[3] = text_sink;
 	server_obs[4] = json_sink;
 	server_obs[5] = &warn_only;
-	so.services = services;
-	so.n_services = 1;
 	so.io = test_loop_new_io(loop);
 	so.max_message_size = 1000;
 	so.observers = server_obs;
 	so.n_observers = 6;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_add_service(server,
+			services[0], NULL) == 0);
 	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
 	client_obs[0] = &recorder;
 	co.host = "127.0.0.1";

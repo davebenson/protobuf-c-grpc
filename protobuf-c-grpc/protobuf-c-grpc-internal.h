@@ -260,6 +260,7 @@ struct ProtobufCGrpcServer {
 	void *page_data;
 	size_t n_services;
 	ProtobufCAsyncSvc **services;
+	ProtobufCAsyncSvc *replaceable;	/* one of them that the application's own may replace, or NULL */
 	char **service_paths;		/* by service: the URL prefix its methods are under (malloc'd) */
 	ProtobufCGrpcMethodValidators **validators;	/* by service, as `services`; entries may be NULL */
 	ProtobufCGrpcValidatorFactory *vfactory;	/* the options' */

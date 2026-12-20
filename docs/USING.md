@@ -11,10 +11,7 @@ the rest zero.
 
 ## Building a server
 
-    ProtobufCAsyncSvc *services[] = { &my_service.base };
     ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
-    o.services = services;
-    o.n_services = 1;
     ProtobufCGrpcUvOptions uv = PROTOBUF_C_GRPC_UV_OPTIONS_INIT;
     uv.loop = loop;
     o.io = protobuf_c_grpc_io_system_new_uv(&uv);                        /* -uv */
@@ -23,6 +20,7 @@ the rest zero.
     o.secure_transport =                                          /* optional TLS */
         protobuf_c_grpc_secure_transport_system_new_openssl(&ssl);      /* -openssl */
     ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(&o);
+    protobuf_c_grpc_server_add_service(server, &my_service.base, NULL);  /* 0, or -1 */
     protobuf_c_grpc_server_listen(server, "0.0.0.0", 50051);
     /* ... run the loop ...; then: */
     protobuf_c_grpc_server_free(server);

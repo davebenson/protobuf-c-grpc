@@ -551,13 +551,10 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 {
 	ProtobufCGrpcServerOptions o;
 	ProtobufCGrpcServer *server;
-	size_t i;
 
 	memset(&o, 0, sizeof o);
 	if (options != NULL &&
 	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
-		return NULL;
-	if (o.n_services > 0 && o.services == NULL)
 		return NULL;
 	/* TLS and thread safety are set up with the I/O system, so it is needed now;
 	 * otherwise the default is taken only by listen(), as a server may be fed
@@ -585,13 +582,6 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	server->http1 = o.http1;
 	server->page = o.page;
 	server->page_data = o.page_data;
-	for (i = 0; i < o.n_services; i++) {
-		if (protobuf_c_grpc_server_add_service(server, o.services[i], NULL) != 0) {
-			protobuf_c_grpc__server_free_registry(server);
-			free(server);
-			return NULL;
-		}
-	}
 	if (o.reflection &&
 	    protobuf_c_grpc__server_add_reflection(server) != 0) {
 		protobuf_c_grpc__server_free_registry(server);

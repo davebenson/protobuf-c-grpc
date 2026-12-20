@@ -68,9 +68,9 @@ typedef bool (*ProtobufCGrpcPageFunc)(void *page_data, const char *path,
 				      ProtobufCGrpcPage *page);
 
 /**
- * Create a server from `options` (which may be NULL for an empty registry
- * with default settings). Services are not owned by the server; they must
- * outlive it. Returns NULL on failure, and then nothing has been taken. On
+ * Create a server from `options` (which may be NULL for the default
+ * settings). It has no services: give it each with
+ * protobuf_c_grpc_server_add_service(). Returns NULL on failure, and then nothing has been taken. On
  * success the server takes its own references to `io` and `secure_transport`
  * (see ProtobufCGrpcIoSystem::ref).
  */
@@ -103,6 +103,7 @@ typedef struct ProtobufCGrpcServiceOptions {
 /**
  * Register a service, which is looked up by its descriptor's full name, and
  * by its path (`options->path`, which `options` may leave out, or be NULL).
+ * The server does not own the service, which must outlive it.
  *
  * What a handler is given:
  *  - a stream of requests is finished with end() only if the client sent all
@@ -137,21 +138,15 @@ int protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsy
  * that listens needs `io`.
  *
  *   ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
- *   ProtobufCAsyncSvc *services[] = { &my_service.base };
- *   o.services = services;
- *   o.n_services = 1;
  *   o.io = protobuf_c_grpc_io_system_new_uv(&uv_options);    // -uv library
  *   o.secure_transport = protobuf_c_grpc_secure_transport_system_new_openssl(&ssl_options);
  *   ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(&o);
+ *   protobuf_c_grpc_server_add_service(server, &my_service.base, NULL);
  *   protobuf_c_grpc_server_listen(server, "0.0.0.0", 50051);
  */
 struct ProtobufCGrpcServerOptions {
 	/** sizeof(ProtobufCGrpcServerOptions). */
 	size_t struct_size;
-	/** The services to serve, looked up by full name; the array is copied
-	 *  but the services are not and must outlive the server. */
-	size_t n_services;
-	ProtobufCAsyncSvc *const *services;
 	/**
 	 * The event loop (see protobuf-c-grpc-io.h). Ownership passes to the
 	 * server on success, which calls its `destroy` at the end. Without it
@@ -222,9 +217,9 @@ struct ProtobufCGrpcServerOptions {
 	 * server without its .proto files. It describes the services that are
 	 * registered with the server when a reflection call makes its first
 	 * request (including the reflection services). `auth` applies to it
-	 * as to any service. protobuf_c_grpc_server_new() fails if
-	 * `services` has one of the name of the v1 service; one of the name
-	 * of the v1alpha service is served instead of the library's.
+	 * as to any service. protobuf_c_grpc_server_add_service()
+	 * refuses a service of the name of the v1 one; one of the name of the
+	 * v1alpha service is served instead of the library's.
 	 *
 	 * The descriptors are rebuilt from the generated code, so they are
 	 * not those of the .proto files in every detail: see
@@ -321,8 +316,7 @@ struct ProtobufCGrpcServerOptions {
 	 * service as it is added: the requests of a method that it makes a validator for are
 	 * checked after the caller is authenticated and before the handler is called, and one
 	 * that fails is answered with the validator's status. NULL: nothing is checked. It stays
-	 * yours and must outlive the server. A service added before this server was made
-	 * (`services`) is covered too.
+	 * yours and must outlive the server.
 	 */
 	ProtobufCGrpcValidatorFactory *validator_factory;
 	/**
