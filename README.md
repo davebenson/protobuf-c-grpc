@@ -9,6 +9,8 @@ gRPC for C: servers and clients for [protobuf-c](https://github.com/protobuf-c/p
 * One port can serve gRPC, unary calls as JSON over HTTP/1.1, and ops pages such as `/healthz` and `/metrics`.
 * Deadlines, metadata, authentication, compression, reflection, load balancing and Prometheus metrics.
 
+**[API reference](https://davebenson.github.io/protobuf-c-grpc/reference.html)**
+
 ## A server
 
 Write a `.proto`:
@@ -169,6 +171,7 @@ Each has its own pkg-config file, so they can be packaged separately.
 
 | | |
 |---|---|
+| [API reference](https://davebenson.github.io/protobuf-c-grpc/reference.html) | every header, type and function |
 | [USING.md](docs/USING.md) | options, timeouts, streaming, errors, threads, HTTP/1.1, reflection, authentication, metrics, logging |
 | [GUIDES_FOR_C.md](docs/GUIDES_FOR_C.md) | gRPC's guides one by one: what is here and what is missing |
 | [TRANSPORTS.md](docs/TRANSPORTS.md) | event loops and TLS |
