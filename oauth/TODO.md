@@ -23,3 +23,24 @@ The credentials should renew with whatever refresh token they were last given:
       `protobuf-c-grpc-oauth.h`.
 
 The metadata server gives no refresh tokens, so it is not affected.
+
+## Renew before expiry without making calls wait
+
+Today a call made within `refresh_leeway_s` (default 30) of expiry starts a
+renewal and waits for it, as do the calls after it, though the old token is
+still good. Split that in two:
+
+- [ ] Early window: a call starts the renewal and is answered with the old token
+      at once. Proposed default: the last 5 minutes, or the last quarter of the
+      lifetime if that is shorter.
+- [ ] Last margin: calls wait for the new token, as now. Proposed default: 30
+      seconds (or half the lifetime if shorter), for clock differences and the
+      time a request takes to arrive.
+- [ ] A renewal that fails in the early window fails no call: try again after
+      `retry_backoff_ms`.
+- [ ] Options: `refresh_leeway_s` sets the early window; add one for the margin.
+- [ ] Tests (`t/oauth.c`) for each window.
+
+This applies to every grant, with or without a refresh token. Renewal stays
+driven by calls, with no timer: an idle client asks for nothing, and its first
+call after expiry waits.
