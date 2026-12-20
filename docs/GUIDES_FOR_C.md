@@ -32,8 +32,8 @@ was found by reading it and has not been tested.
 | [OpenTelemetry Metrics](#opentelemetry-metrics) | Supported (optional libraries): gRPC's names, pushed over OTLP |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
-| [Request Hedging](#request-hedging) | Missing |
-| [Retry](#retry) | By hand |
+| [Request Hedging](#request-hedging) | By hand (designed, not built) |
+| [Retry](#retry) | By hand (designed, not built) |
 | [Service Config](#service-config) | Missing |
 | [Status Codes](#status-codes) | Supported |
 | [Wait-for-Ready](#wait-for-ready) | Missing |
@@ -930,12 +930,20 @@ leaving it off on public servers.
 
 [Guide](https://grpc.io/docs/guides/request-hedging/)
 
-Not supported.
+Not built in. To hedge a unary call yourself:
 
-**To improve**
+* Hedge only operations that are safe to run twice: the server may run every copy, even when nothing
+  fails, and cancelling does not undo what it has done.
+* Make the call, and start a timer. If it has not answered when the timer fires, make the same call
+  again. For two at once, make both without a timer.
+* Get each call's ID before making it (`protobuf_c_grpc_client_call_next_id()`, or `begin_call` on a
+  [caller](USING.md)). On the first good answer, cancel the others with
+  `protobuf_c_grpc_client_call_cancel()`; their callbacks still run, with `CANCELLED`.
+* A quick failure is not a win: wait for the other copy, or start it at once.
+* Copies help only if they can reach different servers: with
+  [load balancing](#load-balancing), `round_robin` spreads them and `pick_first` does not.
 
-Needs [retry](#retry), [cancellation](#cancellation) and, to be worth much,
-[load balancing](#custom-load-balancing-policies). Low priority.
+**Designed** ([RETRY.md](RETRY.md)): `allow_hedging` in the retry policy, for unary calls.
 
 ## Retry
 
@@ -950,13 +958,19 @@ To retry yourself:
 * Retry **from a timer**, with a growing, randomised delay. Do not call again
   directly from the `status` callback: while the client is backing off, a call fails
   inside the call itself, so that would recurse without end.
+* Give up after a few attempts, and keep one deadline over all of them.
 
-**To improve**
+**Designed, not built** ([RETRY.md](RETRY.md)):
 
-* A retry policy (attempts, backoff, retryable codes) in the caller or client
-  options, with throttling and `grpc-retry-pushback-ms`.
-* Transparent retry of unsent calls and refused streams.
-* Jitter in the reconnection backoff, which has none.
+* A reference-counted retry policy (attempts, backoff, retryable codes, a limit on the bytes kept),
+  given to the client's `add_service()` for a service or each of its methods, or to a caller. Off,
+  and free, unless given.
+* Transparent retry of calls that no server processed, alone (`transparent_only`) or with the rest.
+* Throttling, so that retries do not pile onto a server that is failing. Server pushback
+  (`grpc-retry-pushback-ms`) and retrying request streams come later.
+* First, the load balancer is to spare struggling servers.
+
+**Also to improve:** jitter in the reconnection backoff, which has none.
 
 ## Service Config
 
@@ -966,9 +980,9 @@ Not supported. Timeouts are set in code, per handle or caller.
 
 **To improve**
 
-Only worth doing once retry and load balancing exist. A first step would be
-per-method timeouts and retry policy given in a C struct; reading the JSON form
-(protobuf-c's JSON parser can) could follow.
+Only worth doing once retry exists. A first step would be
+per-method timeouts, next to the retry policies, in the options of the client's
+`add_service()`; reading the JSON form (protobuf-c's JSON parser can) could follow.
 
 ## Status Codes
 
