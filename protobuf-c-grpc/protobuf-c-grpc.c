@@ -5131,8 +5131,9 @@ service_path_ok(const char *p)
 }
 
 int
-protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
-				   const ProtobufCGrpcServiceOptions *options)
+protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+				   const ProtobufCGrpcServiceOptions *options,
+				ProtobufCError *error)
 {
 	const char *name = service->descriptor->name;
 	ProtobufCAsyncSvc **n;
@@ -5140,14 +5141,20 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 	char *path, **pn;
 	size_t i;
 
-	if (name == NULL)
+	if (name == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the descriptor of the service has no name");
 		return -1;
+	}
 	if (options != NULL && options->struct_size < offsetof(ProtobufCGrpcServiceOptions, path) +
 						      sizeof options->path)
 		options = NULL;
 	if (options != NULL && options->path != NULL) {
-		if (!service_path_ok(options->path))
+		if (!service_path_ok(options->path)) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"bad path \"%s\"", options->path);
 			return -1;
+		}
 		path = xstrdup(options->path);
 	} else {
 		size_t len = strlen(name);
@@ -5158,18 +5165,27 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 			memcpy(path + 1, name, len + 1);
 		}
 	}
-	if (path == NULL)
+	if (path == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return -1;
+	}
 	for (i = 0; i < server->n_services; i++)
 		if (strcmp(server->services[i]->descriptor->name, name) == 0 ||
 		    strcmp(server->service_paths[i], path) == 0) {
 			if (server->services[i] == server->replaceable)
 				break;
+			protobuf_c_grpc__error_set(error,
+				PROTOBUF_C_ERROR_ALREADY_EXISTS,
+				"%s: the service or its path %s is already served",
+				name, path);
 			free(path);
 			return -1;
 		}
 	if (protobuf_c_grpc__validators_new(server->vfactory, true, service->descriptor, &mv) != 0) {
 		free(path);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"%s: cannot make its validators", name);
 		return -1;
 	}
 	if (i < server->n_services) {	/* in place of the replaceable one */
@@ -5196,10 +5212,22 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 	    protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0) {
 		protobuf_c_grpc__validators_free(service->descriptor->n_methods, mv);
 		free(path);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return -1;
 	}
 	vn[server->n_services] = mv;
 	pn[server->n_services] = path;
 	n[server->n_services++] = service;
 	return 0;
+}
+
+void
+protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+				   const ProtobufCGrpcServiceOptions *options)
+{
+	ProtobufCError error;
+
+	if (protobuf_c_grpc_server_try_add_service(server, service, options, &error) != 0)
+		protobuf_c_grpc__fatal("server_add_service", &error);
 }

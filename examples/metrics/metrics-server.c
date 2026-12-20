@@ -70,12 +70,8 @@ main(int argc, char **argv)
 	so.page = ops_page;
 	so.page_data = prom;
 	server = protobuf_c_grpc_server_new(&so);
-	if (server == NULL ||
-	    protobuf_c_grpc_server_add_service(server, &echo.base, NULL) != 0 ||
-	    protobuf_c_grpc_server_listen(server, "127.0.0.1", port) != 0) {
-		fprintf(stderr, "metrics-server: cannot listen on port %u\n", port);
-		return 1;
-	}
+	protobuf_c_grpc_server_add_service(server, &echo.base, NULL);
+	protobuf_c_grpc_server_listen(server, "127.0.0.1", port);
 	fprintf(stderr, "metrics-server: listening on 127.0.0.1:%u\n", port);
 	protobuf_c_grpc_main_run();
 	return 0;

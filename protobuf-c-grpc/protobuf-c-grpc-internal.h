@@ -76,6 +76,14 @@ void protobuf_c_grpc__failure_set_connect_timeout(ProtobufCGrpc__Failure *f,
 void protobuf_c_grpc__failure_copy(ProtobufCGrpc__Failure *to,
 				    const ProtobufCGrpc__Failure *from);
 /* The details of a failure, as they are added to errors. */
+/* Fill in `error` (which holds nothing; may be NULL) with a code and a
+ * message that it owns. */
+void protobuf_c_grpc__error_set(ProtobufCError *error, ProtobufCErrorCode code,
+				const char *format, ...);
+/* Say why `what` failed, and exit(1): what the setup functions that have a
+ * try_ form do when it fails. */
+_Noreturn void protobuf_c_grpc__fatal(const char *what, ProtobufCError *error);
+
 void protobuf_c_grpc__error_add_failure(ProtobufCError *error,
 					 const ProtobufCGrpc__Failure *f);
 
@@ -297,7 +305,8 @@ struct ProtobufCGrpcServer {
 
 /* reflection.c: register the reflection services with the server (-1 on
  * failure), and free what that made. */
-int protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server);
+int protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server,
+					  ProtobufCError *error);
 
 /* server.c */
 /* The compressors of a server or client: usable (names that differ), and owned by it

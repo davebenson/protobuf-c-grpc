@@ -171,10 +171,6 @@ main(int argc, char **argv)
 	}
 
 	client = protobuf_c_grpc_client_new(&opts);
-	if (client == NULL) {
-		fprintf(stderr, "cannot create the client\n");
-		return 2;
-	}
 	uv_timer_init(loop, &finish_timer);
 	start_calls();
 	uv_run(loop, UV_RUN_DEFAULT);

@@ -49,15 +49,12 @@ static Demo__Echo__AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
 
 int main(int argc, char **argv)
 {
-	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 	unsigned port = argc > 1 ? atoi(argv[1]) : 50051;
 
-	server = protobuf_c_grpc_server_new(&so);
-	if (server == NULL ||
-	    protobuf_c_grpc_server_add_service(server, &echo.base, NULL) != 0 ||
-	    protobuf_c_grpc_server_listen(server, "127.0.0.1", port) != 0)
-		return 1;
+	server = protobuf_c_grpc_server_new(NULL);
+	protobuf_c_grpc_server_add_service(server, &echo.base, NULL);
+	protobuf_c_grpc_server_listen(server, "127.0.0.1", port);
 	protobuf_c_grpc_main_run();
 	return 0;
 }

@@ -381,9 +381,9 @@ serve(void *unused)
 	memset(padding, 'x', sizeof padding - 1);
 	server = protobuf_c_grpc_server_new(&o);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_add_service(server, services[1], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[1], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 	pthread_cond_signal(&cond);
 	pthread_mutex_unlock(&mu);
 	test_loop_run(loop);

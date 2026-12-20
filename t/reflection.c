@@ -116,7 +116,7 @@ test_service(const ProtobufCSvcDescriptor *descriptor, const char *name)
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	/* added after the reflection services, and still described */
-	test_assert(protobuf_c_grpc_server_add_service(server, &thing.base, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &thing.base, NULL, NULL) == 0);
 	sc = protobuf_c_grpc_conn_server_new(server, NULL);
 	cc = protobuf_c_grpc_conn_client_new(NULL);
 	d.name = name;
@@ -199,12 +199,12 @@ test_own_names(void)
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	mine.descriptor = &pbc_grpc__reflection__server_reflection__svc_descriptor;
-	test_assert(protobuf_c_grpc_server_add_service(server, &mine, NULL) == -1);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &mine, NULL, NULL) == -1);
 	alpha.name = "grpc.reflection.v1alpha.ServerReflection";
 	mine.descriptor = &alpha;
-	test_assert(protobuf_c_grpc_server_add_service(server, &mine, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &mine, NULL, NULL) == 0);
 	/* but only once */
-	test_assert(protobuf_c_grpc_server_add_service(server, &mine, NULL) == -1);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &mine, NULL, NULL) == -1);
 	protobuf_c_grpc_server_free(server);
 }
 

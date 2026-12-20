@@ -464,12 +464,16 @@ no_destroy(ProtobufCAsyncSvc *service)
 }
 
 int
-protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server)
+protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server,
+				    ProtobufCError *error)
 {
 	ProtobufCGrpcReflection *r = calloc(1, sizeof *r);
 
-	if (r == NULL)
+	if (r == NULL) {
+		protobuf_c_grpc__error_set(error,
+			PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		return -1;
+	}
 	r->server = server;
 	r->v1.descriptor =
 		&pbc_grpc__reflection__server_reflection__svc_descriptor;
@@ -483,12 +487,12 @@ protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server)
 	r->v1alpha.descriptor = &r->v1alpha_descriptor;
 	r->v1alpha.invoke = v1alpha_invoke;
 	r->v1alpha.destroy = no_destroy;
-	if (protobuf_c_grpc_server_add_service(server, &r->v1, NULL) != 0) {
+	if (protobuf_c_grpc_server_try_add_service(server, &r->v1, NULL, error) != 0) {
 		free(r);
 		return -1;
 	}
 	/* (an application may serve v1alpha itself, in place of this) */
-	if (protobuf_c_grpc_server_add_service(server, &r->v1alpha, NULL) == 0)
+	if (protobuf_c_grpc_server_try_add_service(server, &r->v1alpha, NULL, NULL) == 0)
 		server->replaceable = &r->v1alpha;
 	server->reflection = r;
 	return 0;

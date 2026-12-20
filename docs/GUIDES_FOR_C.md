@@ -614,12 +614,14 @@ main(void)
     lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&dns);
     lo.policy = protobuf_c_grpc_lb_policy_round_robin_new();
 
-    ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lo);
+    ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+    ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_try_new(&lo, &error);
     if (client == NULL) {
         /* nothing was taken: they are still ours to free */
         if (lo.resolver) lo.resolver->destroy(lo.resolver);
         if (lo.policy) lo.policy->destroy(lo.policy);
-        fprintf(stderr, "cannot make the client\n");
+        fprintf(stderr, "cannot make the client: %s\n", error.message);
+        protobuf_c_error_clear(&error);
         return 1;
     }
 

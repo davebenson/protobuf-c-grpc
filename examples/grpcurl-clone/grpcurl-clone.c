@@ -783,8 +783,6 @@ call_async(Call *c)
 	if (!o->plaintext)
 		co.secure_transport = make_tls(o);
 	a.client = protobuf_c_grpc_client_new(&co);
-	if (a.client == NULL)
-		die(1, "cannot create the client");
 	svc = protobuf_c_grpc_client_get_service(a.client, c->service);
 	if (o->max_time > 0)
 		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
@@ -905,8 +903,6 @@ call_sync(Call *c)
 	if (!o->plaintext)
 		so.secure_transport = make_tls(o);
 	client = protobuf_c_grpc_sync_client_new(&so);
-	if (client == NULL)
-		die(1, "cannot create the client");
 	svc = protobuf_c_grpc_sync_client_get_service(client, c->service);
 	if (protobuf_c_grpc_sync_caller_init(&caller, svc) != 0)
 		die(1, "cannot make a caller");
@@ -1695,7 +1691,7 @@ fetch_registry(const Opts *o, const char *host, unsigned port)
 	co.credentials = make_header_credentials(o->n_reflect_headers, o->reflect_headers);
 	co.allow_insecure_credentials = o->plaintext;
 	f.client = protobuf_c_grpc_client_new(&co);
-	if (f.client == NULL || registry == NULL)
+	if (registry == NULL)
 		die(1, "cannot create the client");
 	any_registry = registry;
 	protobuf_c_registry_reflection_fetch(registry, f.client, ms(o->max_time), fetched_done, &f);

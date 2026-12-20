@@ -385,13 +385,8 @@ main(int argc, char **argv)
 	o.io = io;
 	o.thread_safe = threaded;	/* handlers' threads may answer */
 	server = protobuf_c_grpc_server_new(&o);
-	if (server == NULL ||
-	    protobuf_c_grpc_server_add_service(server, &store.base, NULL) != 0 ||
-	    protobuf_c_grpc_server_listen(server, "127.0.0.1",
-					   (unsigned) atoi(argv[1])) != 0) {
-		fprintf(stderr, "files-server: cannot listen on %s\n", argv[1]);
-		return 1;
-	}
+	protobuf_c_grpc_server_add_service(server, &store.base, NULL);
+	protobuf_c_grpc_server_listen(server, "127.0.0.1", (unsigned) atoi(argv[1]));
 	fprintf(stderr, "files-server: serving %s on port %s%s\n", directory,
 		argv[1], threaded ? " (a thread for each download)" : "");
 	protobuf_c_grpc_poll_loop_run(loop);	/* until killed */

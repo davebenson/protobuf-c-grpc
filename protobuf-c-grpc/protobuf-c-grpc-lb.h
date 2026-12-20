@@ -196,9 +196,12 @@ typedef struct ProtobufCGrpcLbOptions {
 
 #define PROTOBUF_C_GRPC_LB_OPTIONS_INIT { sizeof(ProtobufCGrpcLbOptions) }
 
-/** A client that balances; NULL on failure (the resolver could not start, memory, a bad option). Free it with
- *  protobuf_c_grpc_client_free(). */
+/** A client that balances; free it with protobuf_c_grpc_client_free(). Stops the program if it cannot make it
+ *  (the resolver could not start, memory, a bad option). */
 ProtobufCGrpcClient *protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options);
+/** protobuf_c_grpc_lb_client_new(), but a failure is returned: NULL, with the reason in `error` (may be NULL). */
+ProtobufCGrpcClient *protobuf_c_grpc_lb_client_try_new(const ProtobufCGrpcLbOptions *options,
+						       ProtobufCError *error);
 
 /** The addresses that the client uses now, in order, as its policy has them; and each one's subchannel
  *  (NULL for a client that does not balance, or an index that is not there). */

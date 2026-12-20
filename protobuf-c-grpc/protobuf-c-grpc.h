@@ -21,6 +21,11 @@
  * ProtobufCGrpcClientOptions), which can be called from any thread, and a
  * server created with `thread_safe` (see ProtobufCGrpcServerOptions), whose
  * handlers can answer from any thread.
+ *
+ * The functions that set a program up (making servers and clients, adding
+ * services, listening) stop the program, with a message, if they fail: there is
+ * no result to check. Each has a `try_` form that returns the failure, with a
+ * ProtobufCError saying why, for programs that have something else to do then.
  */
 #ifndef PROTOBUF_C_GRPC_H
 #define PROTOBUF_C_GRPC_H

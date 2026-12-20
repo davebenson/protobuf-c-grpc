@@ -444,9 +444,9 @@ main(void)
 	so.n_observers = 1;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 	co.host = "127.0.0.1";
 	co.port = port;
 	co.io = test_loop_new_io(loop);
@@ -459,9 +459,9 @@ main(void)
 	so.io = test_loop_new_io(loop);
 	server_b = protobuf_c_grpc_server_new(&so);
 	test_assert(server_b != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server_b,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server_b, "127.0.0.1", port_b) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server_b,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server_b, "127.0.0.1", port_b, NULL) == 0);
 	co.validator_factory = fx;
 	co.observers = failed_observers;
 	co.n_observers = 1;

@@ -227,23 +227,14 @@ rpc_thread_main(void *arg)
 	so.io = r->io;
 	so.thread_safe = true;
 	r->server = protobuf_c_grpc_server_new(&so);
-	if (r->server == NULL ||
-	    protobuf_c_grpc_server_add_service(r->server, &greeter.base, NULL) != 0 ||
-	    protobuf_c_grpc_server_listen(r->server, "127.0.0.1", r->port) != 0) {
-		fprintf(stderr, "cannot listen on port %u\n", r->port);
-		rpc_thread_start_failed(r);
-		return NULL;
-	}
+	protobuf_c_grpc_server_add_service(r->server, &greeter.base, NULL);
+	protobuf_c_grpc_server_listen(r->server, "127.0.0.1", r->port);
 	co.host = "127.0.0.1";
 	co.server_name = "localhost";		/* what the certificate says */
 	co.port = r->port;
 	co.io = r->io;
 	co.thread_safe = true;
 	r->client = protobuf_c_grpc_client_new(&co);
-	if (r->client == NULL) {
-		rpc_thread_start_failed(r);
-		return NULL;
-	}
 	r->greeter = protobuf_c_grpc_client_get_service(
 		r->client, &example__greeter__svc_descriptor);
 

@@ -160,8 +160,6 @@ run(unsigned port, int n_threads)
 	o.host = "127.0.0.1";
 	o.port = port;
 	client = protobuf_c_grpc_sync_client_new(&o);
-	if (client == NULL)
-		return -1;
 	store = protobuf_c_grpc_sync_client_get_service(
 		client, &files__file_store__svc_descriptor);
 	run_ops(n_threads);

@@ -17,8 +17,6 @@ int main(int argc, char **argv)
 	co.host = "127.0.0.1";
 	co.port = argc > 1 ? atoi(argv[1]) : 50051;
 	client = protobuf_c_grpc_sync_client_new(&co);
-	if (client == NULL)
-		return 1;
 
 	service = protobuf_c_grpc_sync_client_get_service(client, &demo__echo__svc_descriptor);
 	note.text = "hello";

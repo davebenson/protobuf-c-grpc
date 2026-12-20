@@ -289,9 +289,9 @@ start_server(Run *r)
 	so.max_message_size = r->ss->max_message_size;
 	r->server = protobuf_c_grpc_server_new(&so);
 	test_assert(r->server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(r->server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(r->server, "127.0.0.1", r->port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(r->server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(r->server, "127.0.0.1", r->port, NULL) == 0);
 }
 
 static void
@@ -569,7 +569,7 @@ test_ownership(void)
 	list[1] = owned_new("same", &d);
 	so.compressors = list;
 	so.n_compressors = 2;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	test_assert(d == 0);
 	list[0]->destroy(list[0]);
 	list[1]->destroy(list[1]);
@@ -580,20 +580,20 @@ test_ownership(void)
 	so.compressors = list;
 	so.n_compressors = 1;
 	so.struct_size = 0;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL && d == 0);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL && d == 0);
 	so.struct_size = sizeof so;
 	list[0]->destroy(list[0]);
 	/* what is not a compressor: no name, "identity", a comma, no list */
 	refused[0] = &bad_name.k;
 	so.compressors = refused;
 	so.n_compressors = 1;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	refused[0] = &no_name.k;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	refused[0] = &comma.k;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	so.compressors = NULL;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	/* the static ones may be given to any number of servers */
 	refused[0] = &protobuf_c_grpc_zlib_gzip;
 	so.compressors = refused;
@@ -621,7 +621,7 @@ test_ownership(void)
 	list[0] = owned_new("same", &d);
 	list[1] = owned_new("same", &d);
 	co.io = test_loop_new_io(loop);
-	test_assert(protobuf_c_grpc_client_new(&co) == NULL && d == 0);
+	test_assert(protobuf_c_grpc_client_try_new(&co, NULL) == NULL && d == 0);
 	list[0]->destroy(list[0]);
 	list[1]->destroy(list[1]);
 	test_assert(d == 2);

@@ -386,7 +386,8 @@ lb_destroy(void *self)
 /* ---- the client ---- */
 
 ProtobufCGrpcClient *
-protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
+protobuf_c_grpc_lb_client_try_new(const ProtobufCGrpcLbOptions *options,
+				ProtobufCError *error)
 {
 	ClientProvider vt;
 	ProtobufCGrpcLbWatcher *w;
@@ -400,21 +401,32 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 
 	if (options == NULL || options->struct_size < sizeof *options || options->client == NULL ||
 	    options->resolver == NULL || options->resolver->start == NULL ||
-	    options->resolver->destroy == NULL || options->client->host == NULL)
+	    options->resolver->destroy == NULL || options->client->host == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: they need struct_size, a resolver, and client options with a host");
 		return NULL;
+	}
 	memset(&co, 0, sizeof co);
 	memcpy(&co, options->client, options->client->struct_size < sizeof co ? options->client->struct_size : sizeof co);
 	co.struct_size = sizeof co;
-	if (co.io == NULL && (co.io = protobuf_c_grpc_main_get_io()) == NULL)
+	if (co.io == NULL && (co.io = protobuf_c_grpc_main_get_io()) == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"cannot make the default I/O system");
 		return NULL;
+	}
 	resolver = options->resolver;
 	policy = options->policy != NULL ? options->policy : protobuf_c_grpc_lb_policy_pick_first_new();
-	if (policy == NULL)
+	if (policy == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	w = calloc(1, sizeof *w);
 	if (w == NULL) {
 		if (options->policy == NULL)
 			policy->destroy(policy);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	lb = LB_OF_WATCHER(w);
@@ -428,7 +440,7 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 	vt.unavailable_reason = lb_unavailable_reason;
 	vt.destroy = lb_destroy;
 	target = options->target != NULL ? options->target : resolver->target != NULL ? resolver->target : "lb:";
-	client = protobuf_c_grpc__client_new_with_provider(&co, target, &vt, &env);
+	client = protobuf_c_grpc__client_new_with_provider(&co, target, &vt, &env, error);
 	if (client == NULL) {
 		free(w);
 		if (options->policy == NULL)
@@ -445,8 +457,22 @@ protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 		if (options->policy != NULL)
 			lb->policy = NULL;
 		protobuf_c_grpc_client_free(client);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"the resolver did not start");
 		return NULL;
 	}
+	return client;
+}
+
+ProtobufCGrpcClient *
+protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
+{
+	ProtobufCError error;
+	ProtobufCGrpcClient *client =
+		protobuf_c_grpc_lb_client_try_new(options, &error);
+
+	if (client == NULL)
+		protobuf_c_grpc__fatal("lb_client_new", &error);
 	return client;
 }
 

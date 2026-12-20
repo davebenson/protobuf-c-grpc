@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "greeter.svc.pb-c.h"
@@ -272,18 +273,18 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 	/* a registry for the sans-I/O API: no options, no I/O; listening takes the default one */
 	server = protobuf_c_grpc_server_new(NULL);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_add_service(server, services[0], NULL) == -1);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", test_free_port()) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == -1);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", test_free_port(), NULL) == 0);
 	protobuf_c_grpc_server_free(server);
 
 	/* struct_size is required */
 	so.struct_size = 0;
 	so.io = io;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	so.struct_size = sizeof so;
 	co.struct_size = 0;
-	test_assert(protobuf_c_grpc_client_new(&co) == NULL);
+	test_assert(protobuf_c_grpc_client_try_new(&co, NULL) == NULL);
 	co.struct_size = sizeof co;
 
 	/* the same service twice is an error */
@@ -291,14 +292,14 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 		ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(NULL);
 
 		test_assert(s != NULL);
-		test_assert(protobuf_c_grpc_server_add_service(s, twice[0], NULL) == 0);
-		test_assert(protobuf_c_grpc_server_add_service(s, twice[1], NULL) == -1);
+		test_assert(protobuf_c_grpc_server_try_add_service(s, twice[0], NULL, NULL) == 0);
+		test_assert(protobuf_c_grpc_server_try_add_service(s, twice[1], NULL, NULL) == -1);
 		protobuf_c_grpc_server_free(s);
 	}
 
 	/* a client needs a host; without an I/O system it takes the default one */
 	co.io = io;
-	test_assert(protobuf_c_grpc_client_new(&co) == NULL);	/* no host */
+	test_assert(protobuf_c_grpc_client_try_new(&co, NULL) == NULL);	/* no host */
 	co.host = "localhost";
 	co.io = NULL;
 	{
@@ -315,8 +316,8 @@ check_option_handling(TestLoop *l, ProtobufCAsyncSvc *const *services)
 	so.struct_size = offsetof(ProtobufCGrpcServerOptions, max_message_size);
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);			/* it now owns io */
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
 	protobuf_c_grpc_server_free(server);
 	/* let the shutdown complete: it frees the I/O system */
 	test_loop_run(l);
@@ -382,9 +383,9 @@ run(int mode)
 	}
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
@@ -423,9 +424,70 @@ run(int mode)
 	test_assert(rv == 0);
 }
 
+/* The setup functions: try_ returns the failure and says why; the others
+ * print it and exit. */
+static void
+test_setup_errors(void)
+{
+	Example__Greeter__AsyncSvc svc;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
+	ProtobufCGrpcServer *other = protobuf_c_grpc_server_new(NULL);
+	unsigned port = test_free_port();
+	char text[256] = "";
+	ssize_t n;
+	pid_t pid;
+	int fd[2], status;
+
+	example__greeter__async_svc_init(&svc, NULL);
+	protobuf_c_grpc_server_add_service(server, &svc.base, NULL);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &svc.base,
+							    NULL, &error) == -1);
+	test_assert(error.code == PROTOBUF_C_ERROR_ALREADY_EXISTS &&
+		    strstr(error.message, "example.Greeter") != NULL);
+	protobuf_c_error_clear(&error);
+
+	test_assert(protobuf_c_grpc_client_try_new(&co, &error) == NULL);
+	test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT &&
+		    strcmp(error.message, "no host") == 0);
+	protobuf_c_error_clear(&error);
+
+	protobuf_c_grpc_server_listen(server, "127.0.0.1", port);
+	test_assert(protobuf_c_grpc_server_try_listen(other, "127.0.0.1", port,
+						       &error) == -1);
+	test_assert(error.code == PROTOBUF_C_ERROR_UNAVAILABLE &&
+		    strstr(error.message, "cannot listen on 127.0.0.1:") != NULL);
+	protobuf_c_error_clear(&error);
+	/* the error may be left out */
+	test_assert(protobuf_c_grpc_server_try_listen(other, "127.0.0.1", port,
+						       NULL) == -1);
+
+	test_assert(pipe(fd) == 0);
+	fflush(NULL);
+	pid = fork();
+	test_assert(pid >= 0);
+	if (pid == 0) {
+		dup2(fd[1], 2);
+		protobuf_c_grpc_server_listen(other, "127.0.0.1", port);
+		_exit(0);	/* not reached */
+	}
+	close(fd[1]);
+	n = read(fd[0], text, sizeof text - 1);
+	close(fd[0]);
+	test_assert(waitpid(pid, &status, 0) == pid);
+	test_assert(WIFEXITED(status) && WEXITSTATUS(status) == 1);
+	test_assert(n > 0 && strstr(text,
+		"protobuf-c-grpc: server_listen: cannot listen on 127.0.0.1:") != NULL);
+
+	protobuf_c_grpc_server_free(server);
+	protobuf_c_grpc_server_free(other);
+}
+
 int
 main(void)
 {
+	test_setup_errors();
 	run(0);
 	printf("endpoints[%s/%s]: plaintext ok\n", test_backend_name(), test_tls_name());
 	run(1);

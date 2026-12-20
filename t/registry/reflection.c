@@ -133,9 +133,9 @@ test(int with_reflection)
 	so.reflection = with_reflection != 0;
 	st.server = protobuf_c_grpc_server_new(&so);
 	test_assert(st.server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(st.server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(st.server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(st.server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(st.server, "127.0.0.1", port, NULL) == 0);
 	co.host = "127.0.0.1";
 	co.port = port;
 	co.io = test_loop_new_io(st.loop);

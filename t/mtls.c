@@ -262,10 +262,10 @@ main(void)
 		so.observers = server_observers;
 		servers[i] = protobuf_c_grpc_server_new(&so);
 		test_assert(servers[i] != NULL);
-		test_assert(protobuf_c_grpc_server_add_service(servers[i],
-				services[0], NULL) == 0);
-		test_assert(protobuf_c_grpc_server_listen(servers[i], "127.0.0.1",
-						      ports[i]) == 0);
+		test_assert(protobuf_c_grpc_server_try_add_service(servers[i],
+				services[0], NULL, NULL) == 0);
+		test_assert(protobuf_c_grpc_server_try_listen(servers[i], "127.0.0.1",
+						      ports[i], NULL) == 0);
 	}
 
 	for (i = 0; i < N_CASES; i++) {

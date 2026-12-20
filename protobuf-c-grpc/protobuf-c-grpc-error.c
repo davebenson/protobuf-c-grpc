@@ -29,6 +29,7 @@
 
 /* ProtobufCError: see protobuf-c-grpc-error.h. */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -342,4 +343,36 @@ protobuf_c_grpc__error_add_failure(ProtobufCError *error,
 	if (f->has_tls)
 		protobuf_c_error_add_detail(error, &protobuf_c_grpc_tls_failure_key,
 					    (void *) &f->tls);
+}
+
+void
+protobuf_c_grpc__error_set(ProtobufCError *error, ProtobufCErrorCode code,
+			    const char *format, ...)
+{
+	char text[512];
+	va_list args;
+	char *message;
+
+	if (error == NULL)
+		return;
+	va_start(args, format);
+	vsnprintf(text, sizeof text, format, args);
+	va_end(args);
+	protobuf_c_error_init(error);
+	error->code = code;
+	message = strdup(text);
+	if (message != NULL) {
+		error->message = message;
+		error->flags = PROTOBUF_C_ERROR_FLAG_MESSAGE_OWNED;
+	} else {
+		error->message = "out of memory";
+	}
+}
+
+void
+protobuf_c_grpc__fatal(const char *what, ProtobufCError *error)
+{
+	fprintf(stderr, "protobuf-c-grpc: %s: %s\n", what,
+		error->message != NULL ? error->message : "failed");
+	exit(1);
 }

@@ -314,26 +314,17 @@ config_server_main_run(void)
 		so.n_observers = log != NULL ? 1 : 0;
 	}
 	server = protobuf_c_grpc_server_new(&so);
-	if (server == NULL) {
-		fprintf(stderr, "%s: cannot make the server\n", prog);
-		goto done;
-	}
 	for (i = 0; i < n_services; i++)
-		if (protobuf_c_grpc_server_add_service(server, services[i], NULL) != 0) {
-			fprintf(stderr, "%s: cannot serve %s\n", prog,
-				services[i]->descriptor->name);
-			goto done;
-		}
+		protobuf_c_grpc_server_add_service(server, services[i], NULL);
 	for (i = 0; i < g.n_listen; i++) {
 		char *host;
 		unsigned port;
 
-		if (parse_address(g.listen[i], &host, &port) != 0 ||
-		    protobuf_c_grpc_server_listen(server, host, port) != 0) {
-			fprintf(stderr, "%s: cannot listen on %s\n", prog, g.listen[i]);
-			free(host);
+		if (parse_address(g.listen[i], &host, &port) != 0) {
+			fprintf(stderr, "%s: bad address %s\n", prog, g.listen[i]);
 			goto done;
 		}
+		protobuf_c_grpc_server_listen(server, host, port);
 		free(host);
 		fprintf(stderr, "%s: listening on %s\n", prog, g.listen[i]);
 	}

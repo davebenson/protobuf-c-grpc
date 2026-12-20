@@ -493,9 +493,9 @@ main(void)
 	so.auth = server_auth;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 
 	for (i = 0; i < N_CASES; i++) {
 		Case *cs = &cases[i];
@@ -557,7 +557,7 @@ main(void)
 		co.port = port;
 		co.io = io;
 		co.credentials = &cases[6].creds.base;
-		test_assert(protobuf_c_grpc_client_new(&co) == NULL);
+		test_assert(protobuf_c_grpc_client_try_new(&co, NULL) == NULL);
 		io->ref(io);		/* nothing was taken: claim and drop it */
 		io->destroy(io);
 	}

@@ -156,8 +156,6 @@ main(int argc, char **argv)
 		o.on_call_done = on_done;
 		o.user_data = &conns[i];
 		conns[i].client = protobuf_c_grpc_client_new(&o);
-		if (conns[i].client == NULL)
-			return 1;
 		conns[i].service = protobuf_c_grpc_client_get_service(
 			conns[i].client, &stress__stress__svc_descriptor);
 		call(&conns[i]);

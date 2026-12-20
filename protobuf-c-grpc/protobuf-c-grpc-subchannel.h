@@ -142,7 +142,8 @@ typedef struct ClientProvider {
 ProtobufCGrpcClient *protobuf_c_grpc__client_new_with_provider(const ProtobufCGrpcClientOptions *options,
 							       const char *target,
 							       const ClientProvider *provider,
-							       SubchannelEnv **env);
+							       SubchannelEnv **env,
+							       ProtobufCError *error);
 
 /* The provider of a client (to tell which kind it is, and to reach its `self`). */
 const ClientProvider *protobuf_c_grpc__client_provider(const ProtobufCGrpcClient *client);

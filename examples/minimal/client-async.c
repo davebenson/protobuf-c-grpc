@@ -33,8 +33,6 @@ int main(int argc, char **argv)
 	co.host = "127.0.0.1";
 	co.port = argc > 1 ? atoi(argv[1]) : 50051;
 	client = protobuf_c_grpc_client_new(&co);
-	if (client == NULL)
-		return 1;
 
 	protobuf_c_grpc_main_add_periodic(1000, send_note,
 		protobuf_c_grpc_client_get_service(client, &demo__echo__svc_descriptor));

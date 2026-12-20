@@ -89,13 +89,8 @@ main(int argc, char **argv)
 	po.loop = loop;
 	o.io = protobuf_c_grpc_io_system_new_epoll(&po);
 	server = protobuf_c_grpc_server_new(&o);
-	if (server == NULL ||
-	    protobuf_c_grpc_server_add_service(server, &service.base, NULL) != 0 ||
-	    protobuf_c_grpc_server_listen(server, "127.0.0.1",
-					   (unsigned) atoi(argv[1])) != 0) {
-		fprintf(stderr, "cannot listen\n");
-		return 1;
-	}
+	protobuf_c_grpc_server_add_service(server, &service.base, NULL);
+	protobuf_c_grpc_server_listen(server, "127.0.0.1", (unsigned) atoi(argv[1]));
 	protobuf_c_grpc_epoll_loop_run(loop);
 	return 0;
 }

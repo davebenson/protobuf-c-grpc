@@ -574,17 +574,17 @@ main(void)
 	so.http1 = true;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 
 	/* the second: the same service under a path of its own */
 	so.io = test_loop_new_io(loop);
 	server2 = protobuf_c_grpc_server_new(&so);
 	test_assert(server2 != NULL);
 	svo.path = "/api/v1/greeter";
-	test_assert(protobuf_c_grpc_server_add_service(server2, &greeter.base, &svo) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server2, "127.0.0.1", port2) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server2, &greeter.base, &svo, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server2, "127.0.0.1", port2, NULL) == 0);
 
 	/* a gRPC client on the first one's port: it is still HTTP/2 there */
 	co.host = "127.0.0.1";

@@ -165,7 +165,7 @@ static void client_subchannel_changed(void *arg);
 
 static ProtobufCGrpcClient *
 client_create(const ProtobufCGrpcClientOptions *options, const char *target, const ClientProvider *provider,
-	      SubchannelEnv **env_out)
+	      SubchannelEnv **env_out, ProtobufCError *error)
 {
 	ProtobufCGrpcClientOptions o;
 	ProtobufCGrpcClient *c;
@@ -174,27 +174,53 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 	uint64_t backoff_initial_ms, backoff_max_ms, connect_timeout_ms;
 
 	if (options == NULL ||
-	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
+	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
-	if (o.host == NULL)
+	}
+	if (o.host == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"no host");
 		return NULL;
-	if (o.io == NULL && (o.io = protobuf_c_grpc_main_get_io()) == NULL)
+	}
+	if (o.io == NULL && (o.io = protobuf_c_grpc_main_get_io()) == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"cannot make the default I/O system");
 		return NULL;
-	if (o.thread_safe && o.io->post == NULL)
+	}
+	if (o.thread_safe && o.io->post == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"thread_safe needs an I/O system with post()");
 		return NULL;
-	if (protobuf_c_grpc__compressors_check(o.n_compressors, o.compressors) != 0)
+	}
+	if (protobuf_c_grpc__compressors_check(o.n_compressors, o.compressors) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad compressor list: each needs a name of its own, compress and decompress");
 		return NULL;
+	}
 	/* credentials would travel in the clear */
-	if (o.credentials != NULL && o.credentials->get == NULL)
+	if (o.credentials != NULL && o.credentials->get == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the credentials have no get function");
 		return NULL;
+	}
 	if (o.credentials != NULL && o.secure_transport == NULL &&
-	    !o.allow_insecure_credentials)
+	    !o.allow_insecure_credentials) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
+			"credentials would be sent without TLS: give secure_transport, or set allow_insecure_credentials");
 		return NULL;
+	}
 	c = calloc(1, sizeof(*c));
-	if (c == NULL)
+	if (c == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (o.thread_safe && pthread_mutex_init(&c->mu, NULL) != 0) {
 		free(c);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	c->thread_safe = o.thread_safe != 0;
@@ -215,6 +241,8 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);
 		free(c);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"an observer was refused");
 		return NULL;
 	}
 	c->obs.get_tracer = o.get_optional_tracer;
@@ -266,6 +294,8 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);
 		free(c);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	c->options.struct_size = sizeof c->options;
@@ -337,9 +367,22 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 }
 
 ProtobufCGrpcClient *
+protobuf_c_grpc_client_try_new(const ProtobufCGrpcClientOptions *options,
+				ProtobufCError *error)
+{
+	return client_create(options, NULL, NULL, NULL, error);
+}
+
+ProtobufCGrpcClient *
 protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 {
-	return client_create(options, NULL, NULL, NULL);
+	ProtobufCError error;
+	ProtobufCGrpcClient *client =
+		protobuf_c_grpc_client_try_new(options, &error);
+
+	if (client == NULL)
+		protobuf_c_grpc__fatal("client_new", &error);
+	return client;
 }
 
 const ClientProvider *
@@ -350,12 +393,16 @@ protobuf_c_grpc__client_provider(const ProtobufCGrpcClient *client)
 
 ProtobufCGrpcClient *
 protobuf_c_grpc__client_new_with_provider(const ProtobufCGrpcClientOptions *options, const char *target,
-					  const ClientProvider *provider, SubchannelEnv **env)
+					  const ClientProvider *provider, SubchannelEnv **env,
+					  ProtobufCError *error)
 {
 	if (provider == NULL || provider->acquire == NULL || provider->flush == NULL ||
-	    provider->shutdown == NULL || provider->busy == NULL || provider->last_failure == NULL)
+	    provider->shutdown == NULL || provider->busy == NULL || provider->last_failure == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the connection provider is incomplete");
 		return NULL;
-	return client_create(options, target, provider, env);
+	}
+	return client_create(options, target, provider, env, error);
 }
 
 /* the hook of the loop is made when first needed (by the first connection attempt) */
@@ -455,20 +502,29 @@ protobuf_c_grpc__client_acquire_conn(ProtobufCGrpcClient *c)
 }
 
 ProtobufCAsyncSvc *
-protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
-				    const ProtobufCSvcDescriptor *descriptor)
+protobuf_c_grpc_client_try_get_service(ProtobufCGrpcClient *c,
+				    const ProtobufCSvcDescriptor *descriptor,
+				ProtobufCError *error)
 {
 	ProtobufCAsyncSvc *svc;
 	ProtobufCAsyncSvc **h;
 
-	if (c->shutting_down)
+	if (c->shutting_down) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
+			"the client is being freed");
 		return NULL;
+	}
 	svc = protobuf_c_grpc__client_service_new(c, descriptor,
 						   c->options.default_timeout_ms);
-	if (svc == NULL)
+	if (svc == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (protobuf_c_grpc__obs_service_added(&c->obs, descriptor) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	{
@@ -476,6 +532,8 @@ protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
 
 		if (protobuf_c_grpc__validators_new(c->vfactory, false, descriptor, &mv) != 0) {
 			protobuf_c_grpc__client_service_free(svc);
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+				"cannot make the validators of the service");
 			return NULL;
 		}
 		protobuf_c_grpc__client_service_set_validators(svc, mv);
@@ -483,11 +541,26 @@ protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
 	h = realloc(c->handles, (c->n_handles + 1) * sizeof(*h));
 	if (h == NULL) {
 		protobuf_c_grpc__client_service_free(svc);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	c->handles = h;
 	h[c->n_handles++] = svc;
 	return svc;
+}
+
+ProtobufCAsyncSvc *
+protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *client,
+				    const ProtobufCSvcDescriptor *descriptor)
+{
+	ProtobufCError error;
+	ProtobufCAsyncSvc *service =
+		protobuf_c_grpc_client_try_get_service(client, descriptor, &error);
+
+	if (service == NULL)
+		protobuf_c_grpc__fatal("client_get_service", &error);
+	return service;
 }
 
 void

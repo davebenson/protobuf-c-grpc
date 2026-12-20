@@ -331,9 +331,9 @@ main(void)
 	so.auth = &seq_auth;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 
 	/* a system that cannot post cannot serve a thread safe client */
 	{
@@ -346,7 +346,7 @@ main(void)
 		bad.port = port;
 		bad.io = &fake;
 		bad.thread_safe = true;
-		test_assert(protobuf_c_grpc_client_new(&bad) == NULL);
+		test_assert(protobuf_c_grpc_client_try_new(&bad, NULL) == NULL);
 		real->ref(real);	/* claim the creation reference, then drop it */
 		real->destroy(real);
 	}

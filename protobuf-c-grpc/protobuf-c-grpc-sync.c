@@ -271,16 +271,25 @@ static void caller_invoke(ProtobufCSyncSvc *service,
 			  const ProtobufCSyncInvokeData *data);
 
 ProtobufCGrpcSyncClient *
-protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
+protobuf_c_grpc_sync_client_try_new(const ProtobufCGrpcSyncClientOptions *options,
+				ProtobufCError *error)
 {
 	ProtobufCGrpcSyncClientOptions so;
 	ProtobufCGrpcClientOptions o;
 	ProtobufCGrpc__Waiter *w = shared_waiter();
 	ProtobufCGrpcSyncClient *s;
 
-	if (w == NULL || options == NULL ||
-	    PROTOBUF_C_GRPC__COPY_OPTIONS(&so, options) != 0)
+	if (w == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"cannot make the I/O system of the sync clients");
 		return NULL;
+	}
+	if (options == NULL ||
+	    PROTOBUF_C_GRPC__COPY_OPTIONS(&so, options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
+		return NULL;
+	}
 	memset(&o, 0, sizeof o);
 	o.struct_size = sizeof o;
 	o.host = so.host;
@@ -311,10 +320,13 @@ protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
 	o.io = w->io;
 	o.thread_safe = true;
 	s = calloc(1, sizeof(*s));
-	if (s == NULL)
+	if (s == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	waiter_enter(w);	/* taking a reference to the system is for the loop thread */
-	s->client = protobuf_c_grpc_client_new(&o);
+	s->client = protobuf_c_grpc_client_try_new(&o, error);
 	if (s->client != NULL) {
 		protobuf_c_grpc__client_set_sync(s->client);
 		protobuf_c_grpc__client_set_max_pending(
@@ -326,6 +338,18 @@ protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
 		return NULL;
 	}
 	return s;
+}
+
+ProtobufCGrpcSyncClient *
+protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
+{
+	ProtobufCError error;
+	ProtobufCGrpcSyncClient *client =
+		protobuf_c_grpc_sync_client_try_new(options, &error);
+
+	if (client == NULL)
+		protobuf_c_grpc__fatal("sync_client_new", &error);
+	return client;
 }
 
 static void
@@ -343,22 +367,26 @@ face_destroy(ProtobufCSyncSvc *service)
 }
 
 ProtobufCSyncSvc *
-protobuf_c_grpc_sync_client_get_service(
+protobuf_c_grpc_sync_client_try_get_service(
 	ProtobufCGrpcSyncClient *s,
-	const ProtobufCSvcDescriptor *descriptor)
+	const ProtobufCSvcDescriptor *descriptor,
+				ProtobufCError *error)
 {
 	ProtobufCGrpc__Waiter *w = &shared;
 	SyncFace *face;
 
-	if (s == NULL || descriptor == NULL)
+	if (s == NULL || descriptor == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"no client, or no descriptor");
 		return NULL;
+	}
 	waiter_enter(w);
 	for (face = s->faces; face != NULL; face = face->next)
 		if (face->base.descriptor == descriptor)
 			break;
 	if (face == NULL) {
-		ProtobufCAsyncSvc *handle = protobuf_c_grpc_client_get_service(
-			s->client, descriptor);
+		ProtobufCAsyncSvc *handle = protobuf_c_grpc_client_try_get_service(
+			s->client, descriptor, error);
 
 		face = handle != NULL ? calloc(1, sizeof(*face)) : NULL;
 		if (face != NULL) {
@@ -369,10 +397,27 @@ protobuf_c_grpc_sync_client_get_service(
 			face->handle = handle;
 			face->next = s->faces;
 			s->faces = face;
+		} else if (handle != NULL) {
+			protobuf_c_grpc__error_set(error,
+				PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		}
 	}
 	waiter_leave(w);
 	return face != NULL ? &face->base : NULL;
+}
+
+ProtobufCSyncSvc *
+protobuf_c_grpc_sync_client_get_service(
+	ProtobufCGrpcSyncClient *client,
+	const ProtobufCSvcDescriptor *descriptor)
+{
+	ProtobufCError error;
+	ProtobufCSyncSvc *service =
+		protobuf_c_grpc_sync_client_try_get_service(client, descriptor, &error);
+
+	if (service == NULL)
+		protobuf_c_grpc__fatal("sync_client_get_service", &error);
+	return service;
 }
 
 void

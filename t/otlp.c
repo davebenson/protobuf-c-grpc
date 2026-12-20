@@ -416,9 +416,9 @@ main(void)
 	so.io = test_loop_new_io(loop);
 	coll_server = protobuf_c_grpc_server_new(&so);
 	test_assert(coll_server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(coll_server,
-			coll_services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(coll_server, "127.0.0.1", coll_port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(coll_server,
+			coll_services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(coll_server, "127.0.0.1", coll_port, NULL) == 0);
 
 	/* the application: its server and client count into the registry */
 	so = (ProtobufCGrpcServerOptions) PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
@@ -429,9 +429,9 @@ main(void)
 	so.n_observers = 1;
 	app_server = protobuf_c_grpc_server_new(&so);
 	test_assert(app_server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(app_server,
-			app_services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(app_server, "127.0.0.1", app_port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(app_server,
+			app_services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(app_server, "127.0.0.1", app_port, NULL) == 0);
 	co.host = "127.0.0.1";
 	co.port = app_port;
 	co.io = test_loop_new_io(loop);

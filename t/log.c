@@ -439,9 +439,9 @@ tick(void *unused)
 			so.n_observers = 1;
 			server2 = protobuf_c_grpc_server_new(&so);
 			test_assert(server2 != NULL);
-			test_assert(protobuf_c_grpc_server_add_service(server2,
-					services[0], NULL) == 0);
-			test_assert(protobuf_c_grpc_server_listen(server2, "127.0.0.1", port2) == 0);
+			test_assert(protobuf_c_grpc_server_try_add_service(server2,
+					services[0], NULL, NULL) == 0);
+			test_assert(protobuf_c_grpc_server_try_listen(server2, "127.0.0.1", port2, NULL) == 0);
 			co.host = "127.0.0.1";
 			co.port = port2;
 			co.io = test_loop_new_io(loop);
@@ -566,7 +566,7 @@ test_limits_and_format(void)
 		many[i] = &recorder;
 	so.observers = many;
 	so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS + 1;
-	test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+	test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 	so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS;		/* statistics are opt-in: all eight are ours */
 	{
 		ProtobufCGrpcServer *s = protobuf_c_grpc_server_new(&so);
@@ -588,7 +588,7 @@ test_limits_and_format(void)
 		many[PROTOBUF_C_GRPC_MAX_OBSERVERS] = st_obs;
 		so.observers = many;
 		so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS + 1;
-		test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+		test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 		many[PROTOBUF_C_GRPC_MAX_OBSERVERS - 1] = st_obs;
 		so.n_observers = PROTOBUF_C_GRPC_MAX_OBSERVERS;
 		s = protobuf_c_grpc_server_new(&so);
@@ -599,7 +599,7 @@ test_limits_and_format(void)
 		protobuf_c_grpc_server_free(s);
 		/* one that was made for clients is refused by a server */
 		many[PROTOBUF_C_GRPC_MAX_OBSERVERS - 1] = cl_obs;
-		test_assert(protobuf_c_grpc_server_new(&so) == NULL);
+		test_assert(protobuf_c_grpc_server_try_new(&so, NULL) == NULL);
 		/* and the observer is good for what is left, after its server is gone */
 		st = protobuf_c_grpc_stats_observer_get_stats(st_obs);
 		test_assert(st != NULL);
@@ -718,9 +718,9 @@ main(void)
 	so.n_observers = 6;
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 	client_obs[0] = &recorder;
 	co.host = "127.0.0.1";
 	co.port = port;

@@ -179,12 +179,18 @@ typedef struct ProtobufCGrpcClientOptions {
 	{ sizeof(ProtobufCGrpcClientOptions) }
 
 /**
- * Create a client; no connection is made until the first call. Returns NULL
- * on failure, and then nothing has been taken. On success the client takes
+ * Create a client; no connection is made until the first call. Stops the
+ * program if it cannot (bad options; a server that is not there is found by the
+ * calls, not here). The client takes
  * its own references to `io` and `secure_transport`.
  */
 ProtobufCGrpcClient *protobuf_c_grpc_client_new(
 	const ProtobufCGrpcClientOptions *options);
+/** protobuf_c_grpc_client_new(), but a failure is returned: NULL, with the
+ *  reason in `error` (which holds nothing before, and may be NULL; release it
+ *  with protobuf_c_error_clear()). Nothing has been taken then. */
+ProtobufCGrpcClient *protobuf_c_grpc_client_try_new(
+	const ProtobufCGrpcClientOptions *options, ProtobufCError *error);
 
 /**
  * A ProtobufCAsyncSvc for `descriptor` that talks to the server through this
@@ -215,6 +221,12 @@ ProtobufCGrpcClient *protobuf_c_grpc_client_new(
 ProtobufCAsyncSvc *protobuf_c_grpc_client_get_service(
 	ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *descriptor);
+/** protobuf_c_grpc_client_get_service(), which stops the program if it cannot
+ *  give a handle, but returning NULL, with the reason in `error` (may be
+ *  NULL). */
+ProtobufCAsyncSvc *protobuf_c_grpc_client_try_get_service(
+	ProtobufCGrpcClient *client,
+	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
 
 /**
  * Set the timeout for calls made through this client service handle from now

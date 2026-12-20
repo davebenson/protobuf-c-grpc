@@ -106,9 +106,9 @@ start_server(void)
 	so.server_header = "client-test";	/* only the library reads it back, see the smoke tests */
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(server, "127.0.0.1", port) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 }
 
 /* what the last failed call said about the connection that failed it */
@@ -527,9 +527,9 @@ test_unix_socket(void)
 	so.io = test_loop_new_io(u.loop);
 	u.server = protobuf_c_grpc_server_new(&so);
 	test_assert(u.server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(u.server,
-			services[0], NULL) == 0);
-	test_assert(protobuf_c_grpc_server_listen(u.server, host, 0) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(u.server,
+			services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(u.server, host, 0, NULL) == 0);
 
 	co.host = host;
 	co.io = test_loop_new_io(u.loop);

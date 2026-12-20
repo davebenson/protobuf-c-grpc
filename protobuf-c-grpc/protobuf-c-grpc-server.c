@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -547,32 +548,50 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 }
 
 ProtobufCGrpcServer *
-protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
+protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
+				ProtobufCError *error)
 {
 	ProtobufCGrpcServerOptions o;
 	ProtobufCGrpcServer *server;
 
 	memset(&o, 0, sizeof o);
 	if (options != NULL &&
-	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0)
+	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: struct_size is not set");
 		return NULL;
+	}
 	/* TLS and thread safety are set up with the I/O system, so it is needed now;
 	 * otherwise the default is taken only by listen(), as a server may be fed
 	 * its bytes by the program and have none */
 	if (o.io == NULL && (o.secure_transport != NULL || o.thread_safe)) {
 		o.io = protobuf_c_grpc_main_get_io();
-		if (o.io == NULL)
+		if (o.io == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+				"cannot make the default I/O system");
 			return NULL;
+		}
 	}
-	if (o.thread_safe && o.io->post == NULL)
+	if (o.thread_safe && o.io->post == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"thread_safe needs an I/O system with post()");
 		return NULL;
-	if (protobuf_c_grpc__compressors_check(o.n_compressors, o.compressors) != 0)
+	}
+	if (protobuf_c_grpc__compressors_check(o.n_compressors, o.compressors) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad compressor list: each needs a name of its own, compress and decompress");
 		return NULL;
+	}
 	server = calloc(1, sizeof(*server));
-	if (server == NULL)
+	if (server == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (protobuf_c_grpc__obs_init(&server->obs, true, o.n_observers, o.observers, NULL) != 0) {
 		free(server);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"an observer was refused");
 		return NULL;
 	}
 	server->obs.get_tracer = o.get_optional_tracer;
@@ -583,7 +602,7 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	server->page = o.page;
 	server->page_data = o.page_data;
 	if (o.reflection &&
-	    protobuf_c_grpc__server_add_reflection(server) != 0) {
+	    protobuf_c_grpc__server_add_reflection(server, error) != 0) {
 		protobuf_c_grpc__server_free_registry(server);
 		free(server);
 		return NULL;
@@ -591,6 +610,15 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	if (o.auth != NULL) {
 		if (server_setup_auth(server, o.auth) != 0) {
 			size_t k;
+
+			if (o.auth->check == NULL)
+				protobuf_c_grpc__error_set(error,
+					PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+					"the authenticator has no check function");
+			else
+				protobuf_c_grpc__error_set(error,
+					PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+					"out of memory");
 
 			for (k = 0; k < server->n_auth_names; k++)
 				free(server->auth_names[k]);
@@ -611,6 +639,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 			free(server->auth_names);
 			protobuf_c_grpc__server_free_registry(server);
 			free(server);
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+				"out of memory");
 			return NULL;
 		}
 		server->conn_options.server_header = server->server_header;
@@ -625,6 +655,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 			free(server->auth_names);
 			protobuf_c_grpc__server_free_registry(server);
 			free(server);
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+				"out of memory");
 			return NULL;
 		}
 		memcpy(server->compressors, o.compressors,
@@ -658,6 +690,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 			protobuf_c_grpc__server_release_auth(server);
 			protobuf_c_grpc__server_free_registry(server);
 			free(server);
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+				"the I/O system cannot add an iteration hook");
 			return NULL;
 		}
 		if (o.thread_safe) {
@@ -667,6 +701,8 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 				protobuf_c_grpc__server_release_auth(server);
 				protobuf_c_grpc__server_free_registry(server);
 				free(server);
+				protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+					"out of memory");
 				return NULL;
 			}
 			server->shared->refs = 1;	/* the server's */
@@ -689,35 +725,77 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	return server;
 }
 
+ProtobufCGrpcServer *
+protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
+{
+	ProtobufCError error;
+	ProtobufCGrpcServer *server =
+		protobuf_c_grpc_server_try_new(options, &error);
+
+	if (server == NULL)
+		protobuf_c_grpc__fatal("server_new", &error);
+	return server;
+}
+
 int
-protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
-			       unsigned port)
+protobuf_c_grpc_server_try_listen(ProtobufCGrpcServer *server, const char *host,
+			       unsigned port,
+				ProtobufCError *error)
 {
 	void **l;
 	void *listener = NULL;
 
-	if (server->shutting_down)
+	if (server->shutting_down) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
+			"the server is shutting down");
 		return -1;
+	}
 	if (server->io == NULL) {
 		ProtobufCGrpcIoSystem *io = protobuf_c_grpc_main_get_io();
 
-		if (io == NULL)
+		if (io == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+				"cannot make the default I/O system");
 			return -1;
+		}
 		server->hook = io->add_iteration_hook(io, server_iteration_hook, server);
-		if (server->hook == NULL)
+		if (server->hook == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+				"the I/O system cannot add an iteration hook");
 			return -1;
+		}
 		server->io = io;
 		io->ref(io);
 	}
 	l = realloc(server->listeners, (server->n_listeners + 1) * sizeof(*l));
-	if (l == NULL)
+	if (l == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return -1;
+	}
 	server->listeners = l;
+	errno = 0;
 	if (server->io->listen(server->io, host, port, server_accepted, server,
-			       &listener) != 0)
+			       &listener) != 0) {
+		int e = errno;
+
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"cannot listen on %s:%u%s%s", host, port,
+			e != 0 ? ": " : "", e != 0 ? strerror(e) : "");
 		return -1;
+	}
 	l[server->n_listeners++] = listener;
 	return 0;
+}
+
+void
+protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
+			       unsigned port)
+{
+	ProtobufCError error;
+
+	if (protobuf_c_grpc_server_try_listen(server, host, port, &error) != 0)
+		protobuf_c_grpc__fatal("server_listen", &error);
 }
 
 void

@@ -643,8 +643,6 @@ main(int argc, char **argv)
 		o.credentials = &login->base;
 	}
 	client = protobuf_c_grpc_client_new(&o);
-	if (client == NULL)
-		return 1;
 	auth_svc = protobuf_c_grpc_client_get_service(
 		client, &etcdserverpb__auth__svc_descriptor);
 	if (login != NULL)

@@ -92,10 +92,14 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 #define PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT \
 	{ sizeof(ProtobufCGrpcSyncClientOptions) }
 
-/** Create a client; no connection is made until the first call. Returns NULL on
- *  failure, and then nothing has been taken. */
+/** Create a client; no connection is made until the first call. Stops the
+ *  program if it cannot. */
 ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_new(
 	const ProtobufCGrpcSyncClientOptions *options);
+/** protobuf_c_grpc_sync_client_new(), but a failure is returned: NULL, with the
+ *  reason in `error` (may be NULL). Nothing has been taken then. */
+ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_try_new(
+	const ProtobufCGrpcSyncClientOptions *options, ProtobufCError *error);
 
 /**
  * A ProtobufCSyncSvc for `descriptor` that talks to the server through this
@@ -138,6 +142,12 @@ ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_new(
 ProtobufCSyncSvc *protobuf_c_grpc_sync_client_get_service(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor);
+/** protobuf_c_grpc_sync_client_get_service(), which stops the program if it
+ *  cannot give a handle, but returning NULL, with the reason in `error` (may be
+ *  NULL). */
+ProtobufCSyncSvc *protobuf_c_grpc_sync_client_try_get_service(
+	ProtobufCGrpcSyncClient *client,
+	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
 
 /** Free the client, closing its connection, and its handles. No other thread
  *  may be in a call of this client, or start one, from the moment this is

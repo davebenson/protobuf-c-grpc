@@ -799,8 +799,8 @@ main(void)
 	copts.on_call_done = on_done;
 	sopts.on_call_done = on_server_done;
 	test_assert(server != NULL);
-	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base, NULL) == 0);
-	test_assert(protobuf_c_grpc_server_add_service(server, &impl.base, NULL) == -1);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &impl.base, NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &impl.base, NULL, NULL) == -1);
 	{
 		/* paths: what a service's methods are under */
 		ProtobufCGrpcServer *reg = protobuf_c_grpc_server_new(NULL);
@@ -811,12 +811,12 @@ main(void)
 		test_assert(reg != NULL);
 		for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
 			so.path = bad[k];
-			test_assert(protobuf_c_grpc_server_add_service(reg, &impl.base, &so) == -1);
+			test_assert(protobuf_c_grpc_server_try_add_service(reg, &impl.base, &so, NULL) == -1);
 		}
 		so.path = "/api/v1/counter";
-		test_assert(protobuf_c_grpc_server_add_service(reg, &impl.base, &so) == 0);
+		test_assert(protobuf_c_grpc_server_try_add_service(reg, &impl.base, &so, NULL) == 0);
 		so.path = "/other";
-		test_assert(protobuf_c_grpc_server_add_service(reg, &impl.base, &so) == -1);	/* the name is taken */
+		test_assert(protobuf_c_grpc_server_try_add_service(reg, &impl.base, &so, NULL) == -1);	/* the name is taken */
 		protobuf_c_grpc_server_free(reg);
 	}
 

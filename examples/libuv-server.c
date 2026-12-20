@@ -318,12 +318,8 @@ main(int argc, char **argv)
 	}
 
 	server = protobuf_c_grpc_server_new(&opts);
-	if (server == NULL ||
-	    protobuf_c_grpc_server_add_service(server, &greeter.base, NULL) != 0 ||
-	    protobuf_c_grpc_server_listen(server, listen_host, (unsigned) port) != 0) {
-		fprintf(stderr, "cannot listen on port %d\n", port);
-		return 1;
-	}
+	protobuf_c_grpc_server_add_service(server, &greeter.base, NULL);
+	protobuf_c_grpc_server_listen(server, listen_host, (unsigned) port);
 	if (port == 0)
 		fprintf(stderr, "server: listening on %s%s\n", listen_host, argc > 3 ? " (TLS)" : "");
 	else

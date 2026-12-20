@@ -70,12 +70,17 @@ typedef bool (*ProtobufCGrpcPageFunc)(void *page_data, const char *path,
 /**
  * Create a server from `options` (which may be NULL for the default
  * settings). It has no services: give it each with
- * protobuf_c_grpc_server_add_service(). Returns NULL on failure, and then nothing has been taken. On
- * success the server takes its own references to `io` and `secure_transport`
- * (see ProtobufCGrpcIoSystem::ref).
+ * protobuf_c_grpc_server_add_service(). Stops the program if it cannot (see
+ * protobuf_c_grpc_server_try_new()). The server takes its own references to
+ * `io` and `secure_transport` (see ProtobufCGrpcIoSystem::ref).
  */
 ProtobufCGrpcServer *protobuf_c_grpc_server_new(
 	const ProtobufCGrpcServerOptions *options);
+/** protobuf_c_grpc_server_new(), but a failure is returned: NULL, with the
+ *  reason in `error` (which holds nothing before, and may be NULL; release it
+ *  with protobuf_c_error_clear()). Nothing has been taken then. */
+ProtobufCGrpcServer *protobuf_c_grpc_server_try_new(
+	const ProtobufCGrpcServerOptions *options, ProtobufCError *error);
 void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
 
 /**
@@ -126,11 +131,16 @@ typedef struct ProtobufCGrpcServiceOptions {
  * A handler of a unary method is not told that its call is over (a deadline
  * passed, say): it can go on running, and its response is ignored.
  *
- * Returns 0, or -1 if the descriptor has no name (CODE_SIZE), the name or the
+ * Stops the program if the descriptor has no name (CODE_SIZE), the name or the
  * path is already registered, or the path is not one.
  */
-int protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
-				       const ProtobufCGrpcServiceOptions *options);
+void protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+					const ProtobufCGrpcServiceOptions *options);
+/** protobuf_c_grpc_server_add_service(), but a failure is returned: 0, or -1
+ *  with the reason in `error` (which may be NULL). */
+int protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+					   const ProtobufCGrpcServiceOptions *options,
+					   ProtobufCError *error);
 
 /**
  * Options for protobuf_c_grpc_server_new(). Everything is optional except
@@ -364,10 +374,16 @@ struct ProtobufCGrpcServerOptions {
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \
 	{ sizeof(ProtobufCGrpcServerOptions) }
 
-/** Start accepting connections; the server must have an I/O system. May be
- *  called more than once. Returns 0, or -1. */
-int protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server,
-				   const char *host, unsigned port);
+/** Start accepting connections, on the default I/O system if the server was
+ *  given none. May be called more than once. Stops the program if it cannot
+ *  listen. */
+void protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server,
+				    const char *host, unsigned port);
+/** protobuf_c_grpc_server_listen(), but a failure is returned: 0, or -1 with
+ *  the reason in `error` (which may be NULL). */
+int protobuf_c_grpc_server_try_listen(ProtobufCGrpcServer *server,
+				       const char *host, unsigned port,
+				       ProtobufCError *error);
 
 /*
  * protobuf_c_grpc_server_free() on a server with an I/O system closes the

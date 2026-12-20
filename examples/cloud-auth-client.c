@@ -187,10 +187,6 @@ main(int argc, char **argv)
 	}
 
 	client = protobuf_c_grpc_client_new(&opts);
-	if (client == NULL) {
-		fprintf(stderr, "cannot create the client\n");
-		return 2;
-	}
 	uv_timer_init(loop, &finish_timer);
 	example__greeter__async_svc__say_hello(
 		protobuf_c_grpc_client_get_service(client,
