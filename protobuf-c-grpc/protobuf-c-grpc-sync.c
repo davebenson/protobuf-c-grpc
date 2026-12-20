@@ -403,7 +403,7 @@ void
 protobuf_c_grpc_sync_client_cancel(ProtobufCGrpcSyncClient *s,
 				    int64_t call_id)
 {
-	protobuf_c_grpc_client_cancel(s->client, call_id);
+	protobuf_c_grpc_client_call_cancel(s->client, call_id);
 	waiter_flush(&shared);
 }
 
@@ -687,7 +687,7 @@ queue_message(ProtobufCPushStream *push, const ProtobufCMessage *message)
 	if (pause)
 		protobuf_c_push_stream_pause(push, 1);
 	if (fail)
-		protobuf_c_grpc_client_cancel(s->client, id);
+		protobuf_c_grpc_client_call_cancel(s->client, id);
 }
 
 /* The call is over: how it ended, and what its error said (`error` may be NULL), of which what
@@ -957,7 +957,7 @@ pull_destroy(ProtobufCPullStream *pull)
 	id = s->call_id;
 	pthread_mutex_unlock(&s->waiter->mu);
 	if (cancel)
-		protobuf_c_grpc_client_cancel(s->client, id);
+		protobuf_c_grpc_client_call_cancel(s->client, id);
 	requests_close(s, false);
 	if (cancel)
 		waiter_flush(s->waiter);

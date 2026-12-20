@@ -1,5 +1,5 @@
 /*
- * protobuf_c_grpc_client_cancel() on calls in every state, and what
+ * protobuf_c_grpc_client_call_cancel() on calls in every state, and what
  * begin_call promises. Also: a call's deadline passes while the client is
  * still connecting.
  */
@@ -171,11 +171,11 @@ cancel(Record *r)
 		protobuf_c_grpc_sync_client_cancel(r->sclient, 0);
 		protobuf_c_grpc_sync_client_cancel(r->sclient, 123456);
 	} else {
-		protobuf_c_grpc_client_cancel(r->client, atomic_load(&r->id));
+		protobuf_c_grpc_client_call_cancel(r->client, atomic_load(&r->id));
 		/* again, and for calls there are none of: harmless */
-		protobuf_c_grpc_client_cancel(r->client, atomic_load(&r->id));
-		protobuf_c_grpc_client_cancel(r->client, 0);
-		protobuf_c_grpc_client_cancel(r->client, 123456);
+		protobuf_c_grpc_client_call_cancel(r->client, atomic_load(&r->id));
+		protobuf_c_grpc_client_call_cancel(r->client, 0);
+		protobuf_c_grpc_client_call_cancel(r->client, 123456);
 		r->in_cancel = 0;
 	}
 }
@@ -370,7 +370,7 @@ worker(void *unused)
 	/* cancel from this thread a call the loop may or may not have */
 	say_hello(svc, "park-w", &r_worker, 0);
 	usleep(20 * 1000);
-	protobuf_c_grpc_client_cancel(client, atomic_load(&r_worker.id));
+	protobuf_c_grpc_client_call_cancel(client, atomic_load(&r_worker.id));
 
 	/* and a call this thread is waiting for, from the loop thread */
 	req.name = "park-w";
@@ -539,7 +539,7 @@ main(void)
 	timer_io->timer_start(timer_io, watchdog, 30000);
 	timer_io->timer_start(timer_io, tick_timer, 10);
 
-	test_assert(protobuf_c_grpc_client_next_call_id(client) == 0);
+	test_assert(protobuf_c_grpc_client_call_next_id(client) == 0);
 	say_hello(svc, "ok", &r_ok, 0);
 	say_hello(svc, "park-never-sent", &r_begin, 0);
 	test_assert(r_begin.begins == 1 && r_begin.statuses == 0);
@@ -579,7 +579,7 @@ main(void)
 	/* an ID kept after its call is over is harmless */
 	test_assert(atomic_load(&r_ok.id) > 0 &&
 		    atomic_load(&r_ok.id) != atomic_load(&r_later.id));
-	test_assert(protobuf_c_grpc_client_next_call_id(NULL) == 0);
+	test_assert(protobuf_c_grpc_client_call_next_id(NULL) == 0);
 	/* only "ok" and "park": cancelled at the start means never sent */
 	test_assert(hellos_seen == 2);
 	test_assert(test_loop_close(loop) == 0);

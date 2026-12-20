@@ -248,7 +248,7 @@ struct Call {
 	char *cancel_text;		/* its copy, if it was the program's */
 	ProtobufCGrpcStatusFunc status_func;	/* NULL: nobody asked */
 	void *status_data;
-	int64_t call_id;		/* client calls; 0: none */
+	int64_t call_id;		/* 0: none */
 	bool cancelled;			/* by the program; not yet or just done */
 	bool delivered;			/* a response message was delivered */
 	int http_status;
@@ -261,7 +261,7 @@ struct Call {
 	 * until the handler is invoked, and then the handler's view of the call */
 	char *rq_buf;
 	size_t rq_len, rq_cap, rq_n;
-	struct ProtobufCGrpcServerCall *meta;
+	struct ServerCall_ *meta;
 
 	/* client: the headers of the request, and of the response */
 	size_t n_req_headers;
@@ -279,8 +279,11 @@ struct Call {
 
 /* Shared by the call (which holds one reference) and whoever the handler
  * gave references to, so it may outlive the call. Its fields are guarded by
- * `mu`; the call itself only changes on the loop thread. */
-struct ProtobufCGrpcServerCall {
+ * `mu`; the call itself only changes on the loop thread.  The public members do
+ * not change once the handler has it. */
+typedef struct ServerCall_ {
+	ProtobufCGrpcServerCall base;	/* what the program sees; first */
+	char *peer_identity;		/* base.peer_identity, owned */
 	pthread_mutex_t mu;
 	int refs;			/* the call's, and the users' */
 	int user_refs;			/* those that came from _ref() */
@@ -311,14 +314,14 @@ struct ProtobufCGrpcServerCall {
 	bool compression_decided;	/* too late for set_compression() */
 	ProtobufCGrpcStatusFunc end_func;	/* told when it ends; then NULL */
 	void *end_data;
-};
+} ServerCall;
 
 static int credential_header_ok(const ProtobufCGrpcHeader *h);
 static void call_unref(Call *c);
 static void server_send_initial(Call *c);
 
 static void
-server_call_unref(ProtobufCGrpcServerCall *m)
+server_call_unref(ServerCall *m)
 {
 	int refs;
 
@@ -328,6 +331,7 @@ server_call_unref(ProtobufCGrpcServerCall *m)
 	if (refs > 0)
 		return;
 	pthread_mutex_destroy(&m->mu);
+	free(m->peer_identity);
 	free(m->principal);
 	free(m->rq_buf);
 	free(m->rq);
@@ -341,7 +345,7 @@ server_call_unref(ProtobufCGrpcServerCall *m)
 static void
 server_call_ended(Call *c, int status)
 {
-	ProtobufCGrpcServerCall *m = c->meta;
+	ServerCall *m = c->meta;
 	ProtobufCGrpcStatusFunc func;
 	void *data;
 
@@ -659,6 +663,7 @@ call_event_init(Call *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind kind,
 	ev->stream_id = c->stream_id;
 	ev->service = c->desc;
 	ev->method_index = c->method_index;
+	ev->call_id = c->call_id;
 }
 
 /* Does anybody want an event of this kind and level for the call: an observer
@@ -704,6 +709,7 @@ call_count_start(Call *c, ProtobufCGrpcObservers *obs,
 		info.is_server = c->is_server;
 		info.conn_id = conn_id_of(c->conn);
 		info.stream_id = c->stream_id;
+		info.call_id = c->call_id;
 		info.service = d;
 		info.method_index = method_index;
 		info.request_headers = hdrs;
@@ -1583,7 +1589,7 @@ server_take_meta(Call *c, bool want_init, bool want_trailers,
 		 size_t *n_init, ProtobufCGrpcHeader **init,
 		 size_t *n_trailers, ProtobufCGrpcHeader **trailers)
 {
-	ProtobufCGrpcServerCall *m = c->meta;
+	ServerCall *m = c->meta;
 
 	*init = *trailers = NULL;
 	*n_init = *n_trailers = 0;
@@ -2001,25 +2007,27 @@ protobuf_c_grpc__server_stream_done_details(Call *c, const ProtobufCError *error
 
 /* the call whose handler this thread is running, for
  * protobuf_c_grpc_current_call() */
-static _Thread_local ProtobufCGrpcServerCall *current_call;
+static _Thread_local ServerCall *current_call;
 
 ProtobufCGrpcServerCall *
 protobuf_c_grpc_current_call(void)
 {
-	return current_call;
+	return current_call != NULL ? &current_call->base : NULL;
 }
 
 /* Is the caller entitled to use the call: is it in the handler, or does it hold
  * a reference? (With the lock held.) */
 static bool
-server_call_usable(const ProtobufCGrpcServerCall *m)
+server_call_usable(const ServerCall *m)
 {
 	return m != NULL && (m->in_handler || m->user_refs > 0);
 }
 
 ProtobufCGrpcServerCall *
-protobuf_c_grpc_server_call_ref(ProtobufCGrpcServerCall *m)
+protobuf_c_grpc_server_call_ref(ProtobufCGrpcServerCall *call)
 {
+	ServerCall *m = (ServerCall *) call;
+
 	if (m == NULL)
 		return NULL;
 	pthread_mutex_lock(&m->mu);
@@ -2030,12 +2038,14 @@ protobuf_c_grpc_server_call_ref(ProtobufCGrpcServerCall *m)
 	m->user_refs++;
 	m->refs++;
 	pthread_mutex_unlock(&m->mu);
-	return m;
+	return call;
 }
 
 void
-protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *m)
+protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *call)
 {
+	ServerCall *m = (ServerCall *) call;
+
 	if (m == NULL)
 		return;
 	pthread_mutex_lock(&m->mu);
@@ -2052,7 +2062,7 @@ bool
 protobuf_c_grpc_server_call_peer_address(const ProtobufCGrpcServerCall *call,
 					 struct sockaddr_storage *addr, socklen_t *len)
 {
-	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	ServerCall *m = (ServerCall *) call;
 	bool ok = false;
 
 	if (m == NULL)
@@ -2070,7 +2080,7 @@ protobuf_c_grpc_server_call_peer_address(const ProtobufCGrpcServerCall *call,
 const char *
 protobuf_c_grpc_server_call_peer_address_string(const ProtobufCGrpcServerCall *call)
 {
-	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	ServerCall *m = (ServerCall *) call;
 	const char *p = NULL;
 
 	if (m == NULL)
@@ -2085,7 +2095,7 @@ protobuf_c_grpc_server_call_peer_address_string(const ProtobufCGrpcServerCall *c
 const char *
 protobuf_c_grpc_server_call_principal(const ProtobufCGrpcServerCall *call)
 {
-	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	ServerCall *m = (ServerCall *) call;
 	const char *p = NULL;
 
 	if (m == NULL)
@@ -2101,7 +2111,7 @@ const ProtobufCGrpcHeader *
 protobuf_c_grpc_server_call_request_headers(const ProtobufCGrpcServerCall *call,
 					     size_t *n)
 {
-	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	ServerCall *m = (ServerCall *) call;
 	const ProtobufCGrpcHeader *h = NULL;
 
 	*n = 0;
@@ -2136,10 +2146,11 @@ server_call_copy_headers(size_t n, const ProtobufCGrpcHeader *h,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *m,
+protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *call,
 					 size_t n_headers,
 					 const ProtobufCGrpcHeader *headers)
 {
+	ServerCall *m = (ServerCall *) call;
 	ProtobufCGrpcHeader *copy;
 	ProtobufCErrorCode rv;
 
@@ -2162,10 +2173,11 @@ protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *m,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *m,
+protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *call,
 					  size_t n_headers,
 					  const ProtobufCGrpcHeader *headers)
 {
+	ServerCall *m = (ServerCall *) call;
 	ProtobufCGrpcHeader *copy;
 	ProtobufCErrorCode rv;
 
@@ -2191,7 +2203,7 @@ int
 protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
 					  uint64_t *ms)
 {
-	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	ServerCall *m = (ServerCall *) call;
 	uint64_t deadline = 0;
 
 	*ms = 0;
@@ -2218,7 +2230,7 @@ protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
 bool
 protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call)
 {
-	ProtobufCGrpcServerCall *m = (ProtobufCGrpcServerCall *) call;
+	ServerCall *m = (ServerCall *) call;
 	bool rv = false;
 
 	if (m == NULL)
@@ -2231,9 +2243,10 @@ protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call)
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
+protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *call,
 				    ProtobufCGrpcStatusFunc func, void *data)
 {
+	ServerCall *m = (ServerCall *) call;
 	bool ended;
 	int status;
 
@@ -2265,9 +2278,11 @@ protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_set_compression(ProtobufCGrpcServerCall *m,
+protobuf_c_grpc_server_call_set_compression(ProtobufCGrpcServerCall *call,
 					     ProtobufCGrpcCompressionMode mode)
 {
+	ServerCall *m = (ServerCall *) call;
+
 	if (m == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	if (mode < PROTOBUF_C_GRPC_COMPRESSION_DEFAULT ||
@@ -2287,8 +2302,9 @@ protobuf_c_grpc_server_call_set_compression(ProtobufCGrpcServerCall *m,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *m)
+protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *call)
 {
+	ServerCall *m = (ServerCall *) call;
 	Call *c;
 
 	if (m == NULL)
@@ -2309,10 +2325,10 @@ protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *m)
 
 /* The handler's view of the call: made when the handler is invoked, from what
  * the call has by then. NULL if there is no memory. */
-static ProtobufCGrpcServerCall *
+static ServerCall *
 server_call_new(Call *c, ServerShared *shared)
 {
-	ProtobufCGrpcServerCall *m = calloc(1, sizeof *m);
+	ServerCall *m = calloc(1, sizeof *m);
 
 	if (m == NULL)
 		return NULL;
@@ -2326,6 +2342,14 @@ server_call_new(Call *c, ServerShared *shared)
 	if (c->principal != NULL && (m->principal = xstrdup(c->principal)) == NULL)
 		goto fail;
 	m->remote = c->conn->remote;
+	if (c->conn->peer != NULL &&
+	    (m->peer_identity = strdup(c->conn->peer)) == NULL)
+		goto fail;
+	m->base.struct_size = sizeof m->base;
+	m->base.svc = c->service;
+	m->base.method_index = c->method_index;
+	m->base.call_id = c->call_id;
+	m->base.peer_identity = m->peer_identity;
 	if (c->rq_n > 0) {
 		const char *p = c->rq_buf;
 		size_t i;
@@ -2346,6 +2370,7 @@ server_call_new(Call *c, ServerShared *shared)
 	}
 	return m;
 fail:
+	free(m->peer_identity);
 	free(m->principal);
 	free(m->rq);
 	pthread_mutex_destroy(&m->mu);
@@ -2405,7 +2430,7 @@ server_invoke(Call *c, const ProtobufCMessage *input)
 	pthread_mutex_unlock(&c->meta->mu);
 	{
 		/* a handler may run inside another (one that runs the loop) */
-		ProtobufCGrpcServerCall *outer = current_call;
+		ServerCall *outer = current_call;
 
 		current_call = c->meta;
 		c->service->invoke(c->service, &data);
@@ -2858,6 +2883,7 @@ server_on_headers_end(Call *c, bool fin)
 				size_t n_hdrs = 0;
 
 				c->service = srv->services[i];
+				c->call_id = ++srv->obs.last_call_id;
 				/* the request's headers, for whoever asks to see them */
 				if (srv->obs.get_tracer != NULL ||
 				    OBS_WANTS(&srv->obs, PROTOBUF_C_GRPC_EVENT_CALL_STARTED))
@@ -3372,7 +3398,7 @@ protobuf_c_grpc__fail_unstarted_why(const ProtobufCGrpc__Target *t,
 	ProtobufCError error;
 
 	if (t->call_id == 0) {
-		/* every call takes an ID, wanted or not: see _next_call_id() */
+		/* every call takes an ID, wanted or not: see _client_call_next_id() */
 		int64_t id = new_call_id(t);
 
 		if (t->begin_call != NULL)
@@ -3559,6 +3585,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		return;
 	}
 	snprintf(path, plen, "/%s/%s", d->name, m->name);
+	/* a call from another thread has its ID, and may have heard it */
+	c->call_id = t->call_id != 0 ? t->call_id : new_call_id(t);
 	call_count_start(c, obs, d, index, t->n_request_headers, t->request_headers);
 	c->method = m;
 	c->method_index = index;
@@ -3579,19 +3607,22 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		c->req_headers = protobuf_c_grpc__headers_copy(
 			t->n_request_headers, t->request_headers, &nomem);
 		if (nomem) {
+			ProtobufCGrpc__Target known = *t;
+
+			known.call_id = c->call_id;
+			if (t->call_id == 0 && t->begin_call != NULL)
+				protobuf_c_grpc__tell_begin(t, c->call_id, m);
 			free(path);
 			call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 			call_unref(c);
 			protobuf_c_grpc__refuse_requests(data->requests);
 			protobuf_c_grpc__fail_unstarted(
-				t, NULL, NULL, m, data,
+				&known, NULL, NULL, m, data,
 				PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 			return;
 		}
 		c->n_req_headers = t->n_request_headers;
 	}
-	/* a call from another thread has its ID, and may have heard it */
-	c->call_id = t->call_id != 0 ? t->call_id : new_call_id(t);
 	if (protobuf_c_grpc__idmap_insert(conn->ids, c->call_id, c) != 0) {
 		ProtobufCGrpc__Target known = *t;
 
@@ -3994,6 +4025,8 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 	if (c->n_rcv > 0 && c->headers_func != NULL && !c->done && !c->cancelled &&
 	    !c->rcv_informational) {
 		ProtobufCGrpcHeadersInfo info;
+		PeerAddress remote;
+		char *identity = NULL;
 
 		memset(&info, 0, sizeof info);
 		info.struct_size = sizeof info;
@@ -4001,9 +4034,22 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 		info.kind = kind;
 		info.headers = c->rcv;
 		info.n_headers = c->n_rcv;
+		if (c->conn != NULL) {
+			/* copies: cancelling may free the connection */
+			remote = c->conn->remote;
+			identity = c->conn->peer != NULL ? strdup(c->conn->peer) : NULL;
+			if (remote.text[0] != 0)
+				info.peer_address = remote.text;
+			if (remote.len > 0) {
+				info.peer_sockaddr = &remote.addr;
+				info.peer_sockaddr_len = remote.len;
+			}
+			info.peer_identity = identity;
+		}
 		c->refs++;		/* it may cancel the call, or free the client */
 		c->headers_func(&info, c->headers_data);
 		call_unref(c);
+		free(identity);
 	}
 	rcv_clear(c);
 }

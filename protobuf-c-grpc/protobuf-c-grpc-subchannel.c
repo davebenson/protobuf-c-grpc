@@ -317,6 +317,13 @@ subchannel_connected(void *arg, void *stream, int error)
 			return;
 		}
 	}
+	if (io->stream_peer_address != NULL) {
+		struct sockaddr_storage addr;
+		socklen_t len = 0;
+
+		if (io->stream_peer_address(io, stream, &addr, &len) == 0)
+			protobuf_c_grpc__conn_set_remote(s->conn, &addr, len);
+	}
 	p = protobuf_c_grpc__pump_new(io, stream, s->conn, tls,
 				       subchannel_pump_closing, subchannel_pump_closed, s);
 	if (p == NULL) {

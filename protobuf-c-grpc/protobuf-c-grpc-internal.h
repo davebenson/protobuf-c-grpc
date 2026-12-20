@@ -185,6 +185,7 @@ struct ProtobufCGrpcObservers {
 	unsigned char kind_n[PROTOBUF_C_GRPC_EVENT_N_KINDS];
 	unsigned char kind_idx[PROTOBUF_C_GRPC_EVENT_N_KINDS][MAX_OBSERVERS];
 	uint64_t next_conn_id;
+	int64_t last_call_id;		/* servers: of the calls of its connections */
 	ProtobufCGrpcGetTracerFunc get_tracer;	/* whether to trace a call */
 	void (*release_tracer)(void *, ProtobufCGrpcObserver *);
 	void *tracer_data;

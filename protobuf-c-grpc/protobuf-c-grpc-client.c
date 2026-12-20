@@ -600,7 +600,7 @@ foreign_responses_cancel(ProtobufCPushStream *s)
 {
 	ResponsesProducer *w = s->producer_data;
 
-	protobuf_c_grpc_client_cancel(w->client, w->call_id);
+	protobuf_c_grpc_client_call_cancel(w->client, w->call_id);
 }
 
 static void
@@ -656,7 +656,7 @@ protobuf_c_grpc__client_new_call_id(ProtobufCGrpcClient *c)
 }
 
 int64_t
-protobuf_c_grpc_client_next_call_id(const ProtobufCGrpcClient *c)
+protobuf_c_grpc_client_call_next_id(const ProtobufCGrpcClient *c)
 {
 	if (c == NULL || c->thread_safe)
 		return 0;
@@ -955,7 +955,7 @@ protobuf_c_grpc__client_max_pending(const ProtobufCGrpcClient *c)
 }
 
 void
-protobuf_c_grpc_client_cancel(ProtobufCGrpcClient *c, int64_t call_id)
+protobuf_c_grpc_client_call_cancel(ProtobufCGrpcClient *c, int64_t call_id)
 {
 	Op *op;
 

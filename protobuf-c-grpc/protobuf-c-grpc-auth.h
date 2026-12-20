@@ -58,7 +58,7 @@ typedef struct ProtobufCGrpcAuthCallInfo {
 	 *  client side. */
 	const char *peer;
 	/** Client side: the call's ID, as `begin_call` is told it (and
-	 *  protobuf_c_grpc_client_next_call_id() foretells it), so that
+	 *  protobuf_c_grpc_client_call_next_id() foretells it), so that
 	 *  credentials can find what the program has noted about the call.
 	 *  0 on a server. */
 	int64_t call_id;

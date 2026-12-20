@@ -104,8 +104,8 @@ Clients can cancel a call, and handlers are told.
 
 * **Clients:** a `ProtobufCGrpcClientCaller`'s `begin_call` tells you the
   call's ID (a single-threaded program can ask first, with
-  `protobuf_c_grpc_client_next_call_id()`);
-  `protobuf_c_grpc_client_cancel(client, id)` ends it with `CANCELLED`, and
+  `protobuf_c_grpc_client_call_next_id()`);
+  `protobuf_c_grpc_client_call_cancel(client, id)` ends it with `CANCELLED`, and
   tells the server. With a `thread_safe` client any thread may do this,
   including to a waiting call. A response stream also has a `cancel`, and an
   `error()` on a request stream cancels its call.
@@ -132,7 +132,7 @@ Clients can cancel a call, and handlers are told.
                 Work *w = data;
 
                 if (status->code != PROTOBUF_C_ERROR_OK)
-                        protobuf_c_grpc_client_cancel(w->client, w->call_id);
+                        protobuf_c_grpc_client_call_cancel(w->client, w->call_id);
                 free(w);
         }
 
@@ -841,7 +841,7 @@ service handle (the sync client has `ProtobufCGrpcSyncCaller`, the same):
 * **Where it runs:** on the loop thread, where the response closure does. For a
   sync client, on the thread that is running the shared loop, and it must neither
   make calls that wait nor wait (as for `status`). It may cancel the call
-  (`protobuf_c_grpc_client_cancel()`).
+  (`protobuf_c_grpc_client_call_cancel()`).
 * **The data is valid only during the callback.** Copy what you keep.
 
 **To improve**

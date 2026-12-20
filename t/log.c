@@ -409,7 +409,7 @@ tick(void *unused)
 		/* the server has the call (the four, the big one, and this): cancel it */
 		if (cancel_id == 0 || count(PROTOBUF_C_GRPC_EVENT_CALL_STARTED, 1) < 6)
 			break;
-		protobuf_c_grpc_client_cancel(client, cancel_id);
+		protobuf_c_grpc_client_call_cancel(client, cancel_id);
 		phase = 3;
 		break;
 	case 3: {

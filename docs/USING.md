@@ -114,12 +114,12 @@ To be able to cancel a call, have the caller tell you its ID:
 
     caller.begin_call = on_begin;   /* (const ProtobufCGrpcBeginCallInfo *, data) */
     ...
-    protobuf_c_grpc_client_cancel(client, call_id);   /* ends with CANCELLED */
+    protobuf_c_grpc_client_call_cancel(client, call_id);   /* ends with CANCELLED */
 
 A program with one thread can instead ask for the ID beforehand, with no
 caller at all:
 
-    int64_t id = protobuf_c_grpc_client_next_call_id(client);
+    int64_t id = protobuf_c_grpc_client_call_next_id(client);
     example__greeter__async_svc__say_hello(svc, &req, on_reply, data);
 
 (a `thread_safe` client answers 0: another thread could take the ID first.)

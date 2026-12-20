@@ -195,7 +195,7 @@ ProtobufCAsyncSvc *protobuf_c_grpc_conn_client_service(
 
 /* The next ID, and cancellation, for calls made through
  * protobuf_c_grpc_conn_client_service(): as
- * protobuf_c_grpc_client_next_call_id() and _client_cancel(). Each
+ * protobuf_c_grpc_client_call_next_id() and _client_call_cancel(). Each
  * connection numbers its own calls. */
 int64_t protobuf_c_grpc_conn_next_call_id(const ProtobufCGrpcConn *conn);
 void protobuf_c_grpc_conn_cancel(ProtobufCGrpcConn *conn, int64_t call_id);

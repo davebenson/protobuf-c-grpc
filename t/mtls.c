@@ -16,6 +16,23 @@
 #include "tls-backend.h"
 #include "tls-test-certs.h"
 
+/* ---- the call's ID, as the events of both ends and `begin_call` have it ---- */
+
+static int64_t server_event_id;		/* of the last CALL_STARTED */
+
+static void
+server_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	test_assert(ev->call_id > 0);
+	server_event_id = ev->call_id;
+}
+
+static ProtobufCGrpcObserver server_observer = {
+	.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED),
+	.event = server_event,
+};
+
 /* ---- the service: says who is calling ---- */
 
 static void
@@ -23,10 +40,18 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 		  Example__HelloReply_AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
-	const char *p = protobuf_c_grpc_server_call_principal(
-		protobuf_c_grpc_current_call());
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+	const char *p = protobuf_c_grpc_server_call_principal(call);
 	char text[160];
-	(void) s;
+
+	test_assert(call->struct_size == sizeof *call);
+	test_assert(call->svc == &s->base);
+	test_assert(strcmp(call->svc->descriptor->methods[call->method_index].name,
+			   "SayHello") == 0);
+	test_assert(call->call_id == server_event_id);
+	/* the authenticator here makes the TLS identity the principal */
+	test_assert(call->peer_identity != NULL && p != NULL &&
+		    strcmp(call->peer_identity, p) == 0);
 
 	snprintf(text, sizeof text, "Hello, %s as %s", req->name, p ? p : "-");
 	reply.message = text;
@@ -81,6 +106,9 @@ typedef struct {
 	int status, done;
 	bool tls_failure;	/* what the call's error said */
 	char reply[160];
+	unsigned port;
+	int64_t begun_id;		/* the client's */
+	int heard_headers;
 } Case;
 
 static Case cases[] = {
@@ -123,6 +151,42 @@ watchdog_cb(void *unused)
 	fprintf(stderr, "mtls: timed out (%zu of %zu calls done)\n", n_done,
 		N_CASES);
 	abort();
+}
+
+static void
+client_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	test_assert(ev->call_id > 0);
+}
+
+static ProtobufCGrpcObserver client_observer = {
+	.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
+		    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED),
+	.event = client_event,
+};
+
+static void
+on_begin(const ProtobufCGrpcBeginCallInfo *info, void *data)
+{
+	Case *cs = data;
+
+	cs->begun_id = info->call_id;
+}
+
+static void
+on_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
+{
+	Case *cs = data;
+	char address[32];
+
+	snprintf(address, sizeof address, "127.0.0.1:%u", cs->port);
+	test_assert(info->call_id == cs->begun_id);
+	test_assert(info->peer_address != NULL &&
+		    strcmp(info->peer_address, address) == 0);
+	test_assert(info->peer_sockaddr != NULL && info->peer_sockaddr_len > 0);
+	test_assert(info->peer_identity != NULL && info->peer_identity[0] != 0);
+	cs->heard_headers = 1;
 }
 
 static void
@@ -169,6 +233,8 @@ int
 main(void)
 {
 	ProtobufCAsyncSvc *services[] = { NULL };
+	ProtobufCGrpcObserver *server_observers[] = { &server_observer };
+	ProtobufCGrpcObserver *client_observers[] = { &client_observer };
 	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	unsigned ports[2];
 	size_t i;
@@ -194,6 +260,8 @@ main(void)
 			       : PROTOBUF_C_GRPC_CLIENT_AUTH_OPTIONAL,
 			PROTOBUF_C_GRPC_PEER_IDENTITY_AUTO);
 		so.auth = &peer_auth;
+		so.n_observers = 1;
+		so.observers = server_observers;
 		servers[i] = protobuf_c_grpc_server_new(&so);
 		test_assert(servers[i] != NULL);
 		test_assert(protobuf_c_grpc_server_listen(servers[i], "127.0.0.1",
@@ -213,6 +281,8 @@ main(void)
 		co.io = test_loop_new_io(loop);
 		co.secure_transport = test_tls_new_mtls_client(cs->cert);
 		co.on_call_done = on_done;
+		co.n_observers = 1;
+		co.observers = client_observers;
 		co.user_data = cs;
 		cs->client = protobuf_c_grpc_client_new(&co);
 		test_assert(cs->client != NULL);
@@ -220,7 +290,17 @@ main(void)
 			cs->client, &example__greeter__svc_descriptor);
 		snprintf(name, sizeof name, "c%zu", i);
 		req.name = name;
-		example__greeter__async_svc__say_hello(svc, &req, on_reply, cs);
+		{
+			ProtobufCGrpcClientCaller caller;
+
+			test_assert(protobuf_c_grpc_client_caller_init(&caller, svc) == 0);
+			caller.begin_call = on_begin;
+			caller.headers = on_headers;
+			caller.data = cs;
+			cs->port = co.port;
+			example__greeter__async_svc__say_hello(&caller.service, &req,
+							       on_reply, cs);
+		}
 	}
 
 	test_loop_run(loop);
@@ -240,7 +320,8 @@ main(void)
 			fprintf(stderr, "mtls: case '%s': tls_failure %d, wanted %d\n", cs->what, cs->tls_failure, cs->want_tls_failure);
 		test_assert(cs->tls_failure == (cs->want_tls_failure != 0));
 		if (cs->want_reply != NULL)
-			test_assert(strcmp(cs->reply, cs->want_reply) == 0);
+			test_assert(strcmp(cs->reply, cs->want_reply) == 0 &&
+				    cs->heard_headers);
 		else
 			test_assert(cs->reply[0] == 0);
 	}

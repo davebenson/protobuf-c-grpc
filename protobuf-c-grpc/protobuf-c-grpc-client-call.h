@@ -37,15 +37,15 @@ typedef void (*ProtobufCGrpcBeginCallFunc)(
  * The ID that the next call made through the client will have, so that a
  * program with one thread need not set `begin_call` to learn it:
  *
- *   int64_t id = protobuf_c_grpc_client_next_call_id(client);
+ *   int64_t id = protobuf_c_grpc_client_call_next_id(client);
  *   example__greeter__async_svc__say_hello(svc, &req, on_reply, data);
- *   ... protobuf_c_grpc_client_cancel(client, id);
+ *   ... protobuf_c_grpc_client_call_cancel(client, id);
  *
  * Every call takes an ID, those that fail at once included. Not for a
  * `thread_safe` client, where another thread could take it first: this
  * returns 0 (which cancels nothing), as it does for NULL.
  */
-int64_t protobuf_c_grpc_client_next_call_id(
+int64_t protobuf_c_grpc_client_call_next_id(
 	const ProtobufCGrpcClient *client);
 
 /**
@@ -60,7 +60,7 @@ int64_t protobuf_c_grpc_client_next_call_id(
  * not been taken up yet, it may finish normally first. (If there is no memory
  * to pass it on, it is lost.)
  */
-void protobuf_c_grpc_client_cancel(ProtobufCGrpcClient *client,
+void protobuf_c_grpc_client_call_cancel(ProtobufCGrpcClient *client,
 				    int64_t call_id);
 
 /**
@@ -89,7 +89,7 @@ typedef enum {
 typedef struct ProtobufCGrpcHeadersInfo {
 	size_t struct_size;
 	/** The call, as its caller's `begin_call` was told (or as
-	 *  protobuf_c_grpc_client_next_call_id() said). */
+	 *  protobuf_c_grpc_client_call_next_id() said). */
 	int64_t call_id;
 	ProtobufCGrpcHeadersKind kind;
 	/** The headers of this part of the response, in the order they came
@@ -100,6 +100,15 @@ typedef struct ProtobufCGrpcHeadersInfo {
 	 *  Valid only during the callback. */
 	size_t n_headers;
 	const ProtobufCGrpcHeader *headers;
+	/** The server that answered: its address as text ("192.0.2.1:50051",
+	 *  "[2001:db8::1]:50051" or "unix:/path"), or NULL if the I/O system does
+	 *  not tell. Valid only during the callback, as the next three are. */
+	const char *peer_address;
+	/** The same as a socket address, and its length: NULL and 0 if not known. */
+	const struct sockaddr_storage *peer_sockaddr;
+	socklen_t peer_sockaddr_len;
+	/** The TLS identity of the server, a name from its certificate, or NULL. */
+	const char *peer_identity;
 } ProtobufCGrpcHeadersInfo;
 
 /**
@@ -134,7 +143,7 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * Optional. Called once for every call made through this caller,
 	 * before any other callback of that call (calls that fail at once
 	 * included), with its ID (in `info`), for
-	 * protobuf_c_grpc_client_cancel(). It
+	 * protobuf_c_grpc_client_call_cancel(). It
 	 * runs on the thread making the call, before the function that makes
 	 * it returns, and may itself cancel the call.
 	 */

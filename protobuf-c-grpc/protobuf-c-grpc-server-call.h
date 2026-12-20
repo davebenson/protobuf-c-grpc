@@ -15,12 +15,19 @@
 extern "C" {
 #endif
 
+typedef struct ProtobufCGrpcServerCall ProtobufCGrpcServerCall;
+
 /**
  * A call that a server is handling, as the handler sees it: the request's
  * headers, who the authenticator said the caller is, and the headers and
  * trailers of the response. Handlers get no such argument (their signatures
  * are the generated ones), so they ask for it with
  * protobuf_c_grpc_current_call().
+ *
+ * The members say what the call is. They are set before the handler runs and do
+ * not change, so any thread that may use the call reads them directly; they are
+ * the library's to write. The method is
+ * `call->svc->descriptor->methods[call->method_index]`.
  *
  * The call is reference counted. A handler that is done before the call is
  * (it answers later, from another thread, say) takes a reference with
@@ -37,7 +44,22 @@ extern "C" {
  * before the first response message goes out (or send_headers() is called), and
  * trailers before the closure is called or the stream of responses is ended.
  */
-typedef struct ProtobufCGrpcServerCall ProtobufCGrpcServerCall;
+struct ProtobufCGrpcServerCall {
+	/** The size in the library that made it: it may add members at the end. */
+	size_t struct_size;
+	/** The service that was called, as it was added to the server. */
+	ProtobufCAsyncSvc *svc;
+	/** The method: an index into `svc->descriptor->methods`. */
+	unsigned method_index;
+	/** Positive, and not used again by the same server: the `call_id` of the
+	 *  call's events (ProtobufCGrpcEvent), for matching a handler's logs to
+	 *  them. */
+	int64_t call_id;
+	/** The TLS identity of the client, a name from its certificate, or NULL if
+	 *  it proved none. (What an authenticator made of the caller is
+	 *  protobuf_c_grpc_server_call_principal().) */
+	const char *peer_identity;
+};
 
 /**
  * The call whose handler this thread is running, or NULL if it is running

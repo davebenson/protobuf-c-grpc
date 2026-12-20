@@ -208,6 +208,9 @@ typedef struct ProtobufCGrpcEvent {
 	int subchannel_state, subchannel_old_state;
 	/** LB_ADDRESSES: the addresses now, and how many of them are new and how many were dropped. */
 	uint64_t n_addresses, n_added, n_removed;
+	/** The events of a call: its ID, a client's as `begin_call` is told it, a
+	 *  server's as ProtobufCGrpcServerCall has it. 0 for other events. */
+	int64_t call_id;
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;
@@ -236,6 +239,8 @@ typedef struct ProtobufCGrpcCallInfo {
 	const ProtobufCGrpcHeader *request_headers;
 	/** The TLS identity of the peer, if there is one. */
 	const char *peer;
+	/** As in ProtobufCGrpcEvent. */
+	int64_t call_id;
 } ProtobufCGrpcCallInfo;
 
 /**

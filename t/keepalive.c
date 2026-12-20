@@ -412,9 +412,9 @@ while_backing_off(const ProtobufCGrpcCallStatus *status, void *data)
 	n->first = status->code;
 	req.name = "x";
 	/* a call that fails at once uses its ID, wanted or not */
-	id = protobuf_c_grpc_client_next_call_id(n->client);
+	id = protobuf_c_grpc_client_call_next_id(n->client);
 	example__greeter__async_svc__say_hello(n->svc, &req, on_reply, NULL);
-	test_assert(protobuf_c_grpc_client_next_call_id(n->client) == id + 1);
+	test_assert(protobuf_c_grpc_client_call_next_id(n->client) == id + 1);
 	test_assert(protobuf_c_grpc_client_caller_init(&caller, n->svc) == 0);
 	caller.status = keep_code;
 	caller.data = &n->at_once;
@@ -422,7 +422,7 @@ while_backing_off(const ProtobufCGrpcCallStatus *status, void *data)
 	test_assert(n->at_once == PROTOBUF_C_ERROR_UNAVAILABLE);
 }
 
-/* protobuf_c_grpc_client_next_call_id() and no begin_call */
+/* protobuf_c_grpc_client_call_next_id() and no begin_call */
 static void
 test_next_call_id(void)
 {
@@ -446,7 +446,7 @@ test_next_call_id(void)
 	test_assert(protobuf_c_grpc_client_caller_init(&caller, n.svc) == 0);
 	req.name = "x";
 
-	test_assert(protobuf_c_grpc_client_next_call_id(n.client) == 1);
+	test_assert(protobuf_c_grpc_client_call_next_id(n.client) == 1);
 	caller.status = while_backing_off;
 	caller.data = &n;
 	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, NULL);
@@ -454,12 +454,12 @@ test_next_call_id(void)
 	test_assert(n.first == PROTOBUF_C_ERROR_UNAVAILABLE);
 
 	/* cancelled by the ID asked for beforehand */
-	id = protobuf_c_grpc_client_next_call_id(n.client);
+	id = protobuf_c_grpc_client_call_next_id(n.client);
 	test_assert(id == 4);
 	caller.status = keep_code;
 	caller.data = &status;
 	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, NULL);
-	protobuf_c_grpc_client_cancel(n.client, id);
+	protobuf_c_grpc_client_call_cancel(n.client, id);
 	test_loop_run(loop);
 	test_assert(status == PROTOBUF_C_ERROR_CANCELLED);
 

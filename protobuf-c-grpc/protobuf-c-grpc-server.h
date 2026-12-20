@@ -13,8 +13,10 @@
  * protobuf_c_grpc_current_call() (see protobuf-c-grpc-server-call.h). With it,
  * a handler can:
  *
+ *  - see what was called, and get an ID for its logs that the call's events
+ *    carry too (members of the call object);
  *  - see who is calling: the request's headers (metadata), the identity that
- *    the authenticator gave, and the peer's address;
+ *    the authenticator gave, and the peer's address and TLS identity;
  *  - send metadata of its own, as response headers or trailers;
  *  - see how much time the call has left (to give a deadline to a call it makes
  *    itself);
