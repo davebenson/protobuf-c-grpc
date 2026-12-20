@@ -529,19 +529,20 @@ def render_guide(g):
 # "protobuf-c-".
 GROUPS = [
     ("Core", "grpc grpc-server grpc-client grpc-common grpc-synchronous "
-             "grpc-conn grpc-svc grpc-streams grpc-error grpc-status grpc-main "
-             "grpc-lb grpc-subchannel grpc-events grpc-stats"),
+             "grpc-conn grpc-svc grpc-streams grpc-error grpc-status grpc-main"),
+    ("Load Balancing", "grpc-lb grpc-subchannel"),
     ("IO Systems", "grpc-io grpc-poll grpc-epoll grpc-uring grpc-uv grpc-glib "
                    "grpc-dispatch"),
     ("TLS", "grpc-openssl grpc-gnutls"),
     ("Authentication", "grpc-auth grpc-password grpc-oauth grpc-gcp"),
     ("Validation", "grpc-validator grpc-protovalidate"),
     ("Compression", "grpc-compress grpc-zlib grpc-snappy grpc-zstd"),
+    ("Observers (Metrics, Logging and Tracing)",
+     "grpc-events grpc-stats grpc-log grpc-prometheus grpc-otlp"),
     ("Formats", "json text yaml"),
     ("Utilities", "registry registry-reflection grpc-describe message-unpack "
                   "secure-buffer grpc-file grpc-pipe grpc-threadpool "
-                  "grpc-idmap grpc-features grpc-http1 grpc-log "
-                  "grpc-prometheus grpc-otlp"),
+                  "grpc-idmap grpc-features grpc-http1"),
 ]
 
 
@@ -557,8 +558,9 @@ def render_reference():
     for title, members in groups:
         if not members:
             continue
-        anchor = title.lower().replace(" ", "-")
-        nav.append((anchor, title))
+        short_title = title.split(" (")[0]
+        anchor = short_title.lower().replace(" ", "-")
+        nav.append((anchor, short_title))
         rows = ""
         for h in members:
             short = posixpath.basename(source_of(h))[:-2]
