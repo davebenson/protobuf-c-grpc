@@ -230,6 +230,7 @@ resolution, load balancing and service config.
   them (left out for their cardinality).
 - [ ] Service config (retry, timeout and wait-for-ready per method), and then
   retries and hedging by it.
+- [ ] Retries and hedging: the design is in [RETRY.md](RETRY.md).
 - [ ] xDS, if there is a deployment that needs it.
 
 ## Other transports
