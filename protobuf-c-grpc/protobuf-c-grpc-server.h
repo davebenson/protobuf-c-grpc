@@ -5,6 +5,26 @@
  * Services are described with the standard ProtobufCAsyncSvc interface;
  * streaming methods use ProtobufCPushStream. See protobuf-c-grpc.h for what
  * holds for servers and clients alike, thread safety among it.
+ *
+ * **The call object.** Most servers do not need it: a handler is given the
+ * request, and answers, or fails the call, through its closure or its stream of
+ * responses. A handler that needs to know more about the call, or to do more
+ * with it, asks for its ProtobufCGrpcServerCall with
+ * protobuf_c_grpc_current_call() (protobuf_c_grpc_current_call_for_requests()
+ * for a stream of requests). With it, a handler can:
+ *
+ *  - see who is calling: the request's headers (metadata), the identity that
+ *    the authenticator gave, and the peer's address;
+ *  - send metadata of its own, as response headers or trailers;
+ *  - see how much time the call has left (to give a deadline to a call it makes
+ *    itself);
+ *  - stop working for a caller that has gone: ask whether the call is
+ *    cancelled, or be told when it ends;
+ *  - turn compression of the responses on or off.
+ *
+ * A handler that answers after it has returned, and still wants the call then,
+ * must take a reference with protobuf_c_grpc_server_call_ref() while it is in
+ * the handler.
  */
 #ifndef PROTOBUF_C_GRPC_SERVER_H
 #define PROTOBUF_C_GRPC_SERVER_H
