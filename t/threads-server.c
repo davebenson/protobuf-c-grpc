@@ -191,7 +191,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	}
 	{
 		Job *j = new_job(0, req->name, 0, cl, d);
-		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
 		const ProtobufCGrpcHeader *h;
 		size_t n, i;
 

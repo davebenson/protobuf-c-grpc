@@ -77,7 +77,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	reply.message = (char *) req->name;
 	if (strcmp(req->name, "who") == 0) {
 		/* the handler sees the headers as metadata, and the peer of the connection */
-		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
 		size_t n = 0, i;
 		const ProtobufCGrpcHeader *h;
 		const char *who = "-", *peer;

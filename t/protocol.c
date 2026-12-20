@@ -813,7 +813,7 @@ s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 {
 	static const ProtobufCGrpcHeader init[] = { { "x-init", "i1" }, { "x-init", "i2" } };
 	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t1" } };
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&in->base);
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	const ProtobufCGrpcHeader *h;
 	size_t n, i;
@@ -858,9 +858,9 @@ s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 		static const ProtobufCGrpcHeader bad[] = { { "Bad", "x" } };
 		static const ProtobufCGrpcHeader bad2[] = { { "grpc-x", "x" } };
 
-		/* a request that is not the handler's finds nothing */
-		s_note(protobuf_c_grpc_current_call(NULL) == NULL);
-		s_note(protobuf_c_grpc_current_call(&rsp.base) == NULL);
+		/* the same call, wherever in the handler it is asked */
+		s_note(protobuf_c_grpc_current_call() == call);
+		s_note(protobuf_c_grpc_current_call() != NULL);
 		/* invalid headers change nothing, and do not use up the one call */
 		s_note(protobuf_c_grpc_server_call_set_headers(call, 1, bad));
 		s_note(protobuf_c_grpc_server_call_set_headers(call, 1, bad2));
@@ -913,7 +913,7 @@ s_impl_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 {
 	static const ProtobufCGrpcHeader init[] = { { "x-init", "i" } };
 	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t" } };
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&in->base);
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	(void) s;
 

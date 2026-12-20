@@ -77,7 +77,7 @@ coll_export(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSv
 	Response rsp = OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__EXPORT_METRICS_SERVICE_RESPONSE__INIT;
 	Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsPartialSuccess ps =
 		OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__EXPORT_METRICS_PARTIAL_SUCCESS__INIT;
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
 	size_t n_headers = 0, i;
 	const ProtobufCGrpcHeader *h = protobuf_c_grpc_server_call_request_headers(call, &n_headers);
 

@@ -114,7 +114,7 @@ Clients can cancel a call, and handlers are told.
   connection.
 * **Streams of responses:** the handler's `cancel` is called when the call is
   over before it has finished the stream, so a "watch" can be stopped.
-* **Any handler**, through its call (`protobuf_c_grpc_current_call(request)`):
+* **Any handler**, through its call (`protobuf_c_grpc_current_call()`):
   `protobuf_c_grpc_server_call_is_cancelled(call)` is true, from any thread, once
   the client has cancelled the call, its deadline has passed or the connection
   has gone; and `protobuf_c_grpc_server_call_on_end(call, func, data)` calls
@@ -313,7 +313,7 @@ time remaining is sent as `grpc-timeout`. Servers enforce it, and have
 * The loop enforces timeouts: a loop that is not running enforces nothing.
 
 **In a handler:** `protobuf_c_grpc_server_call_remaining_ms(call, &ms)`, with the
-call from `protobuf_c_grpc_current_call(request)`, returns 1 and the time left in
+call from `protobuf_c_grpc_current_call()`, returns 1 and the time left in
 milliseconds if the call has a deadline (the client's `grpc-timeout`, cut to
 `max_timeout_ms`, or `default_timeout_ms`), else 0. Give a call the handler
 makes what is left:
@@ -705,7 +705,7 @@ from it:
     say_hello(Greeter_AsyncSvc *s, const HelloRequest *req,
               HelloReply_AsyncSvcClosure closure, void *data)
     {
-            ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+            ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
             size_t n;
             const ProtobufCGrpcHeader *h =
                     protobuf_c_grpc_server_call_request_headers(call, &n);
@@ -722,9 +722,8 @@ from it:
 * **How much:** the most that is kept is `max_request_header_bytes` of
   `ProtobufCGrpcServerOptions` (0: 64 KiB) of names and values; later ones are
   dropped.
-* **Methods with a stream of requests** have no request message: the call is
-  found with `protobuf_c_grpc_current_call_for_requests(requests)`, with the
-  stream the handler was given.
+* **Where it works:** in the handler and what it calls, on the handler's thread.
+  Methods with a stream of requests are no different.
 * **Not the same as the authenticator's headers.** A `ProtobufCGrpcServerAuth`
   names the few headers it wants (`header_names`, `authorization` by default),
   and gets them before the handler is invoked; it can turn the call away. The
@@ -771,7 +770,7 @@ The same call sets what the response carries:
   worker thread, say) takes a reference first, and drops it when done:
 
         ProtobufCGrpcServerCall *call = protobuf_c_grpc_server_call_ref(
-                protobuf_c_grpc_current_call(&req->base));
+                protobuf_c_grpc_current_call());
         ... hand `call` and the closure to the worker ...
         /* on the worker: */
         protobuf_c_grpc_server_call_set_trailers(call, 1, trailers);

@@ -85,7 +85,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *service, const Example__HelloReques
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	char text[256];
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
+	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
 	static const ProtobufCGrpcHeader initial[] = { { "x-greeter", "libuv-server" } };
 	ProtobufCGrpcHeader trailer[1];
 	(void) service;

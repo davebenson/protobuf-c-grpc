@@ -288,8 +288,6 @@ struct ProtobufCGrpcServerCall {
 	Call *call;			/* NULL once the call is gone */
 	bool thread_safe;		/* the server is: `home` is its loop thread */
 	pthread_t home;
-	const void *key;		/* what _current_call() finds it by */
-	struct ProtobufCGrpcServerCall *reg_next, *reg_prev;	/* while in_handler */
 	char *principal;
 	PeerAddress remote;		/* the connection's, copied: the call may outlive it */
 	char *rq_buf;			/* the request headers point into this */
@@ -2001,64 +1999,14 @@ protobuf_c_grpc__server_stream_done_details(Call *c, const ProtobufCError *error
 
 /* ---- the handler's view of the call ---- */
 
-/* the calls whose handlers are running (their `key`s are what the handlers
- * were given), for protobuf_c_grpc_current_call() from any thread */
-static pthread_mutex_t registry_mu = PTHREAD_MUTEX_INITIALIZER;
-static ProtobufCGrpcServerCall *registry_head;
-
-static void
-registry_add(ProtobufCGrpcServerCall *m)
-{
-	pthread_mutex_lock(&registry_mu);
-	m->reg_prev = NULL;
-	m->reg_next = registry_head;
-	if (registry_head != NULL)
-		registry_head->reg_prev = m;
-	registry_head = m;
-	pthread_mutex_unlock(&registry_mu);
-}
-
-static void
-registry_remove(ProtobufCGrpcServerCall *m)
-{
-	pthread_mutex_lock(&registry_mu);
-	if (m->reg_prev != NULL)
-		m->reg_prev->reg_next = m->reg_next;
-	else if (registry_head == m)
-		registry_head = m->reg_next;
-	if (m->reg_next != NULL)
-		m->reg_next->reg_prev = m->reg_prev;
-	m->reg_next = m->reg_prev = NULL;
-	pthread_mutex_unlock(&registry_mu);
-}
-
-static ProtobufCGrpcServerCall *
-registry_find(const void *key)
-{
-	ProtobufCGrpcServerCall *m, *found = NULL;
-
-	if (key == NULL)
-		return NULL;
-	pthread_mutex_lock(&registry_mu);
-	for (m = registry_head; m != NULL; m = m->reg_next)
-		if (m->key == key) {
-			found = m;
-			break;
-		}
-	pthread_mutex_unlock(&registry_mu);
-	return found;
-}
+/* the call whose handler this thread is running, for
+ * protobuf_c_grpc_current_call() */
+static _Thread_local ProtobufCGrpcServerCall *current_call;
 
 ProtobufCGrpcServerCall *
-protobuf_c_grpc_current_call(const ProtobufCMessage *request)
+protobuf_c_grpc_current_call(void)
 {
-	return registry_find(request);
-}
-
-ProtobufCGrpcServerCall *
-protobuf_c_grpc_current_call_for_requests(const ProtobufCPushStream *requests)
-{
-	return registry_find(requests);
+	return current_call;
 }
 
 /* Is the caller entitled to use the call: is it in the handler, or does it hold
@@ -2452,14 +2400,17 @@ server_invoke(Call *c, const ProtobufCMessage *input)
 	c->refs++;
 	c->refs++;			/* until this function is done */
 	c->in_invoke = true;
-	/* the handler finds the call by what it was given */
-	c->meta->key = requests != NULL ? (const void *) requests : (const void *) input;
 	pthread_mutex_lock(&c->meta->mu);
 	c->meta->in_handler = true;
 	pthread_mutex_unlock(&c->meta->mu);
-	registry_add(c->meta);
-	c->service->invoke(c->service, &data);
-	registry_remove(c->meta);
+	{
+		/* a handler may run inside another (one that runs the loop) */
+		ProtobufCGrpcServerCall *outer = current_call;
+
+		current_call = c->meta;
+		c->service->invoke(c->service, &data);
+		current_call = outer;
+	}
 	pthread_mutex_lock(&c->meta->mu);
 	c->meta->in_handler = false;
 	pthread_mutex_unlock(&c->meta->mu);

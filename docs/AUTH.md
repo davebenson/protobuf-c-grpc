@@ -20,7 +20,7 @@ presented a verified certificate: see [Mutual TLS and peer identity](TRANSPORTS.
 verdict of `PROTOBUF_C_ERROR_OK` lets the call through, with an optional
 *principal* (a user name, say) that the handler reads with
 `protobuf_c_grpc_server_call_principal()` on the call that
-`protobuf_c_grpc_current_call(request)` gives it, inside its `invoke` (or
+`protobuf_c_grpc_current_call()` gives it, inside its `invoke` (or
 afterwards, if it took a reference with `protobuf_c_grpc_server_call_ref()`). Any other status (`UNAUTHENTICATED`, `PERMISSION_DENIED`...) ends the
 call with it and the handler is never invoked.
 

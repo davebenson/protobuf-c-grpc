@@ -94,9 +94,9 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	char text[128];
 	(void) s;
 	handler_calls++;
-	check_peer(protobuf_c_grpc_current_call(&req->base));
+	check_peer(protobuf_c_grpc_current_call());
 	snprintf(text, sizeof text, "Hello, %s as %s", req->name,
-		 principal_or_dash(protobuf_c_grpc_current_call(&req->base)));
+		 principal_or_dash(protobuf_c_grpc_current_call()));
 	reply.message = text;
 	cl(&reply, NULL, d);
 }
@@ -160,7 +160,7 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 	test_assert(ss != NULL);
 	handler_calls++;
 	snprintf(ss->who, sizeof ss->who, "%s",
-		 principal_or_dash(protobuf_c_grpc_current_call_for_requests(requests)));
+		 principal_or_dash(protobuf_c_grpc_current_call()));
 	ss->cl = cl;
 	ss->d = d;
 	requests->message = sum_message;
@@ -462,6 +462,9 @@ main(void)
 	ProtobufCGrpcBearerAuthOptions bo = PROTOBUF_C_GRPC_BEARER_AUTH_OPTIONS_INIT;
 	unsigned port = test_free_port();
 	size_t i;
+
+	/* no handler is running */
+	test_assert(protobuf_c_grpc_current_call() == NULL);
 
 	services[0] = &greeter.base;
 	loop = test_loop_new();
