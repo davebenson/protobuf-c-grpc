@@ -1,5 +1,4 @@
-/**
- * @file
+/*
  * Copyright (c) 2026, The protobuf-c authors.
  * All rights reserved.
  *
@@ -27,7 +26,7 @@
  */
 
 /*! \file
- * \brief protobuf-c public API for the protobuf text format.
+ * \brief Reading and writing messages in the protobuf text format.
  */
 
 #ifndef PROTOBUF_C_TEXT_H

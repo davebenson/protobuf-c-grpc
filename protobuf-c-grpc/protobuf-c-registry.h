@@ -1,5 +1,4 @@
-/**
- * @file
+/*
  * Copyright (c) 2026, The protobuf-c authors.
  * All rights reserved.
  *
@@ -27,7 +26,7 @@
  */
 
 /*! \file
- * \brief protobuf-c public API for the type registry.
+ * \brief The type registry: descriptors, found by name.
  */
 
 #ifndef PROTOBUF_C_REGISTRY_H

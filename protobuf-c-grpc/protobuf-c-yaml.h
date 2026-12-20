@@ -1,5 +1,4 @@
-/**
- * @file
+/*
  * Copyright (c) 2026, The protobuf-c authors.
  * All rights reserved.
  *
@@ -26,8 +25,9 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/*
- * protobuf-c-yaml: writing messages as YAML. (There is no YAML parser.)
+/**
+ * @file
+ * Writing messages as YAML. (There is no YAML parser.)
  */
 #ifndef PROTOBUF_C_YAML_H
 #define PROTOBUF_C_YAML_H

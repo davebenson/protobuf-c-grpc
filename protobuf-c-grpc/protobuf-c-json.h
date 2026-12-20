@@ -1,5 +1,4 @@
-/**
- * @file
+/*
  * Copyright (c) 2026, The protobuf-c authors.
  * All rights reserved.
  *
@@ -27,7 +26,7 @@
  */
 
 /*! \file
- * \brief protobuf-c public API for reading messages from JSON.
+ * \brief Reading and writing messages as JSON.
  */
 
 #ifndef PROTOBUF_C_JSON_H

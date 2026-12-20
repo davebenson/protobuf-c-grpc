@@ -525,14 +525,48 @@ def render_guide(g):
     write(guide_page(g), title, [], f"<h1>{esc(title)}</h1>{body}{extra}")
 
 
+# The groups of the reference page, in order: headers by their names without
+# "protobuf-c-".
+GROUPS = [
+    ("Core", "grpc grpc-server grpc-client grpc-common grpc-synchronous "
+             "grpc-conn grpc-svc grpc-streams grpc-error grpc-status grpc-main "
+             "grpc-lb grpc-subchannel grpc-events grpc-stats"),
+    ("IO Systems", "grpc-io grpc-poll grpc-epoll grpc-uring grpc-uv grpc-glib "
+                   "grpc-dispatch"),
+    ("TLS", "grpc-openssl grpc-gnutls"),
+    ("Authentication", "grpc-auth grpc-password grpc-oauth grpc-gcp"),
+    ("Validation", "grpc-validator grpc-protovalidate"),
+    ("Compression", "grpc-compress grpc-zlib grpc-snappy grpc-zstd"),
+    ("Formats", "json text yaml"),
+    ("Utilities", "registry registry-reflection grpc-describe message-unpack "
+                  "secure-buffer grpc-file grpc-pipe grpc-threadpool "
+                  "grpc-idmap grpc-features grpc-http1 grpc-log "
+                  "grpc-prometheus grpc-otlp"),
+]
+
+
 def render_reference():
-    rows = ""
-    for h in headers:
-        short = posixpath.basename(source_of(h))[:-2]
-        rows += (f'<tr><td><a href="{header_page(h)}">{esc(short)}</a></td>'
-                 f'<td>{esc(text(h.find("briefdescription")).removeprefix(short + ": "))}</td></tr>')
-    write("reference.html", f"Reference — {TITLE}", [],
-          f'<h1>API Reference</h1><table class="index">{rows}</table>')
+    by_name = {posixpath.basename(source_of(h))[:-2].removeprefix("protobuf-c-"): h
+               for h in headers}
+    groups = [(title, [by_name.pop(n) for n in members.split() if n in by_name])
+              for title, members in GROUPS]
+    if by_name:
+        print(f"warning: in no group of the reference page: {', '.join(by_name)}")
+        groups.append(("Other", list(by_name.values())))
+    nav, body = [], "<h1>API Reference</h1>"
+    for title, members in groups:
+        if not members:
+            continue
+        anchor = title.lower().replace(" ", "-")
+        nav.append((anchor, title))
+        rows = ""
+        for h in members:
+            short = posixpath.basename(source_of(h))[:-2]
+            brief = text(h.find("briefdescription")).removeprefix(short + ": ")
+            rows += (f'<tr><td><a href="{header_page(h)}">{esc(short)}</a></td>'
+                     f"<td>{esc(brief)}</td></tr>")
+        body += f'<h2 id="{anchor}">{title}</h2><table class="index">{rows}</table>'
+    write("reference.html", f"Reference — {TITLE}", nav, body)
 
 
 STYLE = """\
@@ -562,6 +596,7 @@ table { border-collapse: collapse; }
 table.sum td { padding: 1px 6px 1px 0; vertical-align: baseline; }
 table.sum td.ret { text-align: right; color: #777; padding-left: 24px; }
 table.index td { padding: 4px 16px 4px 0; vertical-align: top; }
+table.index td:first-child { min-width: 270px; white-space: nowrap; }
 table.doc td, table.doc th { border: 1px solid #ddd; padding: 4px 9px;
                              text-align: left; vertical-align: top; }
 dd { margin-bottom: 6px; }

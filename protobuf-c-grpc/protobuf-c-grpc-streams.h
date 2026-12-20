@@ -1,5 +1,4 @@
-/**
- * @file
+/*
  * Copyright (c) 2008-2025, Dave Benson and the protobuf-c authors.
  * All rights reserved.
  *
@@ -28,7 +27,8 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/*! \file
+/**
+ * \file
  * Streams of messages: ProtobufCPushStream, used by streaming service methods,
  * and ProtobufCPullStream. protobuf-c.h declares both as opaque types.
  */

@@ -1,6 +1,6 @@
 /**
  * @file
- * protobuf-c-grpc, "sans-I/O": connections for a caller that owns the sockets
+ * "Sans-I/O": connections for a caller that owns the sockets
  * (and TLS) itself, as tests do. Most programs do not need this: they give a
  * server or client an I/O system and let it run its own connections (see
  * protobuf-c-grpc.h).

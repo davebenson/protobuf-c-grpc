@@ -1,5 +1,4 @@
-/**
- * @file
+/*
  * Copyright (c) 2026, The protobuf-c authors.
  * All rights reserved.
  *
@@ -26,7 +25,8 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/*
+/**
+ * @file
  * Filling a registry from a gRPC server's reflection service, to call a
  * server for which there is no generated code. This is a library of its own,
  * protobuf-c-registry-reflection, which needs protobuf-c-grpc.
