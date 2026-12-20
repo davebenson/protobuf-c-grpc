@@ -500,6 +500,12 @@ void protobuf_c_grpc__conn_expire_calls(ProtobufCGrpcConn *conn);
 /* the client's observers */
 ProtobufCGrpcObservers *protobuf_c_grpc__client_obs(ProtobufCGrpcClient *client);
 
+/* Is `path` one that a service can be under? */
+bool protobuf_c_grpc__service_path_ok(const char *path);
+/* What a handle's methods are under; set_path takes `path`, from malloc(). */
+const char *protobuf_c_grpc__client_service_path(const ProtobufCAsyncSvc *service);
+void protobuf_c_grpc__client_service_set_path(ProtobufCAsyncSvc *service, char *path);
+
 /* protobuf-c-grpc.c: a client service handle bound to a client */
 ProtobufCAsyncSvc *protobuf_c_grpc__client_service_new(
 	ProtobufCGrpcClient *client, const ProtobufCSvcDescriptor *d,

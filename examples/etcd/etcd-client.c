@@ -427,12 +427,12 @@ usage(void)
 static void
 run(const char *cmd, int argc, char **argv)
 {
-	ProtobufCAsyncSvc *kv = protobuf_c_grpc_client_get_service(
-		client, &etcdserverpb__kv__svc_descriptor);
-	ProtobufCAsyncSvc *watch = protobuf_c_grpc_client_get_service(
-		client, &etcdserverpb__watch__svc_descriptor);
-	ProtobufCAsyncSvc *lease = protobuf_c_grpc_client_get_service(
-		client, &etcdserverpb__lease__svc_descriptor);
+	ProtobufCAsyncSvc *kv = protobuf_c_grpc_client_add_service(
+		client, &etcdserverpb__kv__svc_descriptor, NULL);
+	ProtobufCAsyncSvc *watch = protobuf_c_grpc_client_add_service(
+		client, &etcdserverpb__watch__svc_descriptor, NULL);
+	ProtobufCAsyncSvc *lease = protobuf_c_grpc_client_add_service(
+		client, &etcdserverpb__lease__svc_descriptor, NULL);
 	ProtobufCAsyncSvc *auth = auth_svc;
 
 	if (deadline_ms != 0) {
@@ -639,8 +639,8 @@ main(int argc, char **argv)
 		o.credentials = &login->base;
 	}
 	client = protobuf_c_grpc_client_new(&o);
-	auth_svc = protobuf_c_grpc_client_get_service(
-		client, &etcdserverpb__auth__svc_descriptor);
+	auth_svc = protobuf_c_grpc_client_add_service(
+		client, &etcdserverpb__auth__svc_descriptor, NULL);
 	if (login != NULL)
 		login->auth = auth_svc;
 	deadline_ms = timeout_ms;

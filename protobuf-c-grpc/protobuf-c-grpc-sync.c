@@ -360,14 +360,27 @@ face_destroy(ProtobufCSyncSvc *service)
 	(void) service;
 }
 
+static SyncFace *
+find_face(ProtobufCGrpcSyncClient *s, const ProtobufCSvcDescriptor *descriptor)
+{
+	SyncFace *face;
+
+	for (face = s->faces; face != NULL; face = face->next)
+		if (strcmp(face->base.descriptor->name, descriptor->name) == 0)
+			break;
+	return face;
+}
+
 ProtobufCSyncSvc *
-protobuf_c_grpc_sync_client_try_get_service(
+protobuf_c_grpc_sync_client_try_add_service(
 	ProtobufCGrpcSyncClient *s,
 	const ProtobufCSvcDescriptor *descriptor,
-				ProtobufCError *error)
+	const ProtobufCGrpcClientServiceOptions *options,
+	ProtobufCError *error)
 {
 	ProtobufCGrpc__Waiter *w = &shared;
-	SyncFace *face;
+	ProtobufCAsyncSvc *handle;
+	SyncFace *face = NULL;
 
 	if (s == NULL || descriptor == NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
@@ -375,15 +388,15 @@ protobuf_c_grpc_sync_client_try_get_service(
 		return NULL;
 	}
 	waiter_enter(w);
-	for (face = s->faces; face != NULL; face = face->next)
-		if (face->base.descriptor == descriptor)
-			break;
-	if (face == NULL) {
-		ProtobufCAsyncSvc *handle = protobuf_c_grpc_client_try_get_service(
-			s->client, descriptor, error);
-
-		face = handle != NULL ? calloc(1, sizeof(*face)) : NULL;
-		if (face != NULL) {
+	/* the client refuses a service that conflicts with one it has */
+	handle = protobuf_c_grpc_client_try_add_service(s->client, descriptor,
+							 options, error);
+	if (handle != NULL) {
+		face = calloc(1, sizeof(*face));
+		if (face == NULL) {
+			protobuf_c_grpc__error_set(error,
+				PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+		} else {
 			face->base.descriptor = descriptor;
 			face->base.invoke = face_invoke;
 			face->base.free_message = face_free_message;
@@ -391,9 +404,6 @@ protobuf_c_grpc_sync_client_try_get_service(
 			face->handle = handle;
 			face->next = s->faces;
 			s->faces = face;
-		} else if (handle != NULL) {
-			protobuf_c_grpc__error_set(error,
-				PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		}
 	}
 	waiter_leave(w);
@@ -401,17 +411,35 @@ protobuf_c_grpc_sync_client_try_get_service(
 }
 
 ProtobufCSyncSvc *
-protobuf_c_grpc_sync_client_get_service(
+protobuf_c_grpc_sync_client_add_service(
 	ProtobufCGrpcSyncClient *client,
-	const ProtobufCSvcDescriptor *descriptor)
+	const ProtobufCSvcDescriptor *descriptor,
+	const ProtobufCGrpcClientServiceOptions *options)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCSyncSvc *service =
-		protobuf_c_grpc_sync_client_try_get_service(client, descriptor, &error);
+		protobuf_c_grpc_sync_client_try_add_service(client, descriptor,
+							     options, &error);
 
 	if (service == NULL)
-		protobuf_c_grpc__fatal("sync_client_get_service", &error);
+		protobuf_c_grpc__fatal("sync_client_add_service", &error);
 	return service;
+}
+
+ProtobufCSyncSvc *
+protobuf_c_grpc_sync_client_get_service(
+	ProtobufCGrpcSyncClient *s,
+	const ProtobufCSvcDescriptor *descriptor)
+{
+	ProtobufCGrpc__Waiter *w = &shared;
+	SyncFace *face;
+
+	if (s == NULL || descriptor == NULL || descriptor->name == NULL)
+		return NULL;
+	waiter_enter(w);
+	face = find_face(s, descriptor);
+	waiter_leave(w);
+	return face != NULL ? &face->base : NULL;
 }
 
 void

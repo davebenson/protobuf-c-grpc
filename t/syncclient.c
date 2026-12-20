@@ -1059,8 +1059,8 @@ main(void)
 
 	client = new_client(port);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_sync_client_get_service(client,
-					&example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_sync_client_add_service(client,
+					&example__greeter__svc_descriptor, NULL);
 	test_assert(svc != NULL);
 
 	/* one thread: it runs the loop itself */
@@ -1085,8 +1085,8 @@ main(void)
 	test_sync_headers();
 
 	test_server_streaming();
-	counter_svc = protobuf_c_grpc_sync_client_get_service(client,
-					&loopback__counter__svc_descriptor);
+	counter_svc = protobuf_c_grpc_sync_client_add_service(client,
+					&loopback__counter__svc_descriptor, NULL);
 	test_assert(counter_svc != NULL);
 	test_bidi();
 
@@ -1100,8 +1100,8 @@ main(void)
 	/* nothing listens there */
 	dead = new_client(test_free_port());
 	test_assert(dead != NULL);
-	dead_svc = protobuf_c_grpc_sync_client_get_service(dead,
-					&example__greeter__svc_descriptor);
+	dead_svc = protobuf_c_grpc_sync_client_add_service(dead,
+					&example__greeter__svc_descriptor, NULL);
 	expect(dead_svc, "x", PROTOBUF_C_ERROR_UNAVAILABLE);
 	expect(dead_svc, "x", PROTOBUF_C_ERROR_UNAVAILABLE);	/* backing off */
 	test_client_streaming(dead_svc);

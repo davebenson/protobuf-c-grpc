@@ -152,8 +152,8 @@ main(int argc, char **argv)
 		o.on_call_done = on_done;
 		o.user_data = &conns[i];
 		conns[i].client = protobuf_c_grpc_client_new(&o);
-		conns[i].service = protobuf_c_grpc_client_get_service(
-			conns[i].client, &stress__stress__svc_descriptor);
+		conns[i].service = protobuf_c_grpc_client_add_service(
+			conns[i].client, &stress__stress__svc_descriptor, NULL);
 		call(&conns[i]);
 		/* not all at once: the server's listen queue is short */
 		while (i + 1 - n_warm >= 32 || (i == n_conns - 1 && n_warm < n_conns))

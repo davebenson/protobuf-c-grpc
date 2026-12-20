@@ -346,9 +346,11 @@ worker(void *unused)
 							      &mine.base) == -1);
 	}
 
-	/* the same handle comes back for a service */
+	/* the handle is found again, and the service cannot be added twice */
 	test_assert(protobuf_c_grpc_sync_client_get_service(sclient,
 			&example__greeter__svc_descriptor) == ssvc);
+	test_assert(protobuf_c_grpc_sync_client_try_add_service(sclient,
+			&example__greeter__svc_descriptor, NULL, NULL) == NULL);
 
 	atomic_store(&worker_done, 1);
 	return NULL;
@@ -436,8 +438,8 @@ new_client(unsigned port, ProtobufCAsyncSvc **service)
 	co.initial_backoff_ms = 60000;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	*service = protobuf_c_grpc_client_get_service(c,
-					&example__greeter__svc_descriptor);
+	*service = protobuf_c_grpc_client_add_service(c,
+					&example__greeter__svc_descriptor, NULL);
 	test_assert(*service != NULL);
 	return c;
 }
@@ -474,16 +476,16 @@ main(void)
 		sco.on_call_done = call_done;
 		sclient = protobuf_c_grpc_sync_client_new(&sco);
 		test_assert(sclient != NULL);
-		ssvc = protobuf_c_grpc_sync_client_get_service(sclient,
-					&example__greeter__svc_descriptor);
+		ssvc = protobuf_c_grpc_sync_client_add_service(sclient,
+					&example__greeter__svc_descriptor, NULL);
 		test_assert(ssvc != NULL);
 		sco.on_call_done = NULL;
 		sco.port = test_free_port();
 		sco.initial_backoff_ms = 60000;
 		dead_sclient = protobuf_c_grpc_sync_client_new(&sco);
 		test_assert(dead_sclient != NULL);
-		dead_ssvc = protobuf_c_grpc_sync_client_get_service(
-			dead_sclient, &example__greeter__svc_descriptor);
+		dead_ssvc = protobuf_c_grpc_sync_client_add_service(
+			dead_sclient, &example__greeter__svc_descriptor, NULL);
 		test_assert(dead_ssvc != NULL);
 	}
 

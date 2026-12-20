@@ -286,8 +286,8 @@ main(void)
 		co.user_data = cs;
 		cs->client = protobuf_c_grpc_client_new(&co);
 		test_assert(cs->client != NULL);
-		svc = protobuf_c_grpc_client_get_service(
-			cs->client, &example__greeter__svc_descriptor);
+		svc = protobuf_c_grpc_client_add_service(
+			cs->client, &example__greeter__svc_descriptor, NULL);
 		snprintf(name, sizeof name, "c%zu", i);
 		req.name = name;
 		{

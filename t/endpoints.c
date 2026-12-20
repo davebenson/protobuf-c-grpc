@@ -227,7 +227,6 @@ finish_cb(void *unused)
 static void
 start_calls(void)
 {
-	ProtobufCAsyncSvc *svc2;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	TestUp *in;
 	int i;
@@ -247,12 +246,18 @@ start_calls(void)
 
 	/* a call that the server never answers, with a 150 ms deadline: the
 	 * server's own timer (set up by the builder) must end it */
-	svc2 = protobuf_c_grpc_client_get_service(client,
-						   &example__greeter__svc_descriptor);
-	test_assert(protobuf_c_grpc_client_service_set_timeout_ms(svc2, 150) == 0);
-	req.name = "slow";
-	req.count = 1;
-	example__greeter__async_svc__say_hello_many(svc2, &req, replies_stream());
+	{
+		ProtobufCGrpcClientCaller caller;
+
+		test_assert(protobuf_c_grpc_client_caller_init(&caller,
+			protobuf_c_grpc_client_get_service(client,
+				&example__greeter__svc_descriptor)) == 0);
+		caller.timeout_ms = 150;
+		req.name = "slow";
+		req.count = 1;
+		example__greeter__async_svc__say_hello_many(&caller.service, &req,
+							     replies_stream());
+	}
 }
 
 /*
@@ -389,8 +394,8 @@ run(int mode)
 
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
-						  &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client,
+						  &example__greeter__svc_descriptor, NULL);
 	test_assert(svc != NULL);
 
 	timer_io = test_loop_new_io(loop);

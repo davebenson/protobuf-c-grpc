@@ -71,7 +71,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
 	t/threads.c t/threads-server.c t/idmap.c t/status.c t/status-calls.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/lb.c t/syncsvc.c t/auth.c t/stats.c t/prometheus.c t/prometheus-labels.c t/otlp.c t/log.c t/trace.c t/validator.c docs/EVENTS.md libprotobuf-c-grpc-prometheus.pc.in docs/METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
-	t/test-assert.h t/stream-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
+	t/test-assert.h t/stream-helpers.h t/service-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
 	t/protovalidate/checker.proto t/protovalidate/grpc-test.c t/http1-server.c \
 	examples/greeter.proto examples/libuv-server.c \
 	examples/libuv-client.c examples/cloud-auth-client.c examples/smoke-test.sh examples/background-rpc.c \

@@ -33,7 +33,7 @@ int main(int argc, char **argv)
 
 	ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&co);
 	ProtobufCAsyncSvc *service =
-		protobuf_c_grpc_client_get_service(client, &demo__echo__svc_descriptor);
+		protobuf_c_grpc_client_add_service(client, &demo__echo__svc_descriptor, NULL);
 	protobuf_c_grpc_main_add_periodic(1000, send_note, service);
 	protobuf_c_grpc_main_run();
 	return 0;

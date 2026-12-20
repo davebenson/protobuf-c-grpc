@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -502,25 +503,69 @@ protobuf_c_grpc__client_acquire_conn(ProtobufCGrpcClient *c)
 }
 
 ProtobufCAsyncSvc *
-protobuf_c_grpc_client_try_get_service(ProtobufCGrpcClient *c,
+protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 				    const ProtobufCSvcDescriptor *descriptor,
+				const ProtobufCGrpcClientServiceOptions *options,
 				ProtobufCError *error)
 {
 	ProtobufCAsyncSvc *svc;
 	ProtobufCAsyncSvc **h;
+	char *path;
+	size_t i;
 
 	if (c->shutting_down) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
 			"the client is being freed");
 		return NULL;
 	}
-	svc = protobuf_c_grpc__client_service_new(c, descriptor,
-						   c->options.default_timeout_ms);
-	if (svc == NULL) {
+	if (descriptor->name == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the descriptor of the service has no name");
+		return NULL;
+	}
+	if (options != NULL && options->struct_size <
+	    offsetof(ProtobufCGrpcClientServiceOptions, path) + sizeof options->path)
+		options = NULL;
+	if (options != NULL && options->path != NULL) {
+		if (!protobuf_c_grpc__service_path_ok(options->path)) {
+			protobuf_c_grpc__error_set(error,
+				PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"bad path \"%s\"", options->path);
+			return NULL;
+		}
+		path = strdup(options->path);
+	} else {
+		size_t n = strlen(descriptor->name) + 2;
+
+		path = malloc(n);
+		if (path != NULL)
+			snprintf(path, n, "/%s", descriptor->name);
+	}
+	if (path == NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");
 		return NULL;
 	}
+	for (i = 0; i < c->n_handles; i++)
+		if (strcmp(c->handles[i]->descriptor->name, descriptor->name) == 0 ||
+		    strcmp(protobuf_c_grpc__client_service_path(c->handles[i]),
+			   path) == 0) {
+			protobuf_c_grpc__error_set(error,
+				PROTOBUF_C_ERROR_ALREADY_EXISTS,
+				"%s: the service or its path %s is already added",
+				descriptor->name, path);
+			free(path);
+			return NULL;
+		}
+	svc = protobuf_c_grpc__client_service_new(c, descriptor,
+						   c->options.default_timeout_ms);
+	if (svc == NULL) {
+		free(path);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
+		return NULL;
+	}
+	protobuf_c_grpc__client_service_set_path(svc, path);	/* now its own */
 	if (protobuf_c_grpc__obs_service_added(&c->obs, descriptor) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
@@ -551,16 +596,33 @@ protobuf_c_grpc_client_try_get_service(ProtobufCGrpcClient *c,
 }
 
 ProtobufCAsyncSvc *
-protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *client,
-				    const ProtobufCSvcDescriptor *descriptor)
+protobuf_c_grpc_client_add_service(ProtobufCGrpcClient *client,
+				    const ProtobufCSvcDescriptor *descriptor,
+				    const ProtobufCGrpcClientServiceOptions *options)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCAsyncSvc *service =
-		protobuf_c_grpc_client_try_get_service(client, descriptor, &error);
+		protobuf_c_grpc_client_try_add_service(client, descriptor,
+							options, &error);
 
 	if (service == NULL)
-		protobuf_c_grpc__fatal("client_get_service", &error);
+		protobuf_c_grpc__fatal("client_add_service", &error);
 	return service;
+}
+
+ProtobufCAsyncSvc *
+protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *client,
+				    const ProtobufCSvcDescriptor *descriptor)
+{
+	size_t i;
+
+	if (client->shutting_down || descriptor->name == NULL)
+		return NULL;
+	for (i = 0; i < client->n_handles; i++)
+		if (strcmp(client->handles[i]->descriptor->name,
+			   descriptor->name) == 0)
+			return client->handles[i];
+	return NULL;
 }
 
 void

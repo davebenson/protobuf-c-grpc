@@ -77,7 +77,7 @@ int main(void)
 	co.port = 50051;
 	ProtobufCGrpcSyncClient *client = protobuf_c_grpc_sync_client_new(&co);
 	ProtobufCSyncSvc *service =
-		protobuf_c_grpc_sync_client_get_service(client, &demo__echo__svc_descriptor);
+		protobuf_c_grpc_sync_client_add_service(client, &demo__echo__svc_descriptor, NULL);
 
 	Demo__Note note = DEMO__NOTE__INIT;
 	note.text = "hello";
@@ -126,7 +126,7 @@ int main(void)
 
 	ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&co);
 	ProtobufCAsyncSvc *service =
-		protobuf_c_grpc_client_get_service(client, &demo__echo__svc_descriptor);
+		protobuf_c_grpc_client_add_service(client, &demo__echo__svc_descriptor, NULL);
 	protobuf_c_grpc_main_add_periodic(1000, send_note, service);
 	protobuf_c_grpc_main_run();
 	return 0;

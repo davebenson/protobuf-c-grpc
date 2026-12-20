@@ -559,7 +559,7 @@ run_scenario(unsigned styles)
 	tio = test_loop_new_io(loop);
 	tio->ref(tio);
 	step_timer = tio->timer_new(tio, step, NULL);
-	issue_calls(protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor));
+	issue_calls(protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL));
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
 	protobuf_c_grpc_stats_observer_free(sobs);

@@ -95,6 +95,8 @@ struct ClientService {
 	ProtobufCGrpcConn *conn;	/* direct mode */
 	ClientService *next;
 	ProtobufCGrpcMethodValidators *validators;	/* channel mode: by method, or NULL */
+	char *path;		/* channel mode: what its methods are under, or
+				 * NULL for "/" and the service's name */
 };
 
 /* ProtobufCGrpcConn::drain: winding a connection down */
@@ -3501,6 +3503,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	Call *c;
 	ProtobufCGrpcCallCredentials *creds;
 	char *path;
+	const char *prefix;
 	size_t plen;
 	int64_t sid;
 	ProtobufCGrpcObservers *obs = cs->client
@@ -3569,7 +3572,9 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			PROTOBUF_C_ERROR_UNAVAILABLE, "no connection");
 		return;
 	}
-	plen = strlen(d->name) + strlen(m->name) + 3;
+	prefix = cs->path;
+	plen = (prefix != NULL ? strlen(prefix) : strlen(d->name) + 1) +
+	       strlen(m->name) + 2;
 	path = malloc(plen);
 	c = call_new(conn, 0);
 	if (path == NULL || c == NULL) {
@@ -3584,7 +3589,10 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		return;
 	}
-	snprintf(path, plen, "/%s/%s", d->name, m->name);
+	if (prefix != NULL)
+		snprintf(path, plen, "%s/%s", prefix, m->name);
+	else
+		snprintf(path, plen, "/%s/%s", d->name, m->name);
 	/* a call from another thread has its ID, and may have heard it */
 	c->call_id = t->call_id != 0 ? t->call_id : new_call_id(t);
 	call_count_start(c, obs, d, index, t->n_request_headers, t->request_headers);
@@ -3902,7 +3910,20 @@ protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service)
 	ClientService *cs = (ClientService *) service;
 
 	protobuf_c_grpc__validators_free(service->descriptor->n_methods, cs->validators);
+	free(((ClientService *) service)->path);
 	free(service);
+}
+
+const char *
+protobuf_c_grpc__client_service_path(const ProtobufCAsyncSvc *service)
+{
+	return ((const ClientService *) service)->path;
+}
+
+void
+protobuf_c_grpc__client_service_set_path(ProtobufCAsyncSvc *service, char *path)
+{
+	((ClientService *) service)->path = path;	/* freed with the handle */
 }
 
 void
@@ -5113,8 +5134,8 @@ protobuf_c_grpc_server_free(ProtobufCGrpcServer *server)
 
 /* A usable URL prefix: "/", segments, no trailing "/", nothing that a request line
  * cannot carry. */
-static bool
-service_path_ok(const char *p)
+bool
+protobuf_c_grpc__service_path_ok(const char *p)
 {
 	size_t i, n = strlen(p);
 
@@ -5151,7 +5172,7 @@ protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsy
 						      sizeof options->path)
 		options = NULL;
 	if (options != NULL && options->path != NULL) {
-		if (!service_path_ok(options->path)) {
+		if (!protobuf_c_grpc__service_path_ok(options->path)) {
 			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
 				"bad path \"%s\"", options->path);
 			return -1;

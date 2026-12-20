@@ -369,8 +369,8 @@ run_client_c(int fd)
 	client_io->ref(client_io);		/* ours, for the finish timer */
 	finish_timer = client_io->timer_new(client_io, finish, NULL);
 	test_assert(finish_timer != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
-						  &stress__stress__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client,
+						  &stress__stress__svc_descriptor, NULL);
 	test_assert(svc != NULL);
 
 	/* one call that is not counted, to connect; its end (on_call_done)

@@ -452,8 +452,8 @@ tick(void *unused)
 			client2 = protobuf_c_grpc_client_new(&co);
 			test_assert(client2 != NULL);
 			n_done = 0;
-			say_hello(protobuf_c_grpc_client_get_service(client2,
-				&example__greeter__svc_descriptor), "ann");
+			say_hello(protobuf_c_grpc_client_add_service(client2,
+				&example__greeter__svc_descriptor, NULL), "ann");
 		}
 		phase = 4;
 		ticks = 0;
@@ -491,8 +491,8 @@ tick(void *unused)
 			client3 = protobuf_c_grpc_client_new(&co);
 			test_assert(client3 != NULL);
 			n_done = 0;
-			say_hello(protobuf_c_grpc_client_get_service(client3,
-				&example__greeter__svc_descriptor), "ann");
+			say_hello(protobuf_c_grpc_client_add_service(client3,
+				&example__greeter__svc_descriptor, NULL), "ann");
 		}
 		phase = 5;
 		ticks = 0;
@@ -729,10 +729,10 @@ main(void)
 	co.n_observers = 1;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
 	nope_descriptor = example__greeter__svc_descriptor;
 	nope_descriptor.name = "example.Nope";
-	svc_nope = protobuf_c_grpc_client_get_service(client, &nope_descriptor);
+	svc_nope = protobuf_c_grpc_client_add_service(client, &nope_descriptor, NULL);
 	test_assert(svc != NULL && svc_nope != NULL);
 
 	tio = test_loop_new_io(loop);

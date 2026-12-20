@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "t/service-helpers.h"
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -127,8 +128,8 @@ static void
 call(int i, size_t name_len)
 {
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
-	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(
-		clients[i], &example__greeter__svc_descriptor);
+	ProtobufCAsyncSvc *svc = test_service(clients[i],
+					      &example__greeter__svc_descriptor);
 	char *name = malloc(name_len + 1);
 
 	test_assert(name != NULL);

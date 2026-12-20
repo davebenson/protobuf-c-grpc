@@ -319,8 +319,8 @@ main(void)
 	co.thread_safe = true;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
-					&example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client,
+					&example__greeter__svc_descriptor, NULL);
 	timer_io = test_loop_new_io(loop);
 	timer_io->ref(timer_io);
 	tick = timer_io->timer_new(timer_io, tick_cb, NULL);

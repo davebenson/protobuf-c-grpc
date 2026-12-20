@@ -189,8 +189,8 @@ main(int argc, char **argv)
 	client = protobuf_c_grpc_client_new(&opts);
 	uv_timer_init(loop, &finish_timer);
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service(client,
-			&example__greeter__svc_descriptor),
+		protobuf_c_grpc_client_add_service(client,
+			&example__greeter__svc_descriptor, NULL),
 		&req, on_reply, NULL);
 	uv_run(loop, UV_RUN_DEFAULT);
 	return failed;

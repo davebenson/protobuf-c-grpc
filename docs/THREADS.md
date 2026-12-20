@@ -3,11 +3,11 @@
 The library is single-threaded: everything is done from the thread that runs
 the event loop. A client can opt out of that for its calls. With
 `ProtobufCGrpcClientOptions.thread_safe` set, a service handle obtained from
-`protobuf_c_grpc_client_get_service()` may be invoked from any thread:
+`protobuf_c_grpc_client_add_service()` may be invoked from any thread:
 
     o.thread_safe = true;
     client = protobuf_c_grpc_client_new(&o);       /* on the loop's thread */
-    svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+    svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
     ...
     /* from any thread */
     example__greeter__async_svc__say_hello(svc, &req, on_reply, data);
@@ -24,7 +24,7 @@ reports, namely closures, `on_call_done` and the messages of streams, is
 delivered on the loop thread. Failures to start a call arrive through the
 closure or the response stream, as always.
 
-`protobuf_c_grpc_client_new()`, `_get_service()`, `_free()` and
+`protobuf_c_grpc_client_new()`, `_add_service()`, `_free()` and
 `_service_set_timeout_ms()` stay on the loop thread; stop the other threads
 before freeing the client. The I/O system must have a `post` function (the uv,
 poll, uring and GLib adapters do; the dispatch adapter cannot, because a
@@ -40,7 +40,7 @@ than wait, so many threads should bound what they have in flight.
 A `ProtobufCGrpcSyncClient` makes calls that wait, with no callbacks and no
 event loop of yours (`protobuf-c-grpc-synchronous.h`). It mirrors the
 asynchronous client: `ProtobufCGrpcSyncClientOptions`, `_sync_client_new()`,
-`_sync_client_get_service()` (which gives a `ProtobufCSyncSvc`, the waiting
+`_sync_client_add_service()` (which gives a `ProtobufCSyncSvc`, the waiting
 counterpart of `ProtobufCAsyncSvc`), and `ProtobufCGrpcSyncCaller` for per-call
 settings. Call the methods with the helpers protoc-gen-c generates, named for
 the method and ending `__sync`:
@@ -49,8 +49,8 @@ the method and ending `__sync`:
     o.host = "example.com";
     o.port = 50051;
     ProtobufCGrpcSyncClient *client = protobuf_c_grpc_sync_client_new(&o);
-    ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_get_service(
-        client, &example__greeter__svc_descriptor);
+    ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_add_service(
+        client, &example__greeter__svc_descriptor, NULL);
 
     ProtobufCError error;
     Example__HelloReply *reply =

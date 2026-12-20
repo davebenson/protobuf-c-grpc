@@ -42,7 +42,7 @@ struct ProtobufCRegistry;
  *   o.io = protobuf_c_grpc_io_system_new_uv(&uv_options);
  *   o.secure_transport = protobuf_c_grpc_secure_transport_system_new_openssl(&ssl_options);
  *   ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&o);
- *   ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &desc);
+ *   ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_add_service(client, &desc, NULL);
  */
 typedef struct ProtobufCGrpcClientOptions {
 	/** sizeof(ProtobufCGrpcClientOptions). */
@@ -90,7 +90,7 @@ typedef struct ProtobufCGrpcClientOptions {
 	 * the return value (an input stream is returned at once, and what
 	 * is sent on it is queued): failures arrive as for any call, through
 	 * the closure. Not thread safe, and to be done on the loop thread:
-	 * protobuf_c_grpc_client_new(), _get_service(), _free() and
+	 * protobuf_c_grpc_client_new(), _add_service(), _free() and
 	 * protobuf_c_grpc_client_service_set_timeout_ms(). Stop all other
 	 * threads before freeing the client.
 	 */
@@ -167,7 +167,7 @@ typedef struct ProtobufCGrpcClientOptions {
 	void *tracer_data;
 	/**
 	 * A factory of validators (protobuf-c-grpc-validator.h), asked for each method of each
-	 * service that protobuf_c_grpc_client_get_service() returns: a request that a validator
+	 * service that protobuf_c_grpc_client_add_service() returns: a request that a validator
 	 * refuses fails the call at once, without being sent (its closure or stream gets the
 	 * validator's status), and a response that one refuses ends the call with the
 	 * validator's status. NULL: nothing is checked. It stays yours and must outlive the client.
@@ -193,9 +193,31 @@ ProtobufCGrpcClient *protobuf_c_grpc_client_try_new(
 	const ProtobufCGrpcClientOptions *options, ProtobufCError *error);
 
 /**
- * A ProtobufCAsyncSvc for `descriptor` that talks to the server through this
- * client. The handle stays valid across reconnects and is owned by the
- * client (do not free it). Use protobuf_c_grpc_client_service_set_timeout_ms()
+ * Options for protobuf_c_grpc_client_add_service(); see the note about options
+ * structs in protobuf-c-grpc.h.
+ */
+typedef struct ProtobufCGrpcClientServiceOptions {
+	/** sizeof(ProtobufCGrpcClientServiceOptions). */
+	size_t struct_size;
+	/**
+	 * The path that the service's methods are under on the server: a method is
+	 * called at `path` + "/" + its name. Default: "/" and the descriptor's full
+	 * name, which is what gRPC servers serve; give the server's
+	 * ProtobufCGrpcServiceOptions::path if it has another. Copied.
+	 */
+	const char *path;
+} ProtobufCGrpcClientServiceOptions;
+
+#define PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcClientServiceOptions) }
+
+/**
+ * Add a service to the client: the ProtobufCAsyncSvc for `descriptor` that
+ * talks to the server through it. Each service is added once: it is an error to
+ * add one with the name, or the path (`options->path`, which `options` may
+ * leave out, or be NULL), of one that the client has.
+ * protobuf_c_grpc_client_get_service() finds it again. The handle stays valid
+ * across reconnects and is owned by the client (do not free it). Use protobuf_c_grpc_client_service_set_timeout_ms()
  * on it for deadlines.
  *
  * A stream of responses also gets a pause(), which makes the server wait
@@ -218,24 +240,32 @@ ProtobufCGrpcClient *protobuf_c_grpc_client_try_new(
  * stop writing: see protobuf_c_grpc_server_add_service(), whose rules for a
  * stream of responses apply to it too.
  *
- * Stops the program if it cannot give a handle.
+ * Stops the program if it cannot.
  */
+ProtobufCAsyncSvc *protobuf_c_grpc_client_add_service(
+	ProtobufCGrpcClient *client,
+	const ProtobufCSvcDescriptor *descriptor,
+	const ProtobufCGrpcClientServiceOptions *options);
+/** protobuf_c_grpc_client_add_service(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCAsyncSvc *protobuf_c_grpc_client_try_add_service(
+	ProtobufCGrpcClient *client,
+	const ProtobufCSvcDescriptor *descriptor,
+	const ProtobufCGrpcClientServiceOptions *options, ProtobufCError *error);
+
+/** The handle that protobuf_c_grpc_client_add_service() made for the
+ *  service of this name, or NULL if the client has none. */
 ProtobufCAsyncSvc *protobuf_c_grpc_client_get_service(
 	ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *descriptor);
-/** protobuf_c_grpc_client_get_service(), but a failure is returned: NULL,
- *  with the reason in `error` (may be NULL). */
-ProtobufCAsyncSvc *protobuf_c_grpc_client_try_get_service(
-	ProtobufCGrpcClient *client,
-	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
 
 /**
  * Set the timeout for calls made through this client service handle from now
  * on (0 = no deadline). The deadline runs from the moment the call is
  * started and covers the whole call, streaming included; it is also sent to
- * the server as `grpc-timeout`. Handles are cheap and independent, so for
- * different timeouts, get one handle per timeout from
- * protobuf_c_grpc_client_get_service(). Returns -1 if `service` is not a
+ * the server as `grpc-timeout`. It is one setting for all who call through the
+ * handle: for calls that need their own, use a ProtobufCGrpcClientCaller
+ * (protobuf-c-grpc-client-call.h). Returns -1 if `service` is not a
  * client service of this library.
  */
 int protobuf_c_grpc_client_service_set_timeout_ms(ProtobufCAsyncSvc *service,
@@ -251,7 +281,7 @@ void protobuf_c_grpc_client_free(ProtobufCGrpcClient *client);
 
 /**
  * The same for a client. Its per-method counters cover the services it has
- * handed out handles for with protobuf_c_grpc_client_get_service(), adding
+ * handed out handles for with protobuf_c_grpc_client_add_service(), adding
  * up all the handles of a service and all its connections. A call counts from
  * the moment it is invoked, including one that fails at once, as when the
  * client is backing off after a failed connection attempt (with a

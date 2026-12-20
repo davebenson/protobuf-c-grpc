@@ -7,7 +7,7 @@
  * options of a server or a client: a program that wants several writes one that asks them
  * all) is asked once for each method of each service
  * that is added (server: protobuf_c_grpc_server_add_service(); client:
- * protobuf_c_grpc_client_get_service()), once for its requests and once for its
+ * protobuf_c_grpc_client_add_service()), once for its requests and once for its
  * responses, and answers with a validator for the message type, or NULL for none.
  * What it makes can be built from anything: the code that protoc-gen-c-protovalidate makes
  * from protovalidate's rules (see protobuf-c-grpc-protovalidate.h), rules read from a file,

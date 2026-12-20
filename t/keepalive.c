@@ -441,8 +441,8 @@ test_next_call_id(void)
 	co.initial_backoff_ms = 20;
 	n.client = protobuf_c_grpc_client_new(&co);
 	test_assert(n.client != NULL);
-	n.svc = protobuf_c_grpc_client_get_service(n.client,
-						    &example__greeter__svc_descriptor);
+	n.svc = protobuf_c_grpc_client_add_service(n.client,
+						    &example__greeter__svc_descriptor, NULL);
 	test_assert(protobuf_c_grpc_client_caller_init(&caller, n.svc) == 0);
 	req.name = "x";
 
@@ -499,8 +499,8 @@ test_reconnect(void)
 	co.n_observers = 1;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
-						  &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client,
+						  &example__greeter__svc_descriptor, NULL);
 	test_assert(svc != NULL);
 
 	timer_io = test_loop_new_io(loop);

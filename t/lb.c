@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "t/service-helpers.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-stats.h"
 #include "greeter.svc.pb-c.h"
@@ -66,7 +67,7 @@ on_reply(const Example__HelloReply *r, const ProtobufCError *error, void *data)
 static Result
 call(ProtobufCGrpcClient *client, TestLoop *loop)
 {
-	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	ProtobufCAsyncSvc *svc = test_service(client, &example__greeter__svc_descriptor);
 	ProtobufCGrpcClientCaller caller;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	Result res = { "", -1, "" };

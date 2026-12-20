@@ -699,14 +699,14 @@ main(void)
 	st = protobuf_c_grpc_client_get_stats(client);
 	test_assert(st != NULL && st->n_methods == 0 && st->methods == NULL);
 	protobuf_c_grpc_client_free_stats(client, st);
-	svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
 	test_assert(svc != NULL);
 
 	fake_services_init();
 	for (k = 0; k < N_FAKE / 2; k++) {
 		static const int first[] = { 4, 0, 6, 2 };
 
-		fake_svc[k] = protobuf_c_grpc_client_get_service(client, &fake[first[k]]);
+		fake_svc[k] = protobuf_c_grpc_client_add_service(client, &fake[first[k]], NULL);
 		test_assert(fake_svc[k] != NULL);
 	}
 	req.name = "a";
@@ -714,7 +714,7 @@ main(void)
 		example__greeter__async_svc__say_hello(svc, &req, on_reply, NULL);
 	req.name = "fail";
 	example__greeter__async_svc__say_hello(svc, &req, on_reply, NULL);
-	/* a second handle of the same service adds to the same counters */
+	/* the handle of the same service, found again: the same counters */
 	svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
 	test_assert(svc != NULL);
 	req.name = "many";
@@ -738,7 +738,7 @@ main(void)
 		static const int later[] = { 7, 3, 1, 5 };
 
 		fake_svc[N_FAKE / 2 + k] =
-			protobuf_c_grpc_client_get_service(client, &fake[later[k]]);
+			protobuf_c_grpc_client_add_service(client, &fake[later[k]], NULL);
 		test_assert(fake_svc[N_FAKE / 2 + k] != NULL);
 		call_fake(fake_svc[N_FAKE / 2 + k]);
 	}
@@ -755,8 +755,8 @@ main(void)
 	dco.n_observers = 1;
 	dead_client = protobuf_c_grpc_client_new(&dco);
 	test_assert(dead_client != NULL);
-	dead_svc = protobuf_c_grpc_client_get_service(dead_client,
-						       &example__greeter__svc_descriptor);
+	dead_svc = protobuf_c_grpc_client_add_service(dead_client,
+						       &example__greeter__svc_descriptor, NULL);
 	test_assert(dead_svc != NULL);
 	req.name = "dead";
 	example__greeter__async_svc__say_hello(dead_svc, &req, NULL, NULL);

@@ -4,7 +4,7 @@
  * the headers that it sends and gets, its final status and its compression.
  *
  * Most programs need none of this: they call through the service of
- * protobuf_c_grpc_client_get_service(). protobuf-c-grpc-client.h includes this
+ * protobuf_c_grpc_client_add_service(). protobuf-c-grpc-client.h includes this
  * header.
  */
 #ifndef PROTOBUF_C_GRPC_CLIENT_CALL_H
@@ -121,7 +121,7 @@ typedef void (*ProtobufCGrpcHeadersFunc)(const ProtobufCGrpcHeadersInfo *info,
 /**
  * A service handle with settings of its own, which the program allocates
  * (on the stack, say) and need not clear. Initialise it from a handle of
- * protobuf_c_grpc_client_get_service(), set the
+ * protobuf_c_grpc_client_add_service(), set the
  * fields, and call through `service` with the generated callers:
  *
  *   ProtobufCGrpcClientCaller caller;

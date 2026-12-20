@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "t/service-helpers.h"
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -298,7 +299,7 @@ test_free_while_connecting(void)
 	co.on_call_done = free_test_call_done;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	s = protobuf_c_grpc_client_get_service(c, &example__greeter__svc_descriptor);
+	s = protobuf_c_grpc_client_add_service(c, &example__greeter__svc_descriptor, NULL);
 	req.name = "x";
 	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);	/* starts connecting */
 	protobuf_c_grpc_client_free(c);	/* ... which is cancelled */
@@ -357,6 +358,86 @@ static ProtobufCGrpcObserver hang_observer = {
 	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED), 0, hang_event, NULL, NULL,
 	PROTOBUF_C_GRPC_LOG_DEBUG };
 
+/* A service served under a path of its own is added under the same path; one
+ * added without it is not found there. */
+static ProtobufCErrorCode path_code;
+static ProtobufCGrpcServer *path_server;
+static ProtobufCGrpcClient *path_client[2];
+static int path_pending;
+
+static void
+path_reply(const Example__HelloReply *r, const ProtobufCError *error, void *d)
+{
+	ProtobufCErrorCode *code = d;
+
+	(void) r;
+	*code = error != NULL ? error->code : PROTOBUF_C_ERROR_OK;
+	if (--path_pending == 0) {
+		protobuf_c_grpc_client_free(path_client[0]);
+		protobuf_c_grpc_client_free(path_client[1]);
+		protobuf_c_grpc_server_free(path_server);
+	}
+}
+
+static void
+test_service_path(void)
+{
+	TestLoop *l = test_loop_new();
+	Example__Greeter__AsyncSvc impl =
+		EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcServiceOptions under = PROTOBUF_C_GRPC_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientServiceOptions cu =
+		PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	const ProtobufCSvcDescriptor *d = &example__greeter__svc_descriptor;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCErrorCode plain = PROTOBUF_C_ERROR_INTERNAL;
+	ProtobufCAsyncSvc *svc[2];
+	unsigned port = test_free_port();
+	int i;
+
+	path_code = PROTOBUF_C_ERROR_INTERNAL;
+	so.io = test_loop_new_io(l);
+	path_server = protobuf_c_grpc_server_new(&so);
+	under.path = "/api/v1/greeter";
+	protobuf_c_grpc_server_add_service(path_server, &impl.base, &under);
+	protobuf_c_grpc_server_listen(path_server, "127.0.0.1", port);
+
+	co.host = "127.0.0.1";
+	co.port = port;
+	for (i = 0; i < 2; i++) {
+		co.io = test_loop_new_io(l);
+		path_client[i] = protobuf_c_grpc_client_new(&co);
+		test_assert(protobuf_c_grpc_client_get_service(path_client[i], d) == NULL);
+	}
+	cu.path = "no-leading-slash";
+	test_assert(protobuf_c_grpc_client_try_add_service(path_client[0], d,
+							    &cu, &error) == NULL);
+	test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	protobuf_c_error_clear(&error);
+
+	cu.path = "/api/v1/greeter";
+	svc[0] = protobuf_c_grpc_client_add_service(path_client[0], d, &cu);
+	svc[1] = protobuf_c_grpc_client_add_service(path_client[1], d, NULL);
+	test_assert(protobuf_c_grpc_client_get_service(path_client[0], d) == svc[0]);
+	test_assert(protobuf_c_grpc_client_try_add_service(path_client[0], d,
+							    NULL, &error) == NULL);
+	test_assert(error.code == PROTOBUF_C_ERROR_ALREADY_EXISTS);
+	protobuf_c_error_clear(&error);
+
+	req.name = "path";
+	path_pending = 2;
+	example__greeter__async_svc__say_hello(svc[0], &req, path_reply, &path_code);
+	example__greeter__async_svc__say_hello(svc[1], &req, path_reply, &plain);
+	test_loop_run(l);
+	test_assert(path_code == PROTOBUF_C_ERROR_OK);
+	test_assert(plain == PROTOBUF_C_ERROR_UNIMPLEMENTED);
+	test_assert(test_loop_close(l) == 0);
+	printf("client[%s]: a service's path ok\n", test_backend_name());
+}
+
 static void
 test_connect_timeout(void)
 {
@@ -383,7 +464,7 @@ test_connect_timeout(void)
 	co.n_observers = 1;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	s = protobuf_c_grpc_client_get_service(c, &example__greeter__svc_descriptor);
+	s = protobuf_c_grpc_client_add_service(c, &example__greeter__svc_descriptor, NULL);
 	req.name = "x";
 	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);
 	test_loop_run(l);		/* the timeout, and then the backoff */
@@ -549,14 +630,14 @@ test_unix_socket(void)
 	tag1[1] = (void *) (intptr_t) 1;
 	req.name = "unix";
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service(u.good, &example__greeter__svc_descriptor),
+		test_service(u.good, &example__greeter__svc_descriptor),
 		&req, unix_reply, tag0);
 	req.name = "again";
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service(u.good, &example__greeter__svc_descriptor),
+		test_service(u.good, &example__greeter__svc_descriptor),
 		&req, unix_reply, tag1);
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service(u.missing, &example__greeter__svc_descriptor),
+		test_service(u.missing, &example__greeter__svc_descriptor),
 		&req, unix_reply, tag1);
 	test_loop_run(u.loop);
 
@@ -580,6 +661,7 @@ main(void)
 	test_unix_socket();
 	test_free_while_connecting();
 	test_connect_timeout();
+	test_service_path();
 	port = test_free_port();
 	loop = test_loop_new();
 
@@ -592,8 +674,8 @@ main(void)
 	co.user_agent = "clienttest/7";
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
-						  &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_add_service(client,
+						  &example__greeter__svc_descriptor, NULL);
 	test_assert(svc != NULL);
 
 	timer_io = test_loop_new_io(loop);

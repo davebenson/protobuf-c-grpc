@@ -15,7 +15,7 @@
  *     lo.client = &co;
  *     lo.resolver = r;
  *     ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lo);
- *     ... protobuf_c_grpc_client_get_service(client, ...) as for any client ...
+ *     ... protobuf_c_grpc_client_add_service(client, ..., NULL) as for any client ...
  *
  * It is the client of protobuf-c-grpc.h, with its services, callers, statistics and observers: only where its
  * calls go is different. Each address has a *subchannel*: a connection that is made when a call needs it, and made

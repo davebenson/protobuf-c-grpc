@@ -525,8 +525,8 @@ main(void)
 		}
 		cs->client = protobuf_c_grpc_client_new(&co);
 		test_assert(cs->client != NULL);
-		svc = protobuf_c_grpc_client_get_service(cs->client,
-							  &example__greeter__svc_descriptor);
+		svc = protobuf_c_grpc_client_add_service(cs->client,
+							  &example__greeter__svc_descriptor, NULL);
 		if (cs->timeout_ms)
 			protobuf_c_grpc_client_service_set_timeout_ms(svc, cs->timeout_ms);
 

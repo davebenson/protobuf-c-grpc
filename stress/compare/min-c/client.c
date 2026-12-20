@@ -81,8 +81,8 @@ main(int argc, char **argv)
 	o.port = (unsigned) atoi(argv[1]);
 	o.on_call_done = on_done;
 	client = protobuf_c_grpc_client_new(&o);
-	service = protobuf_c_grpc_client_get_service(client,
-						      &stress__stress__svc_descriptor);
+	service = protobuf_c_grpc_client_add_service(client,
+						      &stress__stress__svc_descriptor, NULL);
 	q.first_name = argv[2];
 	q.last_name = argv[3];
 	stress__stress__async_svc__lookup(service, &q, address_stream(NULL));

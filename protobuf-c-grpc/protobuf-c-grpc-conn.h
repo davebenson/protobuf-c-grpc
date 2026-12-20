@@ -184,7 +184,7 @@ int protobuf_c_grpc_conn_handle_expiry(ProtobufCGrpcConn *conn);
 /**
  * A ProtobufCAsyncSvc for `descriptor` that makes its calls on this client
  * connection. Calls behave as those of any client: see
- * protobuf_c_grpc_client_get_service().
+ * protobuf_c_grpc_client_add_service().
  *
  * The service is owned by the connection and is freed with it; calling
  * protobuf_c_async_svc_destroy() on it is a no-op.

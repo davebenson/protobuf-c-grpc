@@ -440,7 +440,11 @@ start(Fetch *f)
 
 	make_descriptors();
 	d = f->alpha ? &v1alpha_descriptor : &v1_descriptor;
-	service = protobuf_c_grpc_client_try_get_service(f->client, d, NULL);
+	/* the client is the program's, and may have been asked before */
+	service = protobuf_c_grpc_client_get_service(f->client, d);
+	if (service == NULL)
+		service = protobuf_c_grpc_client_try_add_service(f->client, d,
+								  NULL, NULL);
 	requests = protobuf_c_push_stream_alloc(
 		&pbc_grpc__reflection__server_reflection_request__descriptor, NULL);
 	responses = protobuf_c_push_stream_alloc(

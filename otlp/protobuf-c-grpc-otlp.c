@@ -635,9 +635,9 @@ protobuf_c_grpc_otlp_exporter_try_new(const ProtobufCGrpcOtlpOptions *options,
 	ex->client = protobuf_c_grpc_client_try_new(&co, error);
 	if (ex->client == NULL)
 		goto fail;
-	ex->svc = protobuf_c_grpc_client_try_get_service(ex->client,
+	ex->svc = protobuf_c_grpc_client_try_add_service(ex->client,
 		&opentelemetry__proto__collector__metrics__v1__metrics_service__svc_descriptor,
-		error);
+		NULL, error);
 	if (ex->svc == NULL)
 		goto fail_client;
 	if (ex->io->ref != NULL) {

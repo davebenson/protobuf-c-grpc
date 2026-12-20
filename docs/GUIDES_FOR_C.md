@@ -624,7 +624,7 @@ main(void)
         return 1;
     }
 
-    ProtobufCAsyncSvc *greeter = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+    ProtobufCAsyncSvc *greeter = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
     Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
     req.name = "world";
     for (int i = 0; i < 4; i++)         /* the calls go to the servers in turn */

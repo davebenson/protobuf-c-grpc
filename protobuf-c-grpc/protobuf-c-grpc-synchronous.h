@@ -41,7 +41,7 @@ typedef struct ProtobufCGrpcSyncClient ProtobufCGrpcSyncClient;
  *   o.host = "example.com";
  *   o.port = 50051;
  *   ProtobufCGrpcSyncClient *client = protobuf_c_grpc_sync_client_new(&o);
- *   ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_get_service(client, &desc);
+ *   ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_add_service(client, &desc, NULL);
  */
 typedef struct ProtobufCGrpcSyncClientOptions {
 	/** sizeof(ProtobufCGrpcSyncClientOptions). */
@@ -141,14 +141,22 @@ ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_try_new(
  *
  * Stops the program if it cannot give a handle.
  */
+ProtobufCSyncSvc *protobuf_c_grpc_sync_client_add_service(
+	ProtobufCGrpcSyncClient *client,
+	const ProtobufCSvcDescriptor *descriptor,
+	const ProtobufCGrpcClientServiceOptions *options);
+/** protobuf_c_grpc_sync_client_add_service(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCSyncSvc *protobuf_c_grpc_sync_client_try_add_service(
+	ProtobufCGrpcSyncClient *client,
+	const ProtobufCSvcDescriptor *descriptor,
+	const ProtobufCGrpcClientServiceOptions *options, ProtobufCError *error);
+
+/** The handle that protobuf_c_grpc_sync_client_add_service() made for the
+ *  service of this name, or NULL if the client has none. */
 ProtobufCSyncSvc *protobuf_c_grpc_sync_client_get_service(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor);
-/** protobuf_c_grpc_sync_client_get_service(), but a failure is returned: NULL,
- *  with the reason in `error` (may be NULL). */
-ProtobufCSyncSvc *protobuf_c_grpc_sync_client_try_get_service(
-	ProtobufCGrpcSyncClient *client,
-	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
 
 /** Free the client, closing its connection, and its handles. No other thread
  *  may be in a call of this client, or start one, from the moment this is
@@ -165,7 +173,7 @@ void protobuf_c_grpc_sync_client_cancel(ProtobufCGrpcSyncClient *client,
 
 /**
  * A service handle with settings of its own, as ProtobufCGrpcClientCaller:
- * initialise it from a handle of protobuf_c_grpc_sync_client_get_service(),
+ * initialise it from a handle of protobuf_c_grpc_sync_client_add_service(),
  * set the fields, and call through `service`:
  *
  *   ProtobufCGrpcSyncCaller caller;

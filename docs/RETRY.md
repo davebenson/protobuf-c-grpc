@@ -113,13 +113,15 @@ them. Each attempt sends what is left as `grpc-timeout`.
 
 ## Where a policy is given
 
-**To a service handle**, in new options of `get_service()`, as `add_service()`
-has on the server: one policy for all the methods, or one for each method.
+**To a service**, in the options of the client's `add_service()`: one policy for
+all the methods, or one for each method. The options exist, with `path`; these
+members are added to them.
 
 ```c
 typedef struct ProtobufCGrpcClientServiceOptions {
 	size_t struct_size;
-	/* for every method ... */
+	const char *path;	/* as now */
+	/* a policy for every method ... */
 	ProtobufCGrpcRetryPolicy *retry;
 	/* ... or by method, in the order of the service's descriptor;
 	 * NULL entries are not retried.  Set one of the two. */
@@ -127,7 +129,7 @@ typedef struct ProtobufCGrpcClientServiceOptions {
 	ProtobufCGrpcRetryPolicy *const *method_retries;
 } ProtobufCGrpcClientServiceOptions;
 
-svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor,
+svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor,
                                          &options);	/* or NULL */
 ```
 
@@ -210,7 +212,7 @@ trouble.
 
 Sizes are rough, tests included.
 
-1. The policy object, the options of `get_service()`, the layer, and
+1. The policy object, the policies in `add_service()`'s options, the layer, and
    `transparent_only`: 600 to 900 lines.
 2. Retry for unary and server-streaming methods, with throttling and the
    events: 700 to 1,000 lines.
