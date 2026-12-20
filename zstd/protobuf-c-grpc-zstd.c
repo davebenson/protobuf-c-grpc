@@ -12,7 +12,7 @@ typedef struct {
 } ZstdCompressor;
 
 static int
-compress_at(int level, const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)
+compress_at(int level, size_t in_len, const uint8_t *in, size_t *out_len, uint8_t **out)
 {
 	size_t bound = ZSTD_compressBound(in_len), n;
 	uint8_t *buf = malloc(bound ? bound : 1);
@@ -30,23 +30,23 @@ compress_at(int level, const uint8_t *in, size_t in_len, uint8_t **out, size_t *
 }
 
 static int
-zs_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, uint8_t **out,
-	    size_t *out_len)
+zs_compress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t *out_len,
+	    uint8_t **out)
 {
-	return compress_at(((ZstdCompressor *) self)->level, in, in_len, out, out_len);
+	return compress_at(((ZstdCompressor *) self)->level, in_len, in, out_len, out);
 }
 
 static int
-zs_compress_default(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, uint8_t **out,
-		    size_t *out_len)
+zs_compress_default(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t *out_len,
+		    uint8_t **out)
 {
 	(void) self;
-	return compress_at(ZSTD_CLEVEL_DEFAULT, in, in_len, out, out_len);
+	return compress_at(ZSTD_CLEVEL_DEFAULT, in_len, in, out_len, out);
 }
 
 static int
-zs_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
-	      uint8_t **out, size_t *out_len)
+zs_decompress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t max_out_len,
+	      size_t *out_len, uint8_t **out)
 {
 	unsigned long long known = ZSTD_getFrameContentSize(in, in_len);
 	ZSTD_DCtx *ctx;

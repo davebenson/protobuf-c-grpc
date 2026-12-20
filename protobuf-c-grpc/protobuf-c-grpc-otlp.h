@@ -67,11 +67,11 @@ typedef struct ProtobufCGrpcOtlpOptions {
 	const char *service_name;
 	/** More attributes of the resource (`service.version`, `deployment.environment`,
 	 *  `host.name`...); copied. */
-	const ProtobufCGrpcOtlpAttribute *resource_attributes;
 	size_t n_resource_attributes;
+	const ProtobufCGrpcOtlpAttribute *resource_attributes;
 	/** Request headers of every export (an API key, say); copied. */
-	const ProtobufCGrpcHeader *headers;
 	size_t n_headers;
+	const ProtobufCGrpcHeader *headers;
 	/** Optional: called when an export ends, with its status, the number of
 	 *  data points that the collector rejected (a partial success) and the
 	 *  collector's message, if any. */

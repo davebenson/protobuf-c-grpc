@@ -26,8 +26,8 @@ typedef struct {
 	pthread_mutex_t mu;
 	pthread_cond_t cond;
 	int paused, cancelled, pauses;
-	ProtobufCPushStream *stream;
 	int count;
+	ProtobufCPushStream *stream;
 	pthread_t thread;
 } Producer;
 

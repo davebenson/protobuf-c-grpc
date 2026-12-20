@@ -140,9 +140,9 @@ login_answer_all(EtcdLogin *l, ProtobufCErrorCode status, const char *message)
 		Waiter *next = w->next;
 
 		if (status == PROTOBUF_C_ERROR_OK)
-			w->done(w->done_data, status, NULL, &h, 1);
+			w->done(w->done_data, status, NULL, 1, &h);
 		else
-			w->done(w->done_data, status, message, NULL, 0);
+			w->done(w->done_data, status, message, 0, NULL);
 		free(w);
 		w = next;
 	}
@@ -178,13 +178,13 @@ login_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io_,
 	/* the login call itself carries no token */
 	if (info != NULL && info->method != NULL &&
 	    strcmp(info->method->name, "Authenticate") == 0) {
-		done(done_data, PROTOBUF_C_ERROR_OK, NULL, NULL, 0);
+		done(done_data, PROTOBUF_C_ERROR_OK, NULL, 0, NULL);
 		return;
 	}
 	if (l->token != NULL) {
 		ProtobufCGrpcHeader h = { "token", l->token };
 
-		done(done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+		done(done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 		return;
 	}
 	w = malloc(sizeof *w);

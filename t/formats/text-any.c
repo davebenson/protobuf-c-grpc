@@ -58,7 +58,7 @@ read_w(const char *text, unsigned flags, int resolver, Got *g, ProtobufCTextErro
 		o.resolve = protobuf_c_json_resolve_in_list;
 		o.resolve_data = (void *) &list;
 	}
-	return protobuf_c_text_parse(&o, text, strlen(text), err);
+	return protobuf_c_text_parse(&o, strlen(text), text, err);
 }
 
 static char *

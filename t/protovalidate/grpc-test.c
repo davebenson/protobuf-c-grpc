@@ -63,8 +63,8 @@ checker_check_many(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req, P
 
 typedef struct {
 	Validatetest__Checker__Rep_AsyncSvcClosure cl;
-	void *d;
 	int n;
+	void *d;
 } Collector;
 
 static void
@@ -374,8 +374,8 @@ test_factory(const ProtobufCValidatorTable *tables)
 	test_assert(fail.status_details != NULL);
 	{
 		const char *why = NULL;
-		ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(fail.status_details,
-									       strlen(fail.status_details), NULL, &why);
+		ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(strlen(fail.status_details),
+									       fail.status_details, NULL, &why);
 		const Google__Rpc__BadRequest *br;
 
 		test_assert(st != NULL && st->code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);

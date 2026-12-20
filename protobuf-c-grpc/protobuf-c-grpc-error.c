@@ -196,8 +196,8 @@ const ProtobufCErrorDetailKey protobuf_c_grpc_io_failure_key = {
 
 void
 protobuf_c_grpc_io_describe_posix_error(const char *adapter, int error,
-					 ProtobufCGrpcIoFailure *out, char *buf,
-					 size_t size)
+					 ProtobufCGrpcIoFailure *out, size_t size,
+					 char *buf)
 {
 	out->adapter = adapter;
 	out->code = error;
@@ -288,7 +288,7 @@ protobuf_c_grpc__failure_describe_io(ProtobufCGrpc__Failure *f,
 	memset(&d, 0, sizeof d);
 	d.struct_size = sizeof d;
 	if (io != NULL && io->describe_error != NULL) {
-		io->describe_error(io, error, &d, buf, sizeof buf);
+		io->describe_error(io, error, &d, sizeof buf, buf);
 	} else {
 		d.adapter = "io";
 		d.code = error;

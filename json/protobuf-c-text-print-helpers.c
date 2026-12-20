@@ -335,7 +335,7 @@ protobuf_c_text_print_float(char *out, float v)
 #endif
 
 size_t
-protobuf_c_text_print_base64(char *out, const uint8_t *p, size_t n)
+protobuf_c_text_print_base64(char *out, size_t n, const uint8_t *p)
 {
 	static const char a[] =
 		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

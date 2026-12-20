@@ -60,7 +60,7 @@ collect_clear(Collect *c)
  */
 static int
 read_text(const ProtobufCMessageDescriptor *desc, unsigned flags,
-	  const char *text, size_t len, size_t chunk, Collect *c,
+	  size_t len, const char *text, size_t chunk, Collect *c,
 	  ProtobufCJsonError *err)
 {
 	ProtobufCJsonParserOptions o = PROTOBUF_C_JSON_PARSER_OPTIONS_INIT;
@@ -77,8 +77,8 @@ read_text(const ProtobufCMessageDescriptor *desc, unsigned flags,
 	if (chunk == 0)
 		chunk = len ? len : 1;
 	for (i = 0; ok && i < len; i += chunk)
-		ok = protobuf_c_json_parser_feed(r, text + i,
-						 len - i < chunk ? len - i : chunk);
+		ok = protobuf_c_json_parser_feed(r, len - i < chunk ? len - i : chunk,
+						 text + i);
 	if (ok)
 		ok = protobuf_c_json_parser_finish(r);
 	if (err != NULL)
@@ -100,13 +100,13 @@ expect_ok_same_for_all_chunks(const ProtobufCMessageDescriptor *desc,
 	int i;
 
 	memset(whole, 0, sizeof *whole);
-	test_assert(read_text(desc, flags, text, strlen(text), 0, whole, NULL));
+	test_assert(read_text(desc, flags, strlen(text), text, 0, whole, NULL));
 	test_assert(whole->n == n_msgs);
 	for (k = 0; k < sizeof chunks / sizeof chunks[0]; k++) {
 		Collect c;
 
 		memset(&c, 0, sizeof c);
-		test_assert(read_text(desc, flags, text, strlen(text), chunks[k], &c, NULL));
+		test_assert(read_text(desc, flags, strlen(text), text, chunks[k], &c, NULL));
 		test_assert(c.n == n_msgs);
 		for (i = 0; i < n_msgs; i++) {
 			size_t la = protobuf_c_message_get_packed_size(whole->msgs[i]);
@@ -125,7 +125,7 @@ expect_ok_same_for_all_chunks(const ProtobufCMessageDescriptor *desc,
 
 /* The text is a string literal (or several): its length comes from sizeof. */
 #define READ_CH(desc, flags, chunk, c, err, ...) \
-	read_text(desc, flags, "" __VA_ARGS__, sizeof("" __VA_ARGS__) - 1, chunk, c, err)
+	read_text(desc, flags, sizeof("" __VA_ARGS__) - 1, "" __VA_ARGS__, chunk, c, err)
 
 static ProtobufCJsonErrorCode
 error_of(const char *text, unsigned flags)
@@ -135,14 +135,14 @@ error_of(const char *text, unsigned flags)
 	int ok;
 
 	memset(&c, 0, sizeof c);
-	ok = read_text(ALL_DESC, flags, text, strlen(text), 0, &c, &err);
+	ok = read_text(ALL_DESC, flags, strlen(text), text, 0, &c, &err);
 	test_assert(!ok);
 	collect_clear(&c);
 	/* and the same when it arrives a byte at a time */
 	{
 		ProtobufCJsonError err1;
 
-		ok = read_text(ALL_DESC, flags, text, strlen(text), 1, &c, &err1);
+		ok = read_text(ALL_DESC, flags, strlen(text), text, 1, &c, &err1);
 		test_assert(!ok && err1.code == err.code && err1.offset == err.offset);
 		collect_clear(&c);
 	}
@@ -370,7 +370,7 @@ test_scalar_numbers(void)
 /* ---- whole documents: the same as the reader, for good and bad input ---- */
 
 static int
-read_doc(const char *text, size_t len, unsigned flags, Collect *c, ProtobufCJsonError *err)
+read_doc(size_t len, const char *text, unsigned flags, Collect *c, ProtobufCJsonError *err)
 {
 	ProtobufCJsonParserOptions o = PROTOBUF_C_JSON_PARSER_OPTIONS_INIT;
 	ProtobufCJsonParser *r;
@@ -383,7 +383,7 @@ read_doc(const char *text, size_t len, unsigned flags, Collect *c, ProtobufCJson
 	test_assert(r != NULL);
 	for (;;) {
 		const char *end = NULL;
-		const ProtobufCMessage *m = protobuf_c_json_parser_feed_document(r, p, len - (size_t) (p - text), &end);
+		const ProtobufCMessage *m = protobuf_c_json_parser_feed_document(r, len - (size_t) (p - text), p, &end);
 
 		if (m == NULL) {
 			ok = protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_NONE;
@@ -452,7 +452,7 @@ test_ascii_hint(void)
 			int ok;
 
 			memset(&c, 0, sizeof c);
-			ok = read_text(ALL_DESC, 0, cases[t].text, strlen(cases[t].text), chunks[k], &c, &ec);
+			ok = read_text(ALL_DESC, 0, strlen(cases[t].text), cases[t].text, chunks[k], &c, &ec);
 			if (ok != cases[t].good)
 				fprintf(stderr, "ascii hint: case %zu, chunks of %zu: %d, wanted %d (%s)\n",
 					t, chunks[k], ok, cases[t].good, ec.message);
@@ -463,7 +463,7 @@ test_ascii_hint(void)
 		}
 		/* and as a document */
 		memset(&b, 0, sizeof b);
-		okb = read_doc(cases[t].text, strlen(cases[t].text), 0, &b, &eb);
+		okb = read_doc(strlen(cases[t].text), cases[t].text, 0, &b, &eb);
 		test_assert(okb == cases[t].good);
 		if (!okb)
 			test_assert(eb.code == PROTOBUF_C_JSON_ERROR_UTF8);
@@ -524,8 +524,8 @@ test_feed_document(void)
 
 		memset(&a, 0, sizeof a);
 		memset(&b, 0, sizeof b);
-		oka = read_text(ALL_DESC, 0, texts[t], strlen(texts[t]), 0, &a, &ea);
-		okb = read_doc(texts[t], strlen(texts[t]), 0, &b, &eb);
+		oka = read_text(ALL_DESC, 0, strlen(texts[t]), texts[t], 0, &a, &ea);
+		okb = read_doc(strlen(texts[t]), texts[t], 0, &b, &eb);
 		if (oka != okb || ea.code != eb.code || ea.offset != eb.offset || ea.line != eb.line ||
 		    ea.column != eb.column || a.n != b.n)
 			fprintf(stderr, "text %zu %s: stream %d code %d at %llu (%llu:%llu) %s, doc %d code %d at %llu (%llu:%llu) %s\n",
@@ -561,17 +561,17 @@ test_feed_document(void)
 		o.descriptor = ALL_DESC;
 		r = protobuf_c_json_parser_new(&o);
 		test_assert(r != NULL);
-		test_assert(protobuf_c_json_parser_feed_document(r, two, 9, NULL) != NULL);
-		test_assert(protobuf_c_json_parser_feed_document(r, two, sizeof two - 1, NULL) == NULL);
+		test_assert(protobuf_c_json_parser_feed_document(r, 9, two, NULL) != NULL);
+		test_assert(protobuf_c_json_parser_feed_document(r, sizeof two - 1, two, NULL) == NULL);
 		test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_TRAILING);
-		test_assert(protobuf_c_json_parser_feed_document(r, two, 9, &end) == NULL);	/* sticky */
+		test_assert(protobuf_c_json_parser_feed_document(r, 9, two, &end) == NULL);	/* sticky */
 		protobuf_c_json_parser_free(r);
 
 		r = protobuf_c_json_parser_new(&o);
-		m = protobuf_c_json_parser_feed_document(r, blank, 2, &end);
+		m = protobuf_c_json_parser_feed_document(r, 2, blank, &end);
 		test_assert(m == NULL && end == blank + 2);
 		test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_NONE);
-		test_assert(protobuf_c_json_parser_feed_document(r, "  ", 2, NULL) == NULL);
+		test_assert(protobuf_c_json_parser_feed_document(r, 2, "  ", NULL) == NULL);
 		test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_INCOMPLETE);
 		protobuf_c_json_parser_free(r);
 	}
@@ -652,8 +652,8 @@ test_comments(void)
 
 		memset(&a, 0, sizeof a);
 		memset(&b, 0, sizeof b);
-		oka = read_text(ALL_DESC, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS, text, strlen(text), 0, &a, &ea);
-		okb = read_doc(text, strlen(text), PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS, &b, &eb);
+		oka = read_text(ALL_DESC, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS, strlen(text), text, 0, &a, &ea);
+		okb = read_doc(strlen(text), text, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS, &b, &eb);
 		if (oka != okb || ea.code != eb.code || ea.offset != eb.offset || ea.line != eb.line ||
 		    ea.column != eb.column)
 			fprintf(stderr, "comments %zu %s: stream %d code %d at %llu (%llu:%llu) %s, doc %d code %d at %llu (%llu:%llu) %s\n",
@@ -667,7 +667,7 @@ test_comments(void)
 		test_assert(oka == is_good);
 		for (k = 0; k < sizeof chunks / sizeof chunks[0]; k++) {
 			memset(&c, 0, sizeof c);
-			okc = read_text(ALL_DESC, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS, text, strlen(text),
+			okc = read_text(ALL_DESC, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS, strlen(text), text,
 					chunks[k], &c, &ec);
 			test_assert(okc == oka && ec.code == ea.code && ec.offset == ea.offset);
 			test_assert(ec.line == ea.line && ec.column == ea.column);
@@ -676,7 +676,7 @@ test_comments(void)
 		}
 		if (is_good) {		/* the same as the text without the comments */
 			memset(&c, 0, sizeof c);
-			test_assert(read_text(ALL_DESC, 0, good[t].without, strlen(good[t].without), 0, &c, NULL));
+			test_assert(read_text(ALL_DESC, 0, strlen(good[t].without), good[t].without, 0, &c, NULL));
 			same_messages(&a, &c);
 			collect_clear(&c);
 		}
@@ -691,7 +691,7 @@ test_comments(void)
 		ProtobufCJsonError eb;
 
 		memset(&b, 0, sizeof b);
-		test_assert(!read_doc("{\"i32\":1} // c\n", 14, 0, &b, &eb));
+		test_assert(!read_doc(14, "{\"i32\":1} // c\n", 0, &b, &eb));
 		test_assert(eb.code == PROTOBUF_C_JSON_ERROR_SYNTAX || eb.code == PROTOBUF_C_JSON_ERROR_TRAILING);
 		collect_clear(&b);
 	}
@@ -704,9 +704,9 @@ test_comments(void)
 
 		memset(&c, 0, sizeof c);
 		test_assert(!read_text(ALL_DESC, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS | PROTOBUF_C_JSON_PARSER_SINGLE_VALUE,
-				       "// nothing\n", 11, 0, &c, NULL));
+				       11, "// nothing\n", 0, &c, NULL));
 		test_assert(!read_text(ALL_DESC, PROTOBUF_C_JSON_PARSER_SKIP_COMMENTS | PROTOBUF_C_JSON_PARSER_SINGLE_VALUE,
-				       "{} // c\n{}", 10, 0, &c, NULL));
+				       10, "{} // c\n{}", 0, &c, NULL));
 		collect_clear(&c);
 		memset(big, 'x', sizeof big);
 		big[0] = big[1] = '/';
@@ -717,8 +717,8 @@ test_comments(void)
 		o.max_value_size = 10;
 		r = protobuf_c_json_parser_new(&o);
 		test_assert(r != NULL);
-		test_assert(protobuf_c_json_parser_feed(r, "{}", 2));
-		test_assert(protobuf_c_json_parser_feed(r, big, sizeof big));
+		test_assert(protobuf_c_json_parser_feed(r, 2, "{}"));
+		test_assert(protobuf_c_json_parser_feed(r, sizeof big, big));
 		test_assert(protobuf_c_json_parser_finish(r));
 		protobuf_c_json_parser_free(r);
 		collect_clear(&c);
@@ -743,29 +743,29 @@ test_reader_reset(void)
 	test_assert(r != NULL);
 
 	/* after an error */
-	test_assert(!protobuf_c_json_parser_feed(r, bad, sizeof bad - 1));
+	test_assert(!protobuf_c_json_parser_feed(r, sizeof bad - 1, bad));
 	test_assert(protobuf_c_json_parser_error(r)->line == 3);
-	test_assert(!protobuf_c_json_parser_feed(r, good, sizeof good - 1));	/* sticky */
+	test_assert(!protobuf_c_json_parser_feed(r, sizeof good - 1, good));	/* sticky */
 	protobuf_c_json_parser_reset(r);
 	test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_NONE);
-	test_assert(protobuf_c_json_parser_feed(r, good, sizeof good - 1));
+	test_assert(protobuf_c_json_parser_feed(r, sizeof good - 1, good));
 	test_assert(protobuf_c_json_parser_finish(r));
 	test_assert(c.n == 1 && ((JsonTest__All *) c.msgs[0])->i32 == 7);
 
 	/* in the middle of a value, and the position starts again */
-	test_assert(protobuf_c_json_parser_feed(r, "{\"str\":\"ab", 10));
+	test_assert(protobuf_c_json_parser_feed(r, 10, "{\"str\":\"ab"));
 	protobuf_c_json_parser_reset(r);
 	test_assert(protobuf_c_json_parser_finish(r));
-	test_assert(!protobuf_c_json_parser_feed(r, bad, sizeof bad - 1));
+	test_assert(!protobuf_c_json_parser_feed(r, sizeof bad - 1, bad));
 	test_assert(protobuf_c_json_parser_error(r)->line == 3);
 	test_assert(protobuf_c_json_parser_error(r)->offset == 11);
 
 	/* documents */
 	protobuf_c_json_parser_reset(r);
-	m = protobuf_c_json_parser_feed_document(r, bad, sizeof bad - 1, &end);
+	m = protobuf_c_json_parser_feed_document(r, sizeof bad - 1, bad, &end);
 	test_assert(m == NULL && protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_UNKNOWN_FIELD);
 	protobuf_c_json_parser_reset(r);
-	m = protobuf_c_json_parser_feed_document(r, good, sizeof good - 1, &end);
+	m = protobuf_c_json_parser_feed_document(r, sizeof good - 1, good, &end);
 	test_assert(m != NULL && end == good + sizeof good - 1);
 	protobuf_c_json_parser_free(r);
 	collect_clear(&c);
@@ -839,11 +839,11 @@ test_repeated_maps_oneof(void)
 		for (k = 0; k < 5000; k++)
 			n += (size_t) sprintf(big + n, "%s%d", k ? "," : "", k);
 		n += (size_t) sprintf(big + n, "]}");
-		test_assert(read_text(ALL_DESC, 0, big, n, 0, &c, NULL));
+		test_assert(read_text(ALL_DESC, 0, n, big, 0, &c, NULL));
 		m = (JsonTest__All *) c.msgs[0];
 		test_assert(m->n_ints == 5000 && m->ints[4999] == 4999);
 		collect_clear(&c);
-		test_assert(read_text(ALL_DESC, 0, big, n, 100, &c, NULL));
+		test_assert(read_text(ALL_DESC, 0, n, big, 100, &c, NULL));
 		test_assert(((JsonTest__All *) c.msgs[0])->n_ints == 5000);
 		collect_clear(&c);
 		free(big);
@@ -885,7 +885,7 @@ test_errors(void)
 	const char *text = "{\n  \"i32\": 1,\n  \"bogus\": 2\n}";
 
 	memset(&c, 0, sizeof c);
-	test_assert(!read_text(ALL_DESC, 0, text, strlen(text), 0, &c, &err));
+	test_assert(!read_text(ALL_DESC, 0, strlen(text), text, 0, &c, &err));
 	test_assert(err.code == PROTOBUF_C_JSON_ERROR_UNKNOWN_FIELD);
 	test_assert(err.line == 3 && err.column == 3);
 	test_assert(err.offset == (uint64_t) (strstr(text, "\"bogus\"") - text));
@@ -966,24 +966,24 @@ test_limits_and_abort(void)
 	o.flags = PROTOBUF_C_JSON_PARSER_IGNORE_UNKNOWN_FIELDS;
 	o.max_depth = 4;
 	r = protobuf_c_json_parser_new(&o);
-	test_assert(!protobuf_c_json_parser_feed(r, deep, strlen(deep)));
+	test_assert(!protobuf_c_json_parser_feed(r, strlen(deep), deep));
 	test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_TOO_DEEP);
 	/* a failed reader stays failed */
-	test_assert(!protobuf_c_json_parser_feed(r, "{}", 2));
+	test_assert(!protobuf_c_json_parser_feed(r, 2, "{}"));
 	test_assert(!protobuf_c_json_parser_finish(r));
 	protobuf_c_json_parser_free(r);
 
 	o.max_depth = 0;
 	o.max_value_size = 20;
 	r = protobuf_c_json_parser_new(&o);
-	test_assert(protobuf_c_json_parser_feed(r, "{\"i32\":1}", 9));	/* 9 bytes */
-	test_assert(!protobuf_c_json_parser_feed(r, "{\"str\":\"0123456789abcdef\"}", 26));
+	test_assert(protobuf_c_json_parser_feed(r, 9, "{\"i32\":1}"));	/* 9 bytes */
+	test_assert(!protobuf_c_json_parser_feed(r, 26, "{\"str\":\"0123456789abcdef\"}"));
 	test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_TOO_LARGE);
 	protobuf_c_json_parser_free(r);
 	/* the same split into pieces */
 	r = protobuf_c_json_parser_new(&o);
-	test_assert(protobuf_c_json_parser_feed(r, "{\"str\":\"0123", 12));
-	test_assert(!protobuf_c_json_parser_feed(r, "456789abcdef\"}", 14));
+	test_assert(protobuf_c_json_parser_feed(r, 12, "{\"str\":\"0123"));
+	test_assert(!protobuf_c_json_parser_feed(r, 14, "456789abcdef\"}"));
 	test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_TOO_LARGE);
 	protobuf_c_json_parser_free(r);
 	collect_clear(&c);
@@ -993,7 +993,7 @@ test_limits_and_abort(void)
 	o.max_value_size = 0;
 	o.flags = 0;
 	r = protobuf_c_json_parser_new(&o);
-	test_assert(!protobuf_c_json_parser_feed(r, two, strlen(two)));
+	test_assert(!protobuf_c_json_parser_feed(r, strlen(two), two));
 	test_assert(protobuf_c_json_parser_error(r)->code == PROTOBUF_C_JSON_ERROR_ABORTED);
 	test_assert(c.n == 2);
 	protobuf_c_json_parser_free(r);
@@ -1156,8 +1156,8 @@ run_secure(unsigned flags, size_t chunk, Checker *k)
 	r = protobuf_c_json_parser_new(&o);
 	test_assert(r != NULL);
 	for (i = 0; i < len; i += chunk)
-		test_assert(protobuf_c_json_parser_feed(r, text + i,
-						   len - i < chunk ? len - i : chunk));
+		test_assert(protobuf_c_json_parser_feed(r, len - i < chunk ? len - i : chunk,
+						   text + i));
 	test_assert(protobuf_c_json_parser_finish(r));
 	test_assert(spy.seen == 1);
 	/* The reader still owns that memory (it is kept for the next message):
@@ -1217,8 +1217,8 @@ test_secure(void)
 		for (i = 0; i < 3000; i++)
 			n += (size_t) sprintf(big + n, "%s\"password-%d\"", i ? "," : "", i);
 		n += (size_t) sprintf(big + n, "],\"i32\":\"oops\"}");
-		test_assert(!protobuf_c_json_parser_feed(r, big, n / 2) ||
-		       !protobuf_c_json_parser_feed(r, big + n / 2, n - n / 2));
+		test_assert(!protobuf_c_json_parser_feed(r, n / 2, big) ||
+		       !protobuf_c_json_parser_feed(r, n - n / 2, big + n / 2));
 		protobuf_c_json_parser_free(r);
 		test_assert(k.live == 0 && k.freed_nonzero == 0);
 		free(big);
@@ -1522,7 +1522,7 @@ message_of(const char *text)
 {
 	Collect *c = calloc(1, sizeof *c);
 
-	test_assert(read_text(ALL_DESC, 0, text, strlen(text), 0, c, NULL) && c->n == 1);
+	test_assert(read_text(ALL_DESC, 0, strlen(text), text, 0, c, NULL) && c->n == 1);
 	return c->msgs[0];
 }
 
@@ -1970,7 +1970,7 @@ test_write_fractured(void)
 		text = write_fractured(m, RND(2) ? PROTOBUF_C_JSON_PRINT_SECURE : 0, &fo);
 		test_assert(text != NULL);
 		memset(&back, 0, sizeof back);
-		if (!read_text(ALL_DESC, 0, text, strlen(text), 0, &back, NULL))
+		if (!read_text(ALL_DESC, 0, strlen(text), text, 0, &back, NULL))
 			fprintf(stderr, "does not read (iteration %u):\n%s\n", iter, text);
 		test_assert(back.n == 1);
 		/* normalizing numbers may change the text of a number, but the doubles here are exact */
@@ -2010,7 +2010,7 @@ test_write_roundtrip(void)
 	size_t k;
 
 	memset(&c, 0, sizeof c);
-	test_assert(read_text(ALL_DESC, 0, text, sizeof text - 1, 0, &c, NULL));
+	test_assert(read_text(ALL_DESC, 0, sizeof text - 1, text, 0, &c, NULL));
 	for (k = 0; k < sizeof modes / sizeof modes[0]; k++) {
 		char *written = write_json(c.msgs[0], modes[k]);
 		Collect back;
@@ -2020,7 +2020,7 @@ test_write_roundtrip(void)
 
 		test_assert(written != NULL);
 		memset(&back, 0, sizeof back);
-		test_assert(read_text(ALL_DESC, 0, written, strlen(written), 3, &back, NULL));
+		test_assert(read_text(ALL_DESC, 0, strlen(written), written, 3, &back, NULL));
 		test_assert(back.n == 1);
 		la = protobuf_c_message_get_packed_size(c.msgs[0]);
 		lb = protobuf_c_message_get_packed_size(back.msgs[0]);
@@ -2052,8 +2052,8 @@ test_write_roundtrip(void)
 		wo.flags = PROTOBUF_C_JSON_PRINT_NEWLINE;
 		test_assert(protobuf_c_json_print(&a.base, (ProtobufCBuffer *) &out, &wo));
 		test_assert(protobuf_c_json_print(&b.base, (ProtobufCBuffer *) &out, &wo));
-		test_assert(read_text(&json_test__inner__descriptor, 0, (char *) out.data,
-				 out.len, 0, &c, NULL));
+		test_assert(read_text(&json_test__inner__descriptor, 0, out.len,
+				 (char *) out.data, 0, &c, NULL));
 		test_assert(c.n == 2 && strcmp(((JsonTest__Inner *) c.msgs[1])->name, "two") == 0);
 		collect_clear(&c);
 		PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&out);
@@ -2155,7 +2155,7 @@ test_write_colors(void)
 			"\"colors\":[\"GREEN\",5,\"RED\"],\"dbls\":[0.5,100.25,3],"
 			"\"counts\":{\"a\":1,\"b\":2},\"byId\":{\"7\":{\"name\":\"s\"},\"-1\":{}}}";
 
-		test_assert(read_text(ALL_DESC, 0, text, sizeof text - 1, 0, &c, NULL));
+		test_assert(read_text(ALL_DESC, 0, sizeof text - 1, text, 0, &c, NULL));
 	}
 	for (f = PROTOBUF_C_JSON_PRINT_FORMAT_COMPACT; f <= PROTOBUF_C_JSON_PRINT_FORMAT_FRACTURED; f++) {
 		static const unsigned flag_sets[] = {

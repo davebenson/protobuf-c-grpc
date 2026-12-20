@@ -55,7 +55,7 @@ typedef struct {
 } Out;
 
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -93,7 +93,7 @@ wipe_free(void *data, void *p)
 	if (p == NULL)
 		return;
 	h = (WipeHeader *) p - 1;
-	wipe(h, sizeof *h + h->size);
+	wipe(sizeof *h + h->size, h);
 	free(h);
 }
 
@@ -123,7 +123,7 @@ out_put(Out *o, char c)
 }
 
 static void
-out_write(Out *o, const char *s, size_t n)
+out_write(Out *o, size_t n, const char *s)
 {
 	if (n >= sizeof o->buf) {
 		out_flush(o);
@@ -139,7 +139,7 @@ out_write(Out *o, const char *s, size_t n)
 static void
 out_str(Out *o, const char *s)
 {
-	out_write(o, s, strlen(s));
+	out_write(o, strlen(s), s);
 }
 
 /* ---- layout ---- */
@@ -182,7 +182,7 @@ end_field(Out *o)
 /* A string or bytes, quoted and escaped. For a `string`, valid UTF-8 may be
  * kept as it is; the rest is octal. False if a `string` is not valid UTF-8. */
 static int
-write_quoted(Out *o, const char *s, size_t len, int is_string)
+write_quoted(Out *o, size_t len, const char *s, int is_string)
 {
 	size_t i;
 	int keep_utf8 = is_string && (o->flags & PROTOBUF_C_TEXT_PRINT_UTF8);
@@ -194,12 +194,12 @@ write_quoted(Out *o, const char *s, size_t len, int is_string)
 		unsigned char c = (unsigned char) s[i];
 
 		switch (c) {
-		case '\n': out_write(o, "\\n", 2); break;
-		case '\r': out_write(o, "\\r", 2); break;
-		case '\t': out_write(o, "\\t", 2); break;
-		case '"': out_write(o, "\\\"", 2); break;
-		case '\'': out_write(o, "\\'", 2); break;
-		case '\\': out_write(o, "\\\\", 2); break;
+		case '\n': out_write(o, 2, "\\n"); break;
+		case '\r': out_write(o, 2, "\\r"); break;
+		case '\t': out_write(o, 2, "\\t"); break;
+		case '"': out_write(o, 2, "\\\""); break;
+		case '\'': out_write(o, 2, "\\'"); break;
+		case '\\': out_write(o, 2, "\\\\"); break;
 		default:
 			if (c >= 0x20 && c < 0x7f) {
 				out_put(o, (char) c);
@@ -210,7 +210,7 @@ write_quoted(Out *o, const char *s, size_t len, int is_string)
 					      (char) ('0' + ((c >> 3) & 7)),
 					      (char) ('0' + (c & 7)) };
 
-				out_write(o, e, 4);
+				out_write(o, 4, e);
 			}
 		}
 	}
@@ -224,9 +224,9 @@ write_int(Out *o, int64_t v)
 	char t[PROTOBUF_C_TEXT_INT_SIZE];
 	size_t n = protobuf_c_text_print_int64(t, v);
 
-	out_write(o, t, n);
+	out_write(o, n, t);
 	if (secure(o))
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 static void
@@ -235,9 +235,9 @@ write_uint(Out *o, uint64_t v)
 	char t[PROTOBUF_C_TEXT_INT_SIZE];
 	size_t n = protobuf_c_text_print_uint64(t, v);
 
-	out_write(o, t, n);
+	out_write(o, n, t);
 	if (secure(o))
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 /* A float or double (nan, inf and -inf are written as they are). */
@@ -248,9 +248,9 @@ write_floating(Out *o, double d, int is_float)
 	size_t n = is_float ? protobuf_c_text_print_float(t, (float) d)
 			    : protobuf_c_text_print_double(t, d);
 
-	out_write(o, t, n);
+	out_write(o, n, t);
 	if (secure(o))
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 static int
@@ -277,7 +277,7 @@ write_braced(Out *o, const ProtobufCMessage *m)
 		unsigned i;
 
 		for (i = 0; i < o->depth; i++)
-			out_write(o, "  ", 2);
+			out_write(o, 2, "  ");
 	}
 	out_put(o, '}');
 	return 1;
@@ -303,8 +303,8 @@ write_bd_value(Out *o, const ProtobufCFieldDescriptor *f, const void *p)
 	int ok;
 
 	if (f->type == PROTOBUF_C_TYPE_STRING)
-		return write_quoted(o, bd->data != NULL ? (const char *) bd->data : "",
-				    bd->data != NULL ? bd->len : 0, 1);
+		return write_quoted(o, bd->data != NULL ? bd->len : 0,
+				    bd->data != NULL ? (const char *) bd->data : "", 1);
 	/* a message: its serialized form is read back to be written */
 	if (f->descriptor == NULL)
 		return 0;
@@ -387,12 +387,12 @@ write_value(Out *o, const ProtobufCFieldDescriptor *f, const void *p)
 	case PROTOBUF_C_TYPE_STRING: {
 		const char *s = *(const char *const *) p;
 
-		return write_quoted(o, s != NULL ? s : "", s != NULL ? strlen(s) : 0, 1);
+		return write_quoted(o, s != NULL ? strlen(s) : 0, s != NULL ? s : "", 1);
 	}
 	case PROTOBUF_C_TYPE_BYTES: {
 		const ProtobufCBinaryData *bd = p;
 
-		return write_quoted(o, (const char *) bd->data, bd->len, 0);
+		return write_quoted(o, bd->len, (const char *) bd->data, 0);
 	}
 	case PROTOBUF_C_TYPE_MESSAGE: {
 		const ProtobufCMessage *m = *(const ProtobufCMessage *const *) p;
@@ -730,6 +730,6 @@ protobuf_c_text_print(const ProtobufCMessage *message, ProtobufCBuffer *buffer,
 	ok = write_message(&o, message);
 	out_flush(&o);
 	if (opt.flags & PROTOBUF_C_TEXT_PRINT_SECURE)
-		wipe(o.buf, sizeof o.buf);
+		wipe(sizeof o.buf, o.buf);
 	return ok;
 }

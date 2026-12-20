@@ -214,8 +214,8 @@ struct Call {
 	bool finish_requests_pending;	/* ...if this is set */
 
 	/* server: authentication (see server_auth_begin) */
-	char **auth_names, **auth_values;	/* requested headers received */
 	size_t n_auth_headers;
+	char **auth_names, **auth_values;	/* requested headers received */
 	int auth_state;			/* AUTH_* */
 	int auth_status;		/* the verdict, when it came in the hook */
 	char *auth_message;
@@ -264,8 +264,8 @@ struct Call {
 	struct ProtobufCGrpcServerCall *meta;
 
 	/* client: the headers of the request, and of the response */
-	ProtobufCGrpcHeader *req_headers;	/* one allocation; NULL: none */
 	size_t n_req_headers;
+	ProtobufCGrpcHeader *req_headers;	/* one allocation; NULL: none */
 	ProtobufCGrpcHeadersFn headers_fn;	/* NULL: nobody asked */
 	void *headers_data;
 	ProtobufCGrpcHeader *rcv;	/* the part of the response arriving: */
@@ -293,13 +293,13 @@ struct ProtobufCGrpcServerCall {
 	char *principal;
 	PeerAddress remote;		/* the connection's, copied: the call may outlive it */
 	char *rq_buf;			/* the request headers point into this */
-	ProtobufCGrpcHeader *rq;
 	size_t n_rq;
+	ProtobufCGrpcHeader *rq;
 	/* the response's: pending until sent */
-	ProtobufCGrpcHeader *init;
 	size_t n_init;
-	ProtobufCGrpcHeader *trailers;
+	ProtobufCGrpcHeader *init;
 	size_t n_trailers;
+	ProtobufCGrpcHeader *trailers;
 	bool set_headers_called, send_headers_called, set_trailers_called;
 	bool headers_sent;		/* the HEADERS frame has gone out */
 	bool finished;			/* the status is decided */
@@ -410,7 +410,7 @@ xstrdup(const char *s)
 }
 
 static char *
-xstrndup(const uint8_t *s, size_t n)
+xstrndup(size_t n, const uint8_t *s)
 {
 	char *r = malloc(n + 1);
 	if (r != NULL) {
@@ -475,7 +475,7 @@ hexval(int c)
 }
 
 static char *
-pct_decode(const uint8_t *s, size_t n)
+pct_decode(size_t n, const uint8_t *s)
 {
 	size_t i, o = 0;
 	char *r = malloc(n + 1);
@@ -499,7 +499,7 @@ pct_decode(const uint8_t *s, size_t n)
  * the value in nanoseconds (saturated), or -1 if malformed.
  */
 static int
-parse_grpc_timeout(const uint8_t *v, size_t len, uint64_t *ns)
+parse_grpc_timeout(size_t len, const uint8_t *v, uint64_t *ns)
 {
 	static const uint64_t HUGE_NS = (uint64_t) 1 << 62;
 	uint64_t n = 0, unit;
@@ -691,7 +691,7 @@ call_emit(Call *c, ProtobufCGrpcEvent *ev)
 static void
 call_count_start(Call *c, ProtobufCGrpcObservers *obs,
 		 const ProtobufCSvcDescriptor *d, unsigned method_index,
-		 const ProtobufCGrpcHeader *hdrs, size_t n_hdrs)
+		 size_t n_hdrs, const ProtobufCGrpcHeader *hdrs)
 {
 	ProtobufCGrpcEvent ev;
 
@@ -739,7 +739,7 @@ call_count_start(Call *c, ProtobufCGrpcObservers *obs,
 /* Response headers (a client's, as they came; a server's, as it sends them):
  * `which` is "initial" or "trailers". */
 static void
-call_note_headers(Call *c, const char *which, const ProtobufCGrpcHeader *h, size_t n)
+call_note_headers(Call *c, const char *which, size_t n, const ProtobufCGrpcHeader *h)
 {
 	if (n > 0 && call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS, PROTOBUF_C_GRPC_LOG_DEBUG)) {
 		ProtobufCGrpcEvent ev;
@@ -837,7 +837,7 @@ call_message_error(Call *c, int status)
 
 /* A message of `len` bytes came for the call (`c->msg_len` of them on the wire). */
 static void
-call_note_received(Call *c, size_t len)
+call_note_received(size_t len, Call *c)
 {
 	size_t wire = c->msg_compressed ? c->msg_len : len;
 
@@ -951,7 +951,7 @@ rcv_clear(Call *c)
 
 /* One allocation: the array, then the strings. */
 ProtobufCGrpcHeader *
-protobuf_c_grpc__headers_copy(const ProtobufCGrpcHeader *h, size_t n, bool *nomem)
+protobuf_c_grpc__headers_copy(size_t n, const ProtobufCGrpcHeader *h, bool *nomem)
 {
 	size_t total = n * sizeof *h, i;
 	ProtobufCGrpcHeader *out;
@@ -1099,7 +1099,7 @@ call_resume_producer(Call *c)
 #define DEFAULT_COMPRESSION_MIN_SIZE 64
 
 static ProtobufCGrpcCompressor *
-conn_find_compressor(const ProtobufCGrpcConn *conn, const uint8_t *name, size_t len)
+conn_find_compressor(const ProtobufCGrpcConn *conn, size_t len, const uint8_t *name)
 {
 	size_t i;
 
@@ -1114,7 +1114,7 @@ conn_find_compressor(const ProtobufCGrpcConn *conn, const uint8_t *name, size_t 
 
 /* Is `name` in the comma separated list `v`? */
 static bool
-token_list_has(const uint8_t *v, size_t len, const char *name)
+token_list_has(size_t len, const uint8_t *v, const char *name)
 {
 	size_t nlen = strlen(name), i = 0;
 
@@ -1137,13 +1137,13 @@ token_list_has(const uint8_t *v, size_t len, const char *name)
 /* Which of the connection's compressors (the first 64: bit i is compressors[i],
  * in priority order) does the list `v` of `grpc-accept-encoding` name? */
 static uint64_t
-accept_mask_of(const ProtobufCGrpcConn *conn, const uint8_t *v, size_t len)
+accept_mask_of(const ProtobufCGrpcConn *conn, size_t len, const uint8_t *v)
 {
 	uint64_t mask = 0;
 	size_t i;
 
 	for (i = 0; i < conn->options.n_compressors && i < 64; i++)
-		if (token_list_has(v, len, conn->options.compressors[i]->name))
+		if (token_list_has(len, v, conn->options.compressors[i]->name))
 			mask |= (uint64_t) 1 << i;
 	return mask;
 }
@@ -1205,7 +1205,7 @@ server_decide_compression(Call *c)
  * "identity", no commas or spaces) and its functions, and no two have the same
  * name? 0, or -1. */
 int
-protobuf_c_grpc__compressors_check(ProtobufCGrpcCompressor *const *list, size_t n)
+protobuf_c_grpc__compressors_check(size_t n, ProtobufCGrpcCompressor *const *list)
 {
 	size_t i, j;
 
@@ -1230,7 +1230,7 @@ protobuf_c_grpc__compressors_check(ProtobufCGrpcCompressor *const *list, size_t 
 
 /* The owner is done with them. */
 void
-protobuf_c_grpc__compressors_destroy(ProtobufCGrpcCompressor *const *list, size_t n)
+protobuf_c_grpc__compressors_destroy(size_t n, ProtobufCGrpcCompressor *const *list)
 {
 	size_t i;
 
@@ -1311,8 +1311,8 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 		packed = malloc(size ? size : 1);
 		if (packed != NULL) {
 			protobuf_c_message_pack(msg, packed);
-			if (c->out_comp->compress(c->out_comp, packed, size,
-						  &zipped, &zsize) != 0 ||
+			if (c->out_comp->compress(c->out_comp, size, packed,
+						  &zsize, &zipped) != 0 ||
 			    ((zsize >= size && !(write_flags & PROTOBUF_C_GRPC_WRITE_COMPRESS))) ||
 			    zsize > 0xffffffffu) {
 				/* sent as it is: no smaller, or no compressing */
@@ -1463,14 +1463,14 @@ write_stream_data_offset_cb(nghttp2_conn *ng, int64_t stream_id,
 /* ------------------------------------------------------------------ */
 /* message framing (both directions) */
 
-typedef int (*MessageFn)(Call *c, const uint8_t *data, size_t len);
+typedef int (*MessageFn)(Call *c, size_t len, const uint8_t *data);
 
 /*
  * Feed body bytes; calls `fn` for each complete message. Returns 0 or a
  * gRPC status code describing a framing problem.
  */
 static int
-call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
+call_feed(Call *c, size_t len, const uint8_t *data, MessageFn fn)
 {
 	while (len > 0) {
 		if (!c->in_msg) {
@@ -1529,10 +1529,10 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 				uint8_t *plain = NULL;
 				size_t plain_len = 0;
 
-				rv = c->in_comp->decompress(c->in_comp, c->msg,
-							    c->msg_len,
+				rv = c->in_comp->decompress(c->in_comp, c->msg_len,
+							    c->msg,
 							    c->conn->max_message_size,
-							    &plain, &plain_len);
+							    &plain_len, &plain);
 				free(c->msg);
 				c->msg = NULL;
 				if (rv == PROTOBUF_C_GRPC_COMPRESS_TOO_LARGE) {
@@ -1543,10 +1543,10 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 					c->err_why = "message did not decompress";
 					return PROTOBUF_C_ERROR_INTERNAL;
 				}
-				rv = fn(c, plain, plain_len);
+				rv = fn(c, plain_len, plain);
 				free(plain);
 			} else {
-				rv = fn(c, c->msg, c->msg_len);
+				rv = fn(c, c->msg_len, c->msg);
 				free(c->msg);
 				c->msg = NULL;
 			}
@@ -1564,7 +1564,7 @@ call_feed(Call *c, const uint8_t *data, size_t len, MessageFn fn)
 
 /* nghttp2's view of headers that are the program's (copied by nghttp2) */
 static void
-nv_from_headers(nghttp2_nv *out, const ProtobufCGrpcHeader *h, size_t n)
+nv_from_headers(nghttp2_nv *out, size_t n, const ProtobufCGrpcHeader *h)
 {
 	size_t i;
 
@@ -1582,8 +1582,8 @@ nv_from_headers(nghttp2_nv *out, const ProtobufCGrpcHeader *h, size_t n)
  * having sent its headers (`want_init`) or being finished (`want_trailers`). */
 static void
 server_take_meta(Call *c, bool want_init, bool want_trailers,
-		 ProtobufCGrpcHeader **init, size_t *n_init,
-		 ProtobufCGrpcHeader **trailers, size_t *n_trailers)
+		 size_t *n_init, ProtobufCGrpcHeader **init,
+		 size_t *n_trailers, ProtobufCGrpcHeader **trailers)
 {
 	ProtobufCGrpcServerCall *m = c->meta;
 
@@ -1624,8 +1624,8 @@ server_send_initial(Call *c)
 	if (c->replied || c->conn == NULL)
 		return;
 	server_decide_compression(c);
-	server_take_meta(c, true, false, &init, &n_init, &trailers, &n_trailers);
-	call_note_headers(c, "initial", init, n_init);
+	server_take_meta(c, true, false, &n_init, &init, &n_trailers, &trailers);
+	call_note_headers(c, "initial", n_init, init);
 	if (n_init + 5 > sizeof small / sizeof small[0]) {
 		nva = malloc((n_init + 5) * sizeof *nva);
 		if (nva == NULL) {	/* send what is ours */
@@ -1641,7 +1641,7 @@ server_send_initial(Call *c)
 		nva[n++] = nv_lit("grpc-encoding", c->out_comp->name);
 	if (c->conn->accept_enc != NULL)
 		nva[n++] = nv_lit("grpc-accept-encoding", c->conn->accept_enc);
-	nv_from_headers(nva + n, init, n_init);
+	nv_from_headers(nva + n, n_init, init);
 	n += n_init;
 	dr.read_data = read_data_cb;
 	if (!c->stream_gone)
@@ -1779,10 +1779,10 @@ server_finish(Call *c, int status, const char *message)
 	/* the headers the handler set go with this, if nothing has gone out yet
 	 * (then it is all one HEADERS frame, "Trailers-Only"), and its trailers */
 	trailers_only = !c->replied;
-	server_take_meta(c, trailers_only, true, &init, &n_init, &trailers,
-			 &n_trailers);
-	call_note_headers(c, "initial", init, n_init);
-	call_note_headers(c, "trailers", trailers, n_trailers);
+	server_take_meta(c, trailers_only, true, &n_init, &init, &n_trailers,
+			 &trailers);
+	call_note_headers(c, "initial", n_init, init);
+	call_note_headers(c, "trailers", n_trailers, trailers);
 	if (c->stream_gone)
 		goto out;
 	if (n_init + n_trailers + 8 > sizeof small / sizeof small[0]) {
@@ -1813,9 +1813,9 @@ server_finish(Call *c, int status, const char *message)
 			nva[n++] = nv_lit("grpc-message", enc);
 		if (c->status_details != NULL && status != PROTOBUF_C_ERROR_OK)
 			nva[n++] = nv_lit("grpc-status-details-bin", c->status_details);
-		nv_from_headers(nva + n, init, n_init);
+		nv_from_headers(nva + n, n_init, init);
 		n += n_init;
-		nv_from_headers(nva + n, trailers, n_trailers);
+		nv_from_headers(nva + n, n_trailers, trailers);
 		n += n_trailers;
 		call_report_done(c, status, message);
 		c->replied = true;
@@ -1833,7 +1833,7 @@ server_finish(Call *c, int status, const char *message)
 	}
 	if (c->status_details != NULL && status != PROTOBUF_C_ERROR_OK)
 		nva[n++] = nv_lit("grpc-status-details-bin", c->status_details);
-	nv_from_headers(nva + n, trailers, n_trailers);
+	nv_from_headers(nva + n, n_trailers, trailers);
 	n += n_trailers;
 	call_report_done(c, status, message);
 	nghttp2_conn_submit_trailers(ng_out(c->conn), c->stream_id, nva, n);
@@ -2171,7 +2171,7 @@ protobuf_c_grpc_server_call_request_headers(const ProtobufCGrpcServerCall *call,
 /* Check and copy headers to send; with the lock held, as the caller decides
  * what to do with them. */
 static ProtobufCErrorCode
-server_call_copy_headers(const ProtobufCGrpcHeader *h, size_t n,
+server_call_copy_headers(size_t n, const ProtobufCGrpcHeader *h,
 			 ProtobufCGrpcHeader **out)
 {
 	size_t i;
@@ -2183,14 +2183,14 @@ server_call_copy_headers(const ProtobufCGrpcHeader *h, size_t n,
 	for (i = 0; i < n; i++)
 		if (!credential_header_ok(&h[i]))
 			return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
-	*out = protobuf_c_grpc__headers_copy(h, n, &nomem);
+	*out = protobuf_c_grpc__headers_copy(n, h, &nomem);
 	return nomem ? PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED : PROTOBUF_C_ERROR_OK;
 }
 
 ProtobufCErrorCode
 protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *m,
-					 const ProtobufCGrpcHeader *headers,
-					 size_t n_headers)
+					 size_t n_headers,
+					 const ProtobufCGrpcHeader *headers)
 {
 	ProtobufCGrpcHeader *copy;
 	ProtobufCErrorCode rv;
@@ -2203,7 +2203,7 @@ protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *m,
 		pthread_mutex_unlock(&m->mu);
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	}
-	rv = server_call_copy_headers(headers, n_headers, &copy);
+	rv = server_call_copy_headers(n_headers, headers, &copy);
 	if (rv == PROTOBUF_C_ERROR_OK) {
 		m->init = copy;
 		m->n_init = n_headers;
@@ -2215,8 +2215,8 @@ protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *m,
 
 ProtobufCErrorCode
 protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *m,
-					  const ProtobufCGrpcHeader *headers,
-					  size_t n_headers)
+					  size_t n_headers,
+					  const ProtobufCGrpcHeader *headers)
 {
 	ProtobufCGrpcHeader *copy;
 	ProtobufCErrorCode rv;
@@ -2229,7 +2229,7 @@ protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *m,
 		pthread_mutex_unlock(&m->mu);
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	}
-	rv = server_call_copy_headers(headers, n_headers, &copy);
+	rv = server_call_copy_headers(n_headers, headers, &copy);
 	if (rv == PROTOBUF_C_ERROR_OK) {
 		m->trailers = copy;
 		m->n_trailers = n_headers;
@@ -2493,7 +2493,7 @@ no_memory:
 
 /* A complete request message arrived. */
 static int
-server_on_message(Call *c, const uint8_t *data, size_t len)
+server_on_message(Call *c, size_t len, const uint8_t *data)
 {
 	ProtobufCMessage *msg;
 
@@ -2504,7 +2504,7 @@ server_on_message(Call *c, const uint8_t *data, size_t len)
 		c->err_why = "request message does not parse";
 		return PROTOBUF_C_ERROR_INTERNAL;	/* request parse failure */
 	}
-	call_note_received(c, len);
+	call_note_received(len, c);
 	if (c->vreq != NULL) {
 		ProtobufCGrpcValidationFailure f;
 
@@ -2646,7 +2646,7 @@ server_start_dispatch(Call *c, bool fin)
 		uint8_t *data = server_take_held(c, &len);
 
 		if (!c->done) {
-			int rv = call_feed(c, data, len, server_on_message);
+			int rv = call_feed(c, len, data, server_on_message);
 
 			if (rv != 0) {
 				const char *why = c->val_msg != NULL ? c->val_msg : "bad request message";
@@ -2738,7 +2738,7 @@ server_auth_begin(Call *c, ProtobufCGrpcServerAuth *auth, bool fin)
 	info.peer = c->conn->peer;
 	c->headers_fin = fin;
 	c->auth_state = AUTH_CHECKING;
-	auth->check(auth, &info, headers, n, server_auth_done, c);
+	auth->check(auth, &info, n, headers, server_auth_done, c);
 	if (headers != small)
 		free(headers);
 	/* The authenticator may not keep these past its return (documented);
@@ -2815,7 +2815,7 @@ static bool
 server_page(Call *c)
 {
 	ProtobufCGrpcServer *srv = c->conn->server;
-	ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", NULL, 0 };
+	ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", 0, NULL };
 	nghttp2_data_reader dr;
 	nghttp2_nv nva[4];
 	size_t n = 0;
@@ -2826,7 +2826,7 @@ server_page(Call *c)
 	if (c->page_method == 0 || srv->page == NULL || c->path == NULL ||
 	    (c->saw_content_type && c->http_error != 415))
 		return false;
-	path = xstrndup((const uint8_t *) c->path, strcspn(c->path, "?"));
+	path = xstrndup(strcspn(c->path, "?"), (const uint8_t *) c->path);
 	if (path == NULL)
 		return false;
 	found = srv->page(srv->page_data, path, &page);
@@ -2911,7 +2911,7 @@ server_on_headers_end(Call *c, bool fin)
 				if (srv->obs.get_tracer != NULL ||
 				    OBS_WANTS(&srv->obs, PROTOBUF_C_GRPC_EVENT_CALL_STARTED))
 					hdrs = server_headers_array(c, &n_hdrs);
-				call_count_start(c, &srv->obs, d, (unsigned) j, hdrs, n_hdrs);
+				call_count_start(c, &srv->obs, d, (unsigned) j, n_hdrs, hdrs);
 				free(hdrs);
 				c->method = &d->methods[j];
 				c->method_index = (unsigned) j;
@@ -3047,7 +3047,7 @@ client_complete(Call *c, int status, const char *message)
 }
 
 static int
-client_on_message(Call *c, const uint8_t *data, size_t len)
+client_on_message(Call *c, size_t len, const uint8_t *data)
 {
 	ProtobufCMessage *msg;
 
@@ -3063,7 +3063,7 @@ client_on_message(Call *c, const uint8_t *data, size_t len)
 		c->err_why = "response message does not parse";
 		return PROTOBUF_C_ERROR_INTERNAL;
 	}
-	call_note_received(c, len);
+	call_note_received(len, c);
 	if (c->vresp != NULL) {
 		ProtobufCGrpcValidationFailure f;
 
@@ -3244,7 +3244,7 @@ credential_header_ok(const ProtobufCGrpcHeader *h)
  * error. */
 static int64_t
 client_submit(Call *c, uint64_t timeout_ms,
-	      const ProtobufCGrpcHeader *extra, size_t n_extra)
+	      size_t n_extra, const ProtobufCGrpcHeader *extra)
 {
 	ProtobufCGrpcConn *conn = c->conn;
 	nghttp2_nv small[16], *nva = small;
@@ -3316,7 +3316,7 @@ client_fail_unsent(Call *c, int status, const char *message, int drop)
 /* What the credentials call. */
 static void
 client_credentials_done(void *data, ProtobufCErrorCode status, const char *message,
-			const ProtobufCGrpcHeader *headers, size_t n_headers)
+			size_t n_headers, const ProtobufCGrpcHeader *headers)
 {
 	Call *c = data;
 	int fast = c->cred_state == CRED_CHECKING;
@@ -3357,7 +3357,7 @@ client_credentials_done(void *data, ProtobufCErrorCode status, const char *messa
 		left = c->deadline_ns - now;
 		timeout_ms = left / 1000000u + (left % 1000000u != 0);
 	}
-	sid = client_submit(c, timeout_ms, headers, n_headers);
+	sid = client_submit(c, timeout_ms, n_headers, headers);
 	if (sid < 0) {
 		client_fail_unsent(c, PROTOBUF_C_ERROR_UNAVAILABLE,
 				   nghttp2_strerror((int) sid), !fast);
@@ -3608,7 +3608,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		return;
 	}
 	snprintf(path, plen, "/%s/%s", d->name, m->name);
-	call_count_start(c, obs, d, index, t->request_headers, t->n_request_headers);
+	call_count_start(c, obs, d, index, t->n_request_headers, t->request_headers);
 	c->method = m;
 	c->method_index = index;
 	if (cs->validators != NULL) {
@@ -3626,7 +3626,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		bool nomem;
 
 		c->req_headers = protobuf_c_grpc__headers_copy(
-			t->request_headers, t->n_request_headers, &nomem);
+			t->n_request_headers, t->request_headers, &nomem);
 		if (nomem) {
 			free(path);
 			call_mark_done(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
@@ -3718,7 +3718,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	if (c->cancelled) {
 		/* from begin_call: nothing is sent; the loop completes it */
 	} else if (creds == NULL) {
-		sid = client_submit(c, timeout_ms, NULL, 0);
+		sid = client_submit(c, timeout_ms, 0, NULL);
 		if (sid < 0) {
 			c->stream_gone = true;
 			client_complete(c, PROTOBUF_C_ERROR_UNAVAILABLE,
@@ -3919,7 +3919,7 @@ protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service)
 {
 	ClientService *cs = (ClientService *) service;
 
-	protobuf_c_grpc__validators_free(cs->validators, service->descriptor->n_methods);
+	protobuf_c_grpc__validators_free(service->descriptor->n_methods, cs->validators);
 	free(service);
 }
 
@@ -4003,8 +4003,8 @@ client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
 		c->rcv = p;
 		c->cap_rcv = cap;
 	}
-	name = xstrndup(n->base, n->len);
-	value = xstrndup(v->base, v->len);
+	name = xstrndup(n->len, n->base);
+	value = xstrndup(v->len, v->base);
 	if (name == NULL || value == NULL) {
 		free(name);
 		free(value);
@@ -4039,7 +4039,7 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 {
 	if (c->n_rcv > 0 && !c->done && !c->cancelled && !c->rcv_informational)
 		call_note_headers(c, kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "initial" : "trailers",
-				  c->rcv, c->n_rcv);
+				  c->n_rcv, c->rcv);
 	if (c->n_rcv > 0 && c->headers_fn != NULL && !c->done && !c->cancelled &&
 	    !c->rcv_informational) {
 		ProtobufCGrpcHeadersInfo info;
@@ -4121,7 +4121,7 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 		server_collect_request_header(c, &n, &v);
 		if (token == NGHTTP2_HPACK_TOKEN__PATH) {
 			free(c->path);
-			c->path = xstrndup(v.base, v.len);
+			c->path = xstrndup(v.len, v.base);
 		} else if (token == NGHTTP2_HPACK_TOKEN__METHOD) {
 			if (v.len == 3 && memcmp(v.base, "GET", 3) == 0)
 				c->page_method = 'G';
@@ -4133,18 +4133,18 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 		} else if (n.len == 12 && memcmp(n.base, "grpc-timeout", 12) == 0) {
 			/* a malformed value is ignored (no deadline) */
 			c->has_timeout =
-				parse_grpc_timeout(v.base, v.len, &c->timeout_ns) == 0;
+				parse_grpc_timeout(v.len, v.base, &c->timeout_ns) == 0;
 		} else if (n.len == 13 && memcmp(n.base, "grpc-encoding", 13) == 0) {
 			if (!(v.len == 8 && memcmp(v.base, "identity", 8) == 0)) {
 				c->in_comp = c->conn != NULL
-					? conn_find_compressor(c->conn, v.base, v.len) : NULL;
+					? conn_find_compressor(c->conn, v.len, v.base) : NULL;
 				c->bad_encoding = c->in_comp == NULL;
 			}
 		} else if (n.len == 20 && memcmp(n.base, "grpc-accept-encoding", 20) == 0) {
 			/* the response is compressed only in what the client reads */
 			c->accept_seen = true;
 			if (c->conn != NULL)
-				c->accept_mask |= accept_mask_of(c->conn, v.base, v.len);
+				c->accept_mask |= accept_mask_of(c->conn, v.len, v.base);
 		} else if (n.len == 12 && memcmp(n.base, "content-type", 12) == 0) {
 			c->saw_content_type = true;
 			if (!(v.len >= 16 &&
@@ -4174,9 +4174,9 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 					break;
 				c->auth_values = vv;
 				c->auth_names[c->n_auth_headers] =
-					xstrndup(n.base, n.len);
+					xstrndup(n.len, n.base);
 				c->auth_values[c->n_auth_headers] =
-					xstrndup(v.base, v.len);
+					xstrndup(v.len, v.base);
 				if (c->auth_names[c->n_auth_headers] != NULL &&
 				    c->auth_values[c->n_auth_headers] != NULL)
 					c->n_auth_headers++;
@@ -4195,7 +4195,7 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 		/* a 1xx answer is no part of the response: another follows */
 		c->rcv_informational = c->http_status >= 100 && c->http_status < 200;
 	} else if (n.len == 11 && memcmp(n.base, "grpc-status", 11) == 0) {
-		char *s = xstrndup(v.base, v.len);
+		char *s = xstrndup(v.len, v.base);
 		if (s != NULL) {
 			c->grpc_status = atoi(s);
 			if (c->grpc_status > PROTOBUF_C_ERROR_UNAUTHENTICATED)
@@ -4205,23 +4205,23 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 	} else if (n.len == 13 && memcmp(n.base, "grpc-encoding", 13) == 0) {
 		if (!(v.len == 8 && memcmp(v.base, "identity", 8) == 0)) {
 			c->in_comp = c->conn != NULL
-				? conn_find_compressor(c->conn, v.base, v.len) : NULL;
+				? conn_find_compressor(c->conn, v.len, v.base) : NULL;
 			c->bad_encoding = c->in_comp == NULL;
 		}
 	} else if (n.len == 20 && memcmp(n.base, "grpc-accept-encoding", 20) == 0) {
 		/* what the server reads: the calls that follow send in that */
 		c->accept_seen = true;
 		if (c->conn != NULL)
-			c->accept_mask |= accept_mask_of(c->conn, v.base, v.len);
+			c->accept_mask |= accept_mask_of(c->conn, v.len, v.base);
 	} else if (n.len == 12 && memcmp(n.base, "grpc-message", 12) == 0) {
 		free(c->grpc_message);
-		c->grpc_message = pct_decode(v.base, v.len);
+		c->grpc_message = pct_decode(v.len, v.base);
 #if PROTOBUF_C_GRPC_HAVE_REGISTRY
 	} else if (n.len == 23 && memcmp(n.base, "grpc-status-details-bin", 23) == 0) {
 		/* the status's details, as messages of the types the client knows; a header
 		 * that does not parse is no details (the code and message stand) */
 		ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(
-			(const char *) v.base, v.len,
+			v.len, (const char *) v.base,
 			c->conn != NULL ? (const ProtobufCRegistry *) c->conn->options.status_registry : NULL,
 			NULL);
 
@@ -4332,7 +4332,7 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 	if (c->is_server) {
 		if (!c->dispatched)
 			return 0;
-		rv = call_feed(c, data, datalen, server_on_message);
+		rv = call_feed(c, datalen, data, server_on_message);
 		if (rv != 0) {
 			const char *why = c->val_msg != NULL ? c->val_msg : "bad request message";
 
@@ -4343,7 +4343,7 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 	} else if (c->http_status != 200) {
 		return 0;		/* an HTTP error page, not gRPC messages */
 	} else {
-		rv = call_feed(c, data, datalen, client_on_message);
+		rv = call_feed(c, datalen, data, client_on_message);
 		if (rv != 0) {
 			call_message_error(c, rv);
 			client_complete(c, rv, c->val_msg != NULL ? c->val_msg : "bad response message");
@@ -4680,8 +4680,8 @@ conn_new(ProtobufCGrpcServer *server, const ProtobufCGrpcConnOptions *options, b
 	if (server != NULL) {
 		conn->obs = &server->obs;
 	} else if (conn->options.n_observers > 0) {
-		if (protobuf_c_grpc__obs_init_plain(&conn->own_obs, conn->options.observers,
-						    conn->options.n_observers) != 0) {
+		if (protobuf_c_grpc__obs_init_plain(&conn->own_obs, conn->options.n_observers,
+						    conn->options.observers) != 0) {
 			free(conn);
 			return NULL;
 		}
@@ -4839,7 +4839,7 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 }
 
 int
-protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, const uint8_t *data, size_t len)
+protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, size_t len, const uint8_t *data)
 {
 	uint64_t now = now_ns();
 	int rv;
@@ -4855,7 +4855,7 @@ protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, const uint8_t *data, size_t l
 }
 
 ssize_t
-protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, uint8_t *buf, size_t len)
+protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, size_t len, uint8_t *buf)
 {
 	ssize_t n = nghttp2_conn_write(conn->ng, buf, len, now_ns());
 
@@ -5185,7 +5185,7 @@ protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSv
 		server->service_paths = pn;
 	if (n == NULL || vn == NULL || pn == NULL ||
 	    protobuf_c_grpc__obs_service_added(&server->obs, service->descriptor) != 0) {
-		protobuf_c_grpc__validators_free(mv, service->descriptor->n_methods);
+		protobuf_c_grpc__validators_free(service->descriptor->n_methods, mv);
 		free(path);
 		return -1;
 	}

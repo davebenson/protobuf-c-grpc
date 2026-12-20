@@ -50,7 +50,7 @@
 
 /* Zero memory so that the compiler cannot drop the stores. */
 void
-json_print_wipe(void *p, size_t n)
+json_print_wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -90,7 +90,7 @@ wipe_free(void *data, void *p)
 	if (p == NULL)
 		return;
 	h = (WipeHeader *) p - 1;
-	wipe(h, sizeof *h + h->size);
+	wipe(sizeof *h + h->size, h);
 	free(h);
 }
 
@@ -120,7 +120,7 @@ json_out_flush(Out *o)
 }
 
 void
-json_out_write_slow(Out *o, const char *s, size_t n)
+json_out_write_slow(Out *o, size_t n, const char *s)
 {
 	if (n >= sizeof o->buf) {
 		json_out_flush(o);
@@ -184,7 +184,7 @@ write_u_escape(Out *o, unsigned u)
 	char e[6] = { '\\', 'u', hex[(u >> 12) & 15], hex[(u >> 8) & 15],
 		      hex[(u >> 4) & 15], hex[u & 15] };
 
-	out_write(o, e, 6);
+	out_write(o, 6, e);
 }
 
 /* The character that begins at s[*i], which is 0x80 or more in a string that
@@ -212,7 +212,7 @@ write_escaped_char(Out *o, const char *s, size_t *i)
 /* A string, quoted and escaped. False if it is not valid UTF-8. (No token
  * hooks: this is also what writes the names.) */
 static int
-write_quoted(Out *o, const char *s, size_t len)
+write_quoted(Out *o, size_t len, const char *s)
 {
 	int ascii = (o->flags & PROTOBUF_C_JSON_PRINT_ASCII) != 0;
 	size_t i;
@@ -224,13 +224,13 @@ write_quoted(Out *o, const char *s, size_t len)
 		unsigned char c = (unsigned char) s[i];
 
 		switch (c) {
-		case '"': out_write(o, "\\\"", 2); break;
-		case '\\': out_write(o, "\\\\", 2); break;
-		case '\n': out_write(o, "\\n", 2); break;
-		case '\r': out_write(o, "\\r", 2); break;
-		case '\t': out_write(o, "\\t", 2); break;
-		case '\b': out_write(o, "\\b", 2); break;
-		case '\f': out_write(o, "\\f", 2); break;
+		case '"': out_write(o, 2, "\\\""); break;
+		case '\\': out_write(o, 2, "\\\\"); break;
+		case '\n': out_write(o, 2, "\\n"); break;
+		case '\r': out_write(o, 2, "\\r"); break;
+		case '\t': out_write(o, 2, "\\t"); break;
+		case '\b': out_write(o, 2, "\\b"); break;
+		case '\f': out_write(o, 2, "\\f"); break;
 		default:
 			if (c < 0x20) {
 				write_u_escape(o, c);
@@ -247,24 +247,24 @@ write_quoted(Out *o, const char *s, size_t len)
 
 /* A string value, or the name of an enum value (`kind`). */
 static int
-write_string_token(Out *o, const char *s, size_t len, TokKind kind)
+write_string_token(Out *o, size_t len, const char *s, TokKind kind)
 {
 	int ok;
 
 	TOK_BEGIN(o, kind);
-	ok = write_quoted(o, s, len);
+	ok = write_quoted(o, len, s);
 	TOK_END(o, kind);
 	return ok;
 }
 
 static int
-write_string(Out *o, const char *s, size_t len)
+write_string(Out *o, size_t len, const char *s)
 {
-	return write_string_token(o, s, len, TOK_STRING);
+	return write_string_token(o, len, s, TOK_STRING);
 }
 
 static void
-write_base64(Out *o, const uint8_t *p, size_t n)
+write_base64(Out *o, size_t n, const uint8_t *p)
 {
 	char t[PROTOBUF_C_TEXT_BASE64_SIZE(384)];
 
@@ -273,14 +273,14 @@ write_base64(Out *o, const uint8_t *p, size_t n)
 	while (n > 0) {		/* in pieces of a multiple of 3, so only the last pads */
 		size_t take = n < 384 ? n : 384;
 
-		out_write(o, t, protobuf_c_text_print_base64(t, p, take));
+		out_write(o, protobuf_c_text_print_base64(t, take, p), t);
 		p += take;
 		n -= take;
 	}
 	out_put(o, '"');
 	TOK_END(o, TOK_STRING);
 	if (o->flags & PROTOBUF_C_JSON_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 /* A number as text, optionally in quotes (a JSON string). */
@@ -293,12 +293,12 @@ write_signed(Out *o, int64_t v, int quoted)
 	TOK_BEGIN(o, quoted ? TOK_STRING : TOK_NUMBER);
 	if (quoted)
 		out_put(o, '"');
-	out_write(o, t, n);
+	out_write(o, n, t);
 	if (quoted)
 		out_put(o, '"');
 	TOK_END(o, quoted ? TOK_STRING : TOK_NUMBER);
 	if (o->flags & PROTOBUF_C_JSON_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 static void
@@ -310,12 +310,12 @@ write_unsigned(Out *o, uint64_t v, int quoted)
 	TOK_BEGIN(o, quoted ? TOK_STRING : TOK_NUMBER);
 	if (quoted)
 		out_put(o, '"');
-	out_write(o, t, n);
+	out_write(o, n, t);
 	if (quoted)
 		out_put(o, '"');
 	TOK_END(o, quoted ? TOK_STRING : TOK_NUMBER);
 	if (o->flags & PROTOBUF_C_JSON_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 /* true, false, null */
@@ -347,10 +347,10 @@ write_floating(Out *o, double d, int is_float)
 	}
 	n = is_float ? protobuf_c_text_print_float(t, (float) d)
 		     : protobuf_c_text_print_double(t, d);
-	out_write(o, t, n);
+	out_write(o, n, t);
 	TOK_END(o, TOK_NUMBER);
 	if (o->flags & PROTOBUF_C_JSON_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 /* ---- messages ---- */
@@ -392,8 +392,8 @@ write_bd_element(Out *o, const ProtobufCFieldDescriptor *f, const void *p)
 	int ok;
 
 	if (f->type == PROTOBUF_C_TYPE_STRING)
-		return write_string(o, bd->data != NULL ? (const char *) bd->data : "",
-				    bd->data != NULL ? bd->len : 0);
+		return write_string(o, bd->data != NULL ? bd->len : 0,
+				    bd->data != NULL ? (const char *) bd->data : "");
 	/* a message: its serialized form is read back to be written */
 	if (f->descriptor == NULL)
 		return 0;
@@ -481,19 +481,19 @@ write_element(Out *o, const ProtobufCFieldDescriptor *f, const void *p)
 		    f->descriptor != NULL)
 			ev = protobuf_c_enum_descriptor_get_value(f->descriptor, v);
 		if (ev != NULL)
-			return write_string_token(o, ev->name, strlen(ev->name), TOK_ENUM);
+			return write_string_token(o, strlen(ev->name), ev->name, TOK_ENUM);
 		write_signed(o, v, 0);
 		return 1;
 	}
 	case PROTOBUF_C_TYPE_STRING: {
 		const char *s = *(const char *const *) p;
 
-		return write_string(o, s != NULL ? s : "", s != NULL ? strlen(s) : 0);
+		return write_string(o, s != NULL ? strlen(s) : 0, s != NULL ? s : "");
 	}
 	case PROTOBUF_C_TYPE_BYTES: {
 		const ProtobufCBinaryData *bd = p;
 
-		write_base64(o, bd->data, bd->len);
+		write_base64(o, bd->len, bd->data);
 		return 1;
 	}
 	case PROTOBUF_C_TYPE_MESSAGE: {
@@ -555,11 +555,11 @@ write_name(Out *o, const ProtobufCFieldDescriptor *f)
 			o->n += len + 2;
 		} else {
 			out_put(o, '"');
-			out_write(o, plain, len);
+			out_write(o, len, plain);
 			out_put(o, '"');
 		}
 	} else if (json != NULL) {		/* a name that has to be escaped */
-		write_quoted(o, json, strlen(json));
+		write_quoted(o, strlen(json), json);
 	} else {
 		/* the descriptor does not give the JSON name (older generated code):
 		 * lowerCamelCase, as protoc derives it */
@@ -690,8 +690,8 @@ write_map(Out *o, const ProtobufCMessage *m, const ProtobufCFieldDescriptor *f)
 		case PROTOBUF_C_TYPE_STRING: {
 			const char *s = *(const char *const *) kp;
 
-			if (!write_quoted(o, s != NULL ? s : "",
-					  s != NULL ? strlen(s) : 0))
+			if (!write_quoted(o, s != NULL ? strlen(s) : 0,
+					  s != NULL ? s : ""))
 				return 0;
 			break;
 		}
@@ -742,7 +742,7 @@ write_map(Out *o, const ProtobufCMessage *m, const ProtobufCFieldDescriptor *f)
 			return 0;
 		}
 		if (o->flags & PROTOBUF_C_JSON_PRINT_SECURE)
-			wipe(t, sizeof t);
+			wipe(sizeof t, t);
 		name_end(o);
 		if (!write_element(o, vf, (const char *) entries[i] + vf->offset))
 			return 0;
@@ -811,7 +811,7 @@ write_object(Out *o, const ProtobufCMessage *m, const char *type_url)
 		TOK_BEGIN(o, TOK_NAME);
 		out_str(o, "\"@type\"");
 		name_end(o);
-		if (!write_string(o, type_url, strlen(type_url)))
+		if (!write_string(o, strlen(type_url), type_url))
 			return 0;
 	}
 	for (i = 0; i < d->n_fields; i++) {
@@ -860,7 +860,7 @@ write_fraction(Out *o, int32_t nanos)
 		n = snprintf(t, sizeof t, ".%06d", (int) (nanos / 1000));
 	else
 		n = snprintf(t, sizeof t, ".%09d", (int) nanos);
-	out_write(o, t, (size_t) n);
+	out_write(o, (size_t) n, t);
 }
 
 static int
@@ -891,9 +891,9 @@ write_timestamp(Out *o, const ProtobufCMessage *m)
 	json_civil_from_days(days, &y, &mo, &da);
 	n = snprintf(t, sizeof t, "\"%04d-%02u-%02uT%02d:%02d:%02d", (int) y, mo, da,
 		     (int) (secs / 3600), (int) (secs / 60 % 60), (int) (secs % 60));
-	out_write(o, t, (size_t) n);
+	out_write(o, (size_t) n, t);
 	write_fraction(o, nanos);
-	out_write(o, "Z\"", 2);
+	out_write(o, 2, "Z\"");
 	return 1;
 }
 
@@ -923,9 +923,9 @@ write_duration(Out *o, const ProtobufCMessage *m)
 		nanos = -nanos;
 	}
 	n = snprintf(t, sizeof t, "%" PRId64, secs);
-	out_write(o, t, (size_t) n);
+	out_write(o, (size_t) n, t);
 	write_fraction(o, nanos);
-	out_write(o, "s\"", 2);
+	out_write(o, 2, "s\"");
 	return 1;
 }
 
@@ -1058,7 +1058,7 @@ write_any(Out *o, const ProtobufCMessage *m)
 		TOK_BEGIN(o, TOK_NAME);
 		out_str(o, "\"@type\"");
 		name_end(o);
-		ok = write_string(o, url, strlen(url));
+		ok = write_string(o, strlen(url), url);
 		if (ok) {
 			begin_item(o, &first);
 			TOK_BEGIN(o, TOK_NAME);

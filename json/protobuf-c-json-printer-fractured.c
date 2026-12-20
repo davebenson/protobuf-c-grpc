@@ -129,8 +129,8 @@ typedef struct {
 
 typedef struct {
 	ProtobufCBuffer base;
-	char *data;
 	size_t len, cap;
+	char *data;
 	int failed;
 } TextBuf;
 
@@ -285,8 +285,8 @@ struct Tmpl {
 
 typedef struct {
 	/* the document */
-	Ev *ev;
 	size_t n_ev;
+	Ev *ev;
 	const char *text;
 	Item *items;
 	int32_t n_items;
@@ -344,7 +344,7 @@ arena_free(Lay *L)
 }
 
 static int32_t
-utf8_width(const char *s, size_t n)
+utf8_width(size_t n, const char *s)
 {
 	size_t i;
 	int32_t w = 0;
@@ -478,7 +478,7 @@ compute_lengths(Lay *L)
 		if (it->name_ev >= 0) {
 			Ev *ne = &L->ev[it->name_ev];
 
-			ne->width = (uint32_t) utf8_width(L->text + ne->off, ne->len);
+			ne->width = (uint32_t) utf8_width(ne->len, L->text + ne->off);
 			it->name_len = (int32_t) ne->width;
 		}
 		if (it->type == IT_OBJECT || it->type == IT_ARRAY) {
@@ -499,7 +499,7 @@ compute_lengths(Lay *L)
 		} else {
 			Ev *e = &L->ev[it->ev];
 
-			e->width = it->type == IT_STRING ? (uint32_t) utf8_width(L->text + e->off, e->len) : e->len;
+			e->width = it->type == IT_STRING ? (uint32_t) utf8_width(e->len, L->text + e->off) : e->len;
 			it->value_len = (int32_t) e->width;
 			it->complexity = 0;
 		}
@@ -1386,7 +1386,7 @@ put_spaces(Out *o, size_t n)
 	while (n > 0) {
 		size_t k = n < sizeof sp ? n : sizeof sp;
 
-		out_write(o, sp, k);
+		out_write(o, k, sp);
 		n -= k;
 	}
 }
@@ -1419,9 +1419,9 @@ print_events(Lay *L, Out *o)
 
 		if (e->on_new_line) {
 			if (i > 0)
-				out_write(o, eol, eol_len);
+				out_write(o, eol_len, eol);
 			if (prefix_len > 0)
-				out_write(o, L->o.prefix_string, prefix_len);
+				out_write(o, prefix_len, L->o.prefix_string);
 			for (t = 0; t < e->tabs; t++)
 				out_put(o, '\t');
 		}
@@ -1438,7 +1438,7 @@ print_events(Lay *L, Out *o)
 
 			if (color != NULL)
 				out_str(o, color);
-			out_write(o, ev_text(L, e), e->len);
+			out_write(o, e->len, ev_text(L, e));
 			if (color != NULL)
 				out_str(o, colors->reset);
 			break;
@@ -1478,7 +1478,7 @@ fractured_print(JsonPrinter *base, const ProtobufCMessage *message, ProtobufCBuf
 		L.nested_pad = (L.o.flags & PROTOBUF_C_JSON_FRACTURED_NESTED_BRACKET_PADDING) != 0;
 		L.comma_len = 1 + L.comma_pad;
 		L.colon_len = 1 + L.colon_pad;
-		L.prefix_len = L.o.prefix_string != NULL ? utf8_width(L.o.prefix_string, strlen(L.o.prefix_string)) : 0;
+		L.prefix_len = L.o.prefix_string != NULL ? utf8_width(strlen(L.o.prefix_string), L.o.prefix_string) : 0;
 		if (build_items(&L) && L.n_items > 0) {
 			compute_lengths(&L);
 			L.on_new_line = 1;		/* (the first line has no line break before it) */
@@ -1488,11 +1488,11 @@ fractured_print(JsonPrinter *base, const ProtobufCMessage *message, ProtobufCBuf
 				json_out_init(&out, base, buffer);
 				print_events(&L, &out);
 				if (w->base.options.flags & PROTOBUF_C_JSON_PRINT_NEWLINE)
-					out_write(&out, L.o.eol == PROTOBUF_C_JSON_EOL_CRLF ? "\r\n" : "\n",
-						  L.o.eol == PROTOBUF_C_JSON_EOL_CRLF ? 2 : 1);
+					out_write(&out, L.o.eol == PROTOBUF_C_JSON_EOL_CRLF ? 2 : 1,
+						  L.o.eol == PROTOBUF_C_JSON_EOL_CRLF ? "\r\n" : "\n");
 				json_out_flush(&out);
 				if (w->base.options.flags & PROTOBUF_C_JSON_PRINT_SECURE)
-					json_print_wipe(out.buf, sizeof out.buf);
+					json_print_wipe(sizeof out.buf, out.buf);
 			} else {
 				ok = 0;
 			}
@@ -1501,13 +1501,13 @@ fractured_print(JsonPrinter *base, const ProtobufCMessage *message, ProtobufCBuf
 		}
 		if (w->base.options.flags & PROTOBUF_C_JSON_PRINT_SECURE) {
 			if (L.norm != NULL)
-				json_print_wipe(L.norm, L.norm_cap);
+				json_print_wipe(L.norm_cap, L.norm);
 		}
 		free(L.norm);
 		arena_free(&L);
 	}
 	if (w->base.options.flags & PROTOBUF_C_JSON_PRINT_SECURE)
-		json_print_wipe(walk.buf, sizeof walk.buf);
+		json_print_wipe(sizeof walk.buf, walk.buf);
 	return ok;
 }
 
@@ -1518,9 +1518,9 @@ fractured_destroy(JsonPrinter *base)
 
 	if (w->base.options.flags & PROTOBUF_C_JSON_PRINT_SECURE) {
 		if (w->text.data != NULL)
-			json_print_wipe(w->text.data, w->text.cap);
+			json_print_wipe(w->text.cap, w->text.data);
 		if (w->ev != NULL)
-			json_print_wipe(w->ev, w->cap_ev * sizeof *w->ev);
+			json_print_wipe(w->cap_ev * sizeof *w->ev, w->ev);
 	}
 	free(w->text.data);
 	free(w->ev);

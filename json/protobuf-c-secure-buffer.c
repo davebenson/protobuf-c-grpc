@@ -34,7 +34,7 @@
 
 /* Zero memory so that the compiler cannot drop the stores. */
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -83,7 +83,7 @@ secure_append(ProtobufCBuffer *base, size_t len, const uint8_t *data)
 		if (b->len > 0)
 			memcpy(nd, b->data, b->len);
 		if (b->data != NULL) {
-			wipe(b->data, b->alloced);
+			wipe(b->alloced, b->data);
 			a->free(a->allocator_data, b->data);
 		}
 		b->data = nd;
@@ -107,7 +107,7 @@ protobuf_c_secure_buffer_clear(ProtobufCSecureBuffer *b)
 	ProtobufCAllocator *a = b->allocator != NULL ? b->allocator : &sys_allocator;
 
 	if (b->data != NULL) {
-		wipe(b->data, b->alloced);
+		wipe(b->alloced, b->data);
 		a->free(a->allocator_data, b->data);
 	}
 	b->data = NULL;

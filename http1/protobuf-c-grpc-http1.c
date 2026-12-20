@@ -25,8 +25,8 @@ struct Call {
 	bool informational;		/* the message being parsed is a 1xx */
 	bool head;			/* the answer to a HEAD has no body */
 
-	char *request;			/* the bytes to send */
 	size_t request_len;
+	char *request;			/* the bytes to send */
 
 	llhttp_t parser;
 	llhttp_settings_t settings;
@@ -100,18 +100,18 @@ call_close(Call *c)
 }
 
 static void
-call_answer(Call *c, int status, const char *body, size_t len)
+call_answer(Call *c, int status, size_t len, const char *body)
 {
 	if (c->answered)
 		return;
 	c->answered = true;
-	c->done(c->done_data, status, body, len);
+	c->done(c->done_data, status, len, body);
 }
 
 static void
 call_fail(Call *c, const char *why)
 {
-	call_answer(c, 0, why, strlen(why));
+	call_answer(c, 0, strlen(why), why);
 	call_close(c);
 }
 
@@ -122,7 +122,7 @@ call_succeed(Call *c)
 
 	if (c->body != NULL)
 		c->body[c->body_len] = '\0';
-	call_answer(c, c->status, c->body != NULL ? c->body : empty, c->body_len);
+	call_answer(c, c->status, c->body_len, c->body != NULL ? c->body : empty);
 	call_close(c);
 }
 
@@ -193,7 +193,7 @@ on_message_complete(llhttp_t *p)
 
 /* Plaintext of the answer. */
 static void
-call_parse(Call *c, const char *data, size_t len)
+call_parse(Call *c, size_t len, const char *data)
 {
 	llhttp_errno_t e;
 
@@ -240,8 +240,8 @@ call_flush_tls(Call *c)
 	uint8_t buf[IO_CHUNK];
 	ssize_t n;
 
-	while ((n = c->tls->vtable->read_ciphertext(c->tls, buf, sizeof buf)) > 0)
-		if (c->io->stream_write(c->io, c->stream, buf, (size_t) n) != 0) {
+	while ((n = c->tls->vtable->read_ciphertext(c->tls, sizeof buf, buf)) > 0)
+		if (c->io->stream_write(c->io, c->stream, (size_t) n, buf) != 0) {
 			call_fail(c, "could not write to the connection");
 			return false;
 		}
@@ -253,15 +253,15 @@ call_send_request(Call *c)
 {
 	c->request_sent = true;
 	if (c->tls != NULL) {
-		if (c->tls->vtable->write_plaintext(c->tls, (const uint8_t *) c->request,
-						    c->request_len) < 0) {
+		if (c->tls->vtable->write_plaintext(c->tls, c->request_len,
+						    (const uint8_t *) c->request) < 0) {
 			call_fail(c, "TLS failure");
 			return false;
 		}
 		return call_flush_tls(c);
 	}
-	if (c->io->stream_write(c->io, c->stream, (const uint8_t *) c->request,
-				c->request_len) != 0) {
+	if (c->io->stream_write(c->io, c->stream, c->request_len,
+				(const uint8_t *) c->request) != 0) {
 		call_fail(c, "could not write to the connection");
 		return false;
 	}
@@ -269,7 +269,7 @@ call_send_request(Call *c)
 }
 
 static void
-call_received(void *data, const uint8_t *bytes, size_t len)
+call_received(void *data, size_t len, const uint8_t *bytes)
 {
 	Call *c = data;
 	uint8_t buf[IO_CHUNK];
@@ -277,10 +277,10 @@ call_received(void *data, const uint8_t *bytes, size_t len)
 	if (c->closing)
 		return;
 	if (c->tls == NULL) {
-		call_parse(c, (const char *) bytes, len);
+		call_parse(c, len, (const char *) bytes);
 		return;
 	}
-	if (c->tls->vtable->feed_ciphertext(c->tls, bytes, len) < 0) {
+	if (c->tls->vtable->feed_ciphertext(c->tls, len, bytes) < 0) {
 		call_fail(c, "TLS failure");
 		return;
 	}
@@ -307,14 +307,14 @@ call_received(void *data, const uint8_t *bytes, size_t len)
 
 		if (!c->request_sent)
 			break;
-		n = c->tls->vtable->read_plaintext(c->tls, buf, sizeof buf);
+		n = c->tls->vtable->read_plaintext(c->tls, sizeof buf, buf);
 		if (n < 0) {		/* closed by the peer, or failed */
 			call_peer_closed(c);
 			return;
 		}
 		if (n == 0)
 			break;
-		call_parse(c, (const char *) buf, (size_t) n);
+		call_parse(c, (size_t) n, (const char *) buf);
 		if (c->closing)
 			return;
 	}
@@ -352,7 +352,7 @@ call_connected(void *data, void *stream, int error)
 
 	c->connect_handle = NULL;
 	if (error != 0 || stream == NULL) {
-		call_answer(c, 0, "could not connect", 17);
+		call_answer(c, 0, 17, "could not connect");
 		c->closing = true;
 		call_free(c);
 		return;
@@ -363,7 +363,7 @@ call_connected(void *data, void *stream, int error)
 	h.closed = call_closed;
 	h.data = c;
 	if (c->io->stream_start(c->io, stream, &h) != 0) {
-		call_answer(c, 0, "could not use the connection", 28);
+		call_answer(c, 0, 28, "could not use the connection");
 		c->started = false;
 		call_close(c);
 		return;

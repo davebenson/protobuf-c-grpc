@@ -50,7 +50,7 @@ config_server_main_add_svc_descriptor(const ProtobufCSvcDescriptor *descriptor)
 }
 
 void
-config_server_main_add_svc_descriptors(const ProtobufCSvcDescriptor *const *descriptors, size_t n_descriptors)
+config_server_main_add_svc_descriptors(size_t n_descriptors, const ProtobufCSvcDescriptor *const *descriptors)
 {
 	size_t i;
 

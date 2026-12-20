@@ -78,16 +78,16 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 	 * durations (`grpc_*_handling_seconds`), ascending; `+Inf` is added.
 	 * NULL (and 0): 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10.
 	 */
-	const double *buckets;
 	size_t n_buckets;
+	const double *buckets;
 	/**
 	 * The upper bounds, in bytes, of the buckets of the histograms of message
 	 * sizes (`grpc_*_msg_received_bytes`, `grpc_*_msg_sent_bytes`), ascending;
 	 * `+Inf` is added. NULL (and 0): 64, 256, 1024, 4096, 16384, 65536,
 	 * 262144, 1048576, 4194304.
 	 */
-	const double *size_buckets;
 	size_t n_size_buckets;
+	const double *size_buckets;
 	/** Bits of ProtobufCGrpcPrometheusStyle; 0 is the go-grpc-prometheus names. */
 	unsigned styles;
 	/**
@@ -95,10 +95,10 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 	 * the GRPC_OTEL style, ascending. NULL (and 0): those that gRFC A66 lists
 	 * (0, 10 us ... 100 s; 0, 1 KiB ... 4 GiB).
 	 */
-	const double *otel_buckets;
 	size_t n_otel_buckets;
-	const double *otel_size_buckets;
+	const double *otel_buckets;
 	size_t n_otel_size_buckets;
+	const double *otel_size_buckets;
 	/**
 	 * Labels that every series has, whatever the method: `env`, `region`, the name of a replica...
 	 * They are written on every sample of the text format (after the labels of gRPC), and are
@@ -108,8 +108,8 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 	 * the labels of gRPC (`grpc_type`, `grpc_service`, `grpc_method`, `grpc_code`, `grpc_target`,
 	 * `grpc_status`) or `le`, and appears once: `protobuf_c_grpc_prometheus_new()` returns NULL otherwise.
 	 */
-	const ProtobufCGrpcMetricLabel *const_labels;
 	size_t n_const_labels;
+	const ProtobufCGrpcMetricLabel *const_labels;
 } ProtobufCGrpcPrometheusOptions;
 
 #define PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT \
@@ -183,15 +183,15 @@ typedef struct ProtobufCGrpcMetricVisitor {
 	void (*begin)(void *data, const char *name, const char *unit,
 		      const char *description, int histogram);
 	/** A data point of a monotonic counter (cumulative). */
-	void (*counter)(void *data, const ProtobufCGrpcMetricLabel *labels,
-			size_t n_labels, uint64_t value);
+	void (*counter)(void *data, size_t n_labels,
+			const ProtobufCGrpcMetricLabel *labels, uint64_t value);
 	/**
 	 * A data point of a histogram (cumulative): `counts[i]` is the number of
 	 * observations that are over `bounds[i - 1]` and at most `bounds[i]`, for
 	 * `i` up to `n_bounds`, the last being what is over the last bound.
 	 */
-	void (*histogram)(void *data, const ProtobufCGrpcMetricLabel *labels,
-			  size_t n_labels, const double *bounds, size_t n_bounds,
+	void (*histogram)(void *data, size_t n_labels,
+			  const ProtobufCGrpcMetricLabel *labels, size_t n_bounds, const double *bounds,
 			  const uint64_t *counts, uint64_t count, double sum);
 } ProtobufCGrpcMetricVisitor;
 

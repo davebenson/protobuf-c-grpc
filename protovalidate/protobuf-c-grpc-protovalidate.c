@@ -14,8 +14,8 @@
 
 typedef struct {
 	ProtobufCGrpcValidatorFactory base;	/* must be first */
-	ProtobufCValidatorEntry *entries;	/* sorted by descriptor address */
 	size_t n;
+	ProtobufCValidatorEntry *entries;	/* sorted by descriptor address */
 	unsigned where;
 	size_t max_violations;
 	int bad_request;

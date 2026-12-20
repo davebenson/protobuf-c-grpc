@@ -16,11 +16,11 @@
 #define BYTES(...) ((const uint8_t[]) { __VA_ARGS__ })
 
 static const char *
-refused(const uint8_t *data, size_t len)
+refused(size_t len, const uint8_t *data)
 {
 	const char *why = NULL;
 
-	test_assert(protobuf_c_grpc_status_unpack(data, len, NULL, &why) == NULL);
+	test_assert(protobuf_c_grpc_status_unpack(len, data, NULL, &why) == NULL);
 	test_assert(why != NULL);
 	return why;
 }
@@ -55,7 +55,7 @@ test_wire(void)
 		packed = protobuf_c_grpc_status_pack(s, &n);
 		test_assert(packed != NULL);
 		/* read with the standard registry (the default) */
-		t = protobuf_c_grpc_status_unpack(packed, n, NULL, &why);
+		t = protobuf_c_grpc_status_unpack(n, packed, NULL, &why);
 		test_assert(t != NULL && t->code == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
 		test_assert(strcmp(t->message, "bad") == 0 && t->n_details == 2);
 		got = protobuf_c_grpc_status_find_detail_error_info(t);
@@ -80,7 +80,7 @@ test_wire(void)
 
 			test_assert(only != NULL);
 			test_assert(protobuf_c_registry_add_message_deep(only, &google__rpc__bad_request__descriptor));
-			t = protobuf_c_grpc_status_unpack(packed, n, only, &why);
+			t = protobuf_c_grpc_status_unpack(n, packed, only, &why);
 			test_assert(t != NULL && t->n_details == 1);
 			test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__bad_request__descriptor) != NULL);
 			test_assert(protobuf_c_grpc_status_find_detail(t, &google__rpc__error_info__descriptor) == NULL);
@@ -101,7 +101,7 @@ test_wire(void)
 			ProtobufCRegistry *mine = protobuf_c_grpc_status_registry_new();
 
 			test_assert(mine != NULL);
-			t = protobuf_c_grpc_status_unpack(packed, n, mine, &why);
+			t = protobuf_c_grpc_status_unpack(n, packed, mine, &why);
 			test_assert(t != NULL && t->n_details == 2);
 			protobuf_c_grpc_status_free(t);
 			protobuf_c_registry_free(mine);
@@ -123,7 +123,7 @@ test_wire(void)
 		test_assert(s != NULL && protobuf_c_grpc_status_add_detail(s, &ri.base) == 0);
 		text = protobuf_c_grpc_status_pack_base64(s);
 		test_assert(text != NULL);
-		t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), NULL, NULL);
+		t = protobuf_c_grpc_status_unpack_base64(strlen(text), text, NULL, NULL);
 		test_assert(t != NULL);
 		got = protobuf_c_grpc_status_find_detail_retry_info(t);
 		test_assert(got != NULL && got->retry_delay != NULL && got->retry_delay->seconds == 3 &&
@@ -150,16 +150,16 @@ test_wire(void)
 		w[n++] = 0x0a; w[n++] = (uint8_t) (sizeof help_url - 1);
 		memcpy(w + n, help_url, sizeof help_url - 1); n += sizeof help_url - 1;
 		w[n++] = 0x12; w[n++] = 0x03; w[n++] = 0x0a; w[n++] = 0x7f; w[n++] = 'x';
-		s = protobuf_c_grpc_status_unpack(w, n, NULL, NULL);
+		s = protobuf_c_grpc_status_unpack(n, w, NULL, NULL);
 		test_assert(s != NULL && s->code == 5 && strcmp(s->message, "gone") == 0 && s->n_details == 0);
 		protobuf_c_grpc_status_free(s);
 		/* what is wrong with the Any itself is wrong with the status: this one is cut short */
-		test_assert(strstr(refused(w, n - 2), "cut short") != NULL);
+		test_assert(strstr(refused(n - 2, w), "cut short") != NULL);
 	}
 
 	/* nothing at all is code 0 and no message; a negative code takes ten bytes and reads back */
 	{
-		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(BYTES(0), 0, NULL, NULL), *t;
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(0, BYTES(0), NULL, NULL), *t;
 		uint8_t *packed;
 		size_t n;
 
@@ -172,7 +172,7 @@ test_wire(void)
 		packed = protobuf_c_grpc_status_pack(s, &n);
 		test_assert(packed != NULL && n == 1 + 10 + 2 + 3);
 		protobuf_c_grpc_status_free(s);
-		t = protobuf_c_grpc_status_unpack(packed, n, NULL, NULL);
+		t = protobuf_c_grpc_status_unpack(n, packed, NULL, NULL);
 		test_assert(t != NULL && t->code == -3 && strcmp(t->message, "neg") == 0);
 		free(packed);
 		protobuf_c_grpc_status_free(t);
@@ -189,27 +189,27 @@ test_wire(void)
 			0x12, 0x01, 'a', 0x12, 0x01, 'b',	/* message, twice */
 			0x10, 0x09,				/* field 2 as a varint: unknown */
 		};
-		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(odd, sizeof odd, NULL, NULL);
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(sizeof odd, odd, NULL, NULL);
 
 		test_assert(s != NULL && s->code == 7 && strcmp(s->message, "b") == 0 && s->n_details == 0);
 		protobuf_c_grpc_status_free(s);
 	}
 
 	/* what is refused */
-	test_assert(strstr(refused(BYTES(0x08), 1), "cut short") != NULL);			/* no value */
-	test_assert(strstr(refused(BYTES(0x12, 0x05, 'a'), 3), "cut short") != NULL);		/* too long */
-	test_assert(strstr(refused(BYTES(0x08, 0x80), 2), "cut short") != NULL);		/* a varint that goes on */
-	test_assert(strstr(refused(BYTES(0x00, 0x00), 2), "field number 0") != NULL);
-	test_assert(strstr(refused(BYTES(0x0b), 1), "group") != NULL);				/* start of a group */
-	test_assert(strstr(refused(BYTES(0x0f), 1), "wire type") != NULL);			/* wire type 7 */
-	test_assert(strstr(refused(BYTES(0x12, 0x02, 0xc3, 0x28), 4), "UTF-8") != NULL);		/* bad UTF-8 */
-	test_assert(strstr(refused(BYTES(0x12, 0x02, 0xc0, 0x80), 4), "UTF-8") != NULL);		/* overlong */
-	test_assert(strstr(refused(BYTES(0x12, 0x03, 0xed, 0xa0, 0x80), 5), "UTF-8") != NULL);	/* a surrogate */
-	test_assert(strstr(refused(BYTES(0x12, 0x01, 0xe2), 3), "UTF-8") != NULL);		/* cut short */
-	test_assert(strstr(refused(BYTES(0x1a, 0x03, 0x0a, 0x02, 0xff), 5), "cut short") != NULL);	/* an Any that is */
-	test_assert(strstr(refused(BYTES(0x1a, 0x04, 0x0a, 0x02, 0xff, 0xfe), 6), "UTF-8") != NULL);
+	test_assert(strstr(refused(1, BYTES(0x08)), "cut short") != NULL);			/* no value */
+	test_assert(strstr(refused(3, BYTES(0x12, 0x05, 'a')), "cut short") != NULL);		/* too long */
+	test_assert(strstr(refused(2, BYTES(0x08, 0x80)), "cut short") != NULL);		/* a varint that goes on */
+	test_assert(strstr(refused(2, BYTES(0x00, 0x00)), "field number 0") != NULL);
+	test_assert(strstr(refused(1, BYTES(0x0b)), "group") != NULL);				/* start of a group */
+	test_assert(strstr(refused(1, BYTES(0x0f)), "wire type") != NULL);			/* wire type 7 */
+	test_assert(strstr(refused(4, BYTES(0x12, 0x02, 0xc3, 0x28)), "UTF-8") != NULL);		/* bad UTF-8 */
+	test_assert(strstr(refused(4, BYTES(0x12, 0x02, 0xc0, 0x80)), "UTF-8") != NULL);		/* overlong */
+	test_assert(strstr(refused(5, BYTES(0x12, 0x03, 0xed, 0xa0, 0x80)), "UTF-8") != NULL);	/* a surrogate */
+	test_assert(strstr(refused(3, BYTES(0x12, 0x01, 0xe2)), "UTF-8") != NULL);		/* cut short */
+	test_assert(strstr(refused(5, BYTES(0x1a, 0x03, 0x0a, 0x02, 0xff)), "cut short") != NULL);	/* an Any that is */
+	test_assert(strstr(refused(6, BYTES(0x1a, 0x04, 0x0a, 0x02, 0xff, 0xfe)), "UTF-8") != NULL);
 	{
-		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(BYTES(0x12, 0x04, 0xf0, 0x9f, 0x98, 0x80), 6,
+		ProtobufCGrpcStatus *s = protobuf_c_grpc_status_unpack(6, BYTES(0x12, 0x04, 0xf0, 0x9f, 0x98, 0x80),
 								      NULL, NULL);	/* U+1F600 is fine */
 		test_assert(s != NULL && strlen(s->message) == 4);
 		protobuf_c_grpc_status_free(s);
@@ -223,8 +223,8 @@ test_wire(void)
 			many[2 * i] = 0x1a;
 			many[2 * i + 1] = 0x00;
 		}
-		test_assert(strstr(refused(many, 2 * 1025), "too many") != NULL);
-		test_assert(protobuf_c_grpc_status_unpack(many, 2 * 1024, NULL, NULL) != NULL);
+		test_assert(strstr(refused(2 * 1025, many), "too many") != NULL);
+		test_assert(protobuf_c_grpc_status_unpack(2 * 1024, many, NULL, NULL) != NULL);
 	}
 	puts("status: wire ok");
 }
@@ -241,27 +241,27 @@ test_base64(void)
 	uint8_t *bytes;
 	size_t n, i;
 
-	s = protobuf_c_grpc_status_unpack(wire, sizeof wire, NULL, NULL);
+	s = protobuf_c_grpc_status_unpack(sizeof wire, wire, NULL, NULL);
 	test_assert(s != NULL);
 	text = protobuf_c_grpc_status_pack_base64(s);
 	test_assert(text != NULL && strcmp(text, "CAUSBGdvbmU") == 0);
-	t = protobuf_c_grpc_status_unpack_base64(text, strlen(text), NULL, &why);
+	t = protobuf_c_grpc_status_unpack_base64(strlen(text), text, NULL, &why);
 	test_assert(t != NULL && t->code == 5 && strcmp(t->message, "gone") == 0);
 	protobuf_c_grpc_status_free(t);
-	t = protobuf_c_grpc_status_unpack_base64("CAUSBGdvbmU=", 12, NULL, &why);	/* padded: as well */
+	t = protobuf_c_grpc_status_unpack_base64(12, "CAUSBGdvbmU=", NULL, &why);	/* padded: as well */
 	test_assert(t != NULL && t->code == 5);
 	protobuf_c_grpc_status_free(t);
 	free(text);
 	protobuf_c_grpc_status_free(s);
 	/* what is not base64 */
-	test_assert(protobuf_c_grpc_status_unpack_base64("CAUS BGdvbmU", 12, NULL, &why) == NULL);
+	test_assert(protobuf_c_grpc_status_unpack_base64(12, "CAUS BGdvbmU", NULL, &why) == NULL);
 	test_assert(strstr(why, "base64") != NULL);
-	test_assert(protobuf_c_grpc_status_unpack_base64("CAUSBGdvbmU==", 13, NULL, &why) == NULL);	/* too much padding */
-	test_assert(protobuf_c_grpc_status_unpack_base64("C", 1, NULL, &why) == NULL);		/* 6 bits are no byte */
-	test_assert(protobuf_c_grpc_status_unpack_base64("CAU-", 4, NULL, &why) == NULL);		/* the URL alphabet */
-	test_assert(protobuf_c_grpc_status_unpack_base64("=", 1, NULL, &why) == NULL);
+	test_assert(protobuf_c_grpc_status_unpack_base64(13, "CAUSBGdvbmU==", NULL, &why) == NULL);	/* too much padding */
+	test_assert(protobuf_c_grpc_status_unpack_base64(1, "C", NULL, &why) == NULL);		/* 6 bits are no byte */
+	test_assert(protobuf_c_grpc_status_unpack_base64(4, "CAU-", NULL, &why) == NULL);		/* the URL alphabet */
+	test_assert(protobuf_c_grpc_status_unpack_base64(1, "=", NULL, &why) == NULL);
 	/* valid base64 of a malformed status: the status's words */
-	test_assert(protobuf_c_grpc_status_unpack_base64("CA", 2, NULL, &why) == NULL && strstr(why, "cut short") != NULL);
+	test_assert(protobuf_c_grpc_status_unpack_base64(2, "CA", NULL, &why) == NULL && strstr(why, "cut short") != NULL);
 	/* the helpers, for every length */
 	for (n = 0; n < 12; n++) {
 		uint8_t src[12], *back;
@@ -269,14 +269,14 @@ test_base64(void)
 
 		for (i = 0; i < n; i++)
 			src[i] = (uint8_t) (i * 37 + 200);
-		text = protobuf_c_grpc_bin_header_encode(src, n);
+		text = protobuf_c_grpc_bin_header_encode(n, src);
 		test_assert(text != NULL && strlen(text) == (n * 4 + 2) / 3);
-		back = protobuf_c_grpc_bin_header_decode(text, strlen(text), &back_len);
+		back = protobuf_c_grpc_bin_header_decode(strlen(text), text, &back_len);
 		test_assert(back != NULL && back_len == n && (n == 0 || memcmp(back, src, n) == 0));
 		free(back);
 		free(text);
 	}
-	bytes = protobuf_c_grpc_bin_header_decode("/+8=", 4, &n);
+	bytes = protobuf_c_grpc_bin_header_decode(4, "/+8=", &n);
 	test_assert(bytes != NULL && n == 2 && bytes[0] == 0xff && bytes[1] == 0xef);
 	free(bytes);
 	puts("status: base64 ok");

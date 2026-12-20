@@ -95,10 +95,10 @@ typedef struct {
 	double max_time, connect_timeout, keepalive_time;
 	long max_msg_sz;
 	const char *compression;	/* -compression, or gzip for -use-compression */
-	const char *protos[32], *protosets[32], *import_paths[32];
 	size_t n_protos, n_protosets, n_import_paths;
-	Header rpc_headers[32], reflect_headers[32];
+	const char *protos[32], *protosets[32], *import_paths[32];
 	size_t n_rpc_headers, n_reflect_headers;
+	Header rpc_headers[32], reflect_headers[32];
 } Opts;
 
 static void
@@ -435,8 +435,8 @@ message_dup(const ProtobufCMessage *m)
 }
 
 typedef struct {
-	ProtobufCMessage **msgs;
 	size_t n, cap;
+	ProtobufCMessage **msgs;
 	const char *error;
 	char what[300];
 } Requests;
@@ -475,7 +475,7 @@ parse_requests(const Opts *o, const ProtobufCMessageDescriptor *d, const char *t
 		to.on_message = on_json_message;
 		to.user_data = out;
 		to.flags = o->allow_unknown ? PROTOBUF_C_TEXT_PARSER_IGNORE_UNKNOWN_FIELDS : 0;
-		if (text[0] != '\0' && !protobuf_c_text_parse(&to, text, strlen(text), &te))
+		if (text[0] != '\0' && !protobuf_c_text_parse(&to, strlen(text), text, &te))
 			die(2, "bad request data: %s", te.message);
 		return;
 	}
@@ -486,7 +486,7 @@ parse_requests(const Opts *o, const ProtobufCMessageDescriptor *d, const char *t
 	po.flags = o->allow_unknown ? PROTOBUF_C_JSON_PARSER_IGNORE_UNKNOWN_FIELDS : 0;
 	p = protobuf_c_json_parser_new(&po);
 	if (p == NULL ||
-	    !protobuf_c_json_parser_feed(p, text, strlen(text)) ||
+	    !protobuf_c_json_parser_feed(p, strlen(text), text) ||
 	    !protobuf_c_json_parser_finish(p))
 		die(2, "bad request data: %s",
 		    p != NULL ? protobuf_c_json_parser_error(p)->message : "out of memory");
@@ -517,8 +517,8 @@ read_all(FILE *f)
 
 typedef struct {
 	ProtobufCGrpcCallCredentials base;
-	Header *headers;
 	size_t n;
+	Header *headers;
 } StaticHeaders;
 
 static void
@@ -535,7 +535,7 @@ headers_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 		h[i].name = s->headers[i].name;
 		h[i].value = s->headers[i].value;
 	}
-	done(done_data, PROTOBUF_C_ERROR_OK, NULL, h, s->n);
+	done(done_data, PROTOBUF_C_ERROR_OK, NULL, s->n, h);
 }
 
 static void
@@ -545,7 +545,7 @@ headers_destroy(ProtobufCGrpcCallCredentials *self)
 }
 
 static ProtobufCGrpcCallCredentials *
-make_header_credentials(const Header *list, size_t n)
+make_header_credentials(size_t n, const Header *list)
 {
 	StaticHeaders *s;
 
@@ -625,12 +625,12 @@ typedef struct {
 	const Opts *o;
 	const char *host;
 	unsigned port;
-	const Header *headers;
 	size_t n_headers;
+	const Header *headers;
 	const ProtobufCSvcDescriptor *service;
 	unsigned method_index;
-	ProtobufCMessage **requests;
 	size_t n_requests;
+	ProtobufCMessage **requests;
 	ResponseFn on_response;
 	void *on_response_data;
 	/* the outcome */
@@ -864,7 +864,7 @@ vec_destroy(ProtobufCPullStream *s)
 }
 
 static ProtobufCPullStream *
-vec_stream(const ProtobufCMessageDescriptor *d, ProtobufCMessage **m, size_t n)
+vec_stream(const ProtobufCMessageDescriptor *d, size_t n, ProtobufCMessage **m)
 {
 	ProtobufCPullStream *s = protobuf_c_pull_stream_alloc(d, NULL);
 	Vec *v = calloc(1, sizeof *v);
@@ -920,7 +920,7 @@ call_sync(Call *c)
 	d.struct_size = sizeof d;
 	d.method_index = c->method_index;
 	if (input_streams(c))
-		d.requests = vec_stream(m->input, c->requests, c->n_requests);
+		d.requests = vec_stream(m->input, c->n_requests, c->requests);
 	else
 		d.input = c->requests[0];
 	if (output_streams(c))
@@ -1692,7 +1692,7 @@ fetch_registry(const Opts *o, const char *host, unsigned port)
 	co.connect_timeout_ms = ms(o->connect_timeout);
 	if (!o->plaintext)
 		co.secure_transport = make_tls(o);
-	co.credentials = make_header_credentials(o->reflect_headers, o->n_reflect_headers);
+	co.credentials = make_header_credentials(o->n_reflect_headers, o->reflect_headers);
 	co.allow_insecure_credentials = o->plaintext;
 	f.client = protobuf_c_grpc_client_new(&co);
 	if (f.client == NULL || registry == NULL)

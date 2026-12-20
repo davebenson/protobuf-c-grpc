@@ -339,7 +339,7 @@ static int n_auth_seen;
 
 static void
 check_x_test(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
-	     const ProtobufCGrpcHeader *headers, size_t n_headers,
+	     size_t n_headers, const ProtobufCGrpcHeader *headers,
 	     ProtobufCGrpcAuthDone done, void *done_data)
 {
 	size_t i;
@@ -355,7 +355,7 @@ check_x_test(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *inf
 
 static const char *const x_test_names[] = { "x-test", "x-multi" };
 static ProtobufCGrpcServerAuth x_test_auth = {
-	x_test_names, 2, check_x_test, NULL, NULL
+	2, x_test_names, check_x_test, NULL, NULL
 };
 
 static void *

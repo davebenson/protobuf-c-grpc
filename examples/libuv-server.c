@@ -100,10 +100,10 @@ greeter_say_hello(Example__Greeter_AsyncSvc *service, const Example__HelloReques
 	reply.message = text;
 	/* headers go before the reply, trailers after it: metadata, as for any
 	 * gRPC server (grpcurl-clone -v shows them) */
-	protobuf_c_grpc_server_call_set_headers(call, initial, 1);
+	protobuf_c_grpc_server_call_set_headers(call, 1, initial);
 	trailer[0].name = "x-greeted";
 	trailer[0].value = req->name;
-	protobuf_c_grpc_server_call_set_trailers(call, trailer, 1);
+	protobuf_c_grpc_server_call_set_trailers(call, 1, trailer);
 	closure(&reply, NULL, closure_data);	/* a unary reply ends the call */
 }
 

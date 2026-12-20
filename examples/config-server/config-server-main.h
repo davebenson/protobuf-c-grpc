@@ -52,7 +52,7 @@ extern "C" {
 void config_server_main_add_svc_descriptor(const ProtobufCSvcDescriptor *descriptor);
 
 /** config_server_main_add_svc_descriptor() for each of `n_descriptors`. */
-void config_server_main_add_svc_descriptors(const ProtobufCSvcDescriptor *const *descriptors, size_t n_descriptors);
+void config_server_main_add_svc_descriptors(size_t n_descriptors, const ProtobufCSvcDescriptor *const *descriptors);
 
 /** What config_server_main_parse_command_line() returns if the program is to go on. */
 #define CONFIG_SERVER_MAIN_CONTINUE (-1)

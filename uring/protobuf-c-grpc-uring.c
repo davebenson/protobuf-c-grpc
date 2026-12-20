@@ -427,7 +427,7 @@ stream_recv_done(void *obj, int res)
 		return;
 	}
 	if (res > 0) {
-		s->handler.received(s->handler.data, s->rbuf, (size_t) res);
+		s->handler.received(s->handler.data, (size_t) res, s->rbuf);
 		if (!s->closing && stream_arm_recv(s) != 0)
 			stream_eof(s, ENOMEM);
 	} else if (res == 0) {
@@ -522,7 +522,7 @@ uring_stream_start(ProtobufCGrpcIoSystem *io, void *stream,
 
 static int
 uring_stream_write(ProtobufCGrpcIoSystem *io, void *stream,
-		   const uint8_t *data, size_t len)
+		   size_t len, const uint8_t *data)
 {
 	Stream *s = stream;
 	(void) io;
@@ -1351,10 +1351,10 @@ uring_run_in_background(ProtobufCGrpcIoSystem *io, void *(*run)(void *),
 
 static void
 uring_describe_error(ProtobufCGrpcIoSystem *io, int error,
-		  ProtobufCGrpcIoFailure *out, char *buf, size_t size)
+		  ProtobufCGrpcIoFailure *out, size_t size, char *buf)
 {
 	(void) io;
-	protobuf_c_grpc_io_describe_posix_error("uring", error, out, buf, size);
+	protobuf_c_grpc_io_describe_posix_error("uring", error, out, size, buf);
 }
 
 ProtobufCGrpcIoSystem *

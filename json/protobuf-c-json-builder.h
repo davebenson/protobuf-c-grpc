@@ -164,8 +164,8 @@ struct Builder {
 	ProtobufCAllocator alloc;
 	bool secure;
 
-	Level *levels;
 	unsigned n_levels;		/* allocated */
+	Level *levels;
 	unsigned depth;			/* messages open: the current level is depth-1 */
 	bool done;
 
@@ -234,7 +234,7 @@ unsigned builder_depth(const Builder *b);
  * set: then it returns OK, and the builder skips the value that follows
  * (the calls for it, objects and arrays included, are counted and ignored)
  * so the caller needs no skipping state of its own. */
-BuilderResult builder_append_field_name(Builder *b, const char *bytes, size_t len,
+BuilderResult builder_append_field_name(Builder *b, size_t len, const char *bytes,
 					bool starting, bool done, bool escaped);
 
 /* The field whose value is expected, or NULL; and whether we are inside the
@@ -265,7 +265,7 @@ BuilderResult builder_set_bool(Builder *b, bool v);
  * number. A whole number is parsed where it is, without a copy; one in pieces is
  * collected in the builder's temporary pad. Errors: TYPE, RANGE, UNKNOWN_ENUM
  * (a closed enum). */
-BuilderResult builder_append_number(Builder *b, const char *bytes, size_t len,
+BuilderResult builder_append_number(Builder *b, size_t len, const char *bytes,
 				    bool starting, bool done);
 
 /* A number that the lexer has already read, whole and in the buffer: the value
@@ -281,7 +281,7 @@ typedef struct {
 
 /* The same as builder_append_number(b, bytes, len, true, true), and faster for
  * an element of an array of integers or doubles. */
-BuilderResult builder_append_number_scanned(Builder *b, const char *bytes, size_t len,
+BuilderResult builder_append_number_scanned(Builder *b, size_t len, const char *bytes,
 					    const BuilderNumber *n);
 
 /* The contents of a string, between the quotes, as they are in the JSON:
@@ -316,7 +316,7 @@ enum {
 	BSTR_ESCAPED = 1,	/* the string has a backslash */
 	BSTR_ASCII = 2		/* every byte of the string is below 0x80 */
 };
-BuilderResult builder_append_string(Builder *b, const char *bytes, size_t len,
+BuilderResult builder_append_string(Builder *b, size_t len, const char *bytes,
 				    bool starting, bool done, unsigned sflags);
 
 /* --- Statistics (for the tests) ------------------------------------------ */

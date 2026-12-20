@@ -251,9 +251,9 @@ cred_answer_fire(void *p)
 		usleep(150 * 1000);
 	if (a->mode == CR_FAIL_LATER)
 		a->done(a->done_data, PROTOBUF_C_ERROR_UNAVAILABLE,
-			"token service down", NULL, 0);
+			"token service down", 0, NULL);
 	else
-		a->done(a->done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+		a->done(a->done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 	if (a->mode == CR_LATE) {
 		late_fired = 1;
 		maybe_finish();
@@ -273,14 +273,14 @@ creds_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 	test_assert(io != NULL && info->method != NULL);
 	switch (cr->mode) {
 	case CR_FAST:
-		done(done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+		done(done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 		return;
 	case CR_BLOCK:		/* answers at once, but too late */
 		usleep(150 * 1000);
-		done(done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+		done(done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 		return;
 	case CR_FAIL_NOW:
-		done(done_data, PROTOBUF_C_ERROR_UNAVAILABLE, "no token", NULL, 0);
+		done(done_data, PROTOBUF_C_ERROR_UNAVAILABLE, "no token", 0, NULL);
 		return;
 	}
 	a = calloc(1, sizeof(*a));
@@ -406,7 +406,7 @@ static char basic_seen[256];
 
 static void
 basic_done(void *data, ProtobufCErrorCode status, const char *message,
-	   const ProtobufCGrpcHeader *headers, size_t n)
+	   size_t n, const ProtobufCGrpcHeader *headers)
 {
 	(void) data; (void) message;
 	test_assert(status == PROTOBUF_C_ERROR_OK && n == 1);

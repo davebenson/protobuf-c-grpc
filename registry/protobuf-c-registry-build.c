@@ -119,7 +119,7 @@ pc_reg__pnew(Parser *P, size_t n)
 }
 
 char *
-pc_reg__pstrndup(Parser *P, const char *s, size_t n)
+pc_reg__pstrndup(Parser *P, size_t n, const char *s)
 {
 	char *p = pnew(P, n + 1);
 
@@ -130,7 +130,7 @@ pc_reg__pstrndup(Parser *P, const char *s, size_t n)
 char *
 pc_reg__pstrdup(Parser *P, const char *s)
 {
-	return pstrndup(P, s, strlen(s));
+	return pstrndup(P, strlen(s), s);
 }
 
 char *
@@ -140,7 +140,7 @@ pc_reg__pjoin(Parser *P, const char *a, const char *b)
 	char *p;
 
 	if (la == 0)
-		return pstrndup(P, b, lb);
+		return pstrndup(P, lb, b);
 	p = pnew(P, la + 1 + lb + 1);
 	memcpy(p, a, la);
 	p[la] = '.';
@@ -199,7 +199,7 @@ pc_reg__add_field(Message *m, Field *f)
 }
 
 double
-pc_reg__text_to_double(const char *t, size_t n)
+pc_reg__text_to_double(size_t n, const char *t)
 {
 	char buf[128], *tmp = buf, *end;
 	const char *point = localeconv()->decimal_point;
@@ -352,7 +352,7 @@ add_prefixes(Parser *P, const char *full)
 	const char *dot;
 
 	for (dot = strchr(full, '.'); dot != NULL; dot = strchr(dot + 1, '.'))
-		sym_slot(P, pstrndup(P, full, (size_t) (dot - full)))->ns = 1;
+		sym_slot(P, pstrndup(P, (size_t) (dot - full), full))->ns = 1;
 }
 
 static void
@@ -488,8 +488,8 @@ resolve_type(Parser *P, Field *f, const char *scope)
 		return;
 	} else {
 		const char *dot = strchr(name, '.');
-		char *first = pstrndup(P, name, dot != NULL ? (size_t) (dot - name)
-							    : strlen(name));
+		char *first = pstrndup(P, dot != NULL ? (size_t) (dot - name)
+							    : strlen(name), name);
 		for (;;) {
 			if (name_exists(P, pjoin(P, scope, first))) {
 				if (!find_type(P, pjoin(P, scope, name), f))
@@ -502,7 +502,7 @@ resolve_type(Parser *P, Field *f, const char *scope)
 			{
 				const char *d = strrchr(scope, '.');
 
-				scope = d != NULL ? pstrndup(P, scope, (size_t) (d - scope)) : "";
+				scope = d != NULL ? pstrndup(P, (size_t) (d - scope), scope) : "";
 			}
 		}
 		fail(P, PROTOBUF_C_REGISTRY_ERROR_UNRESOLVED, f->pos_type,
@@ -919,7 +919,7 @@ c_name_of(Parser *P, const char *full)
 		size_t pl;
 
 		if (len > 0) {
-			piece = camel(P, pstrndup(P, p, len));
+			piece = camel(P, pstrndup(P, len, p));
 			pl = strlen(piece);
 			if (n > 0) {
 				out[n++] = '_';

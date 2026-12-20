@@ -30,8 +30,8 @@ typedef struct Job Job;
 
 struct Job {
 	Pool *pool;
-	char *password;
 	size_t password_len;
+	char *password;
 	char *hashed;
 	ProtobufCGrpcCheckPasswordDone done;
 	void *done_data;
@@ -49,7 +49,7 @@ struct Pool {
 
 /* Not optimised away, unlike memset() before free(). */
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -97,12 +97,12 @@ job_run(void *arg)
 
 	job->matches = scratch != NULL &&
 		       p->verify(scratch, job->password, job->hashed);
-	wipe(job->password, job->password_len);
+	wipe(job->password_len, job->password);
 	free(job->password);
 	job->password = NULL;
 	if (scratch != NULL) {
 		if (p->scratch_size > 0)
-			wipe(scratch, p->scratch_size);
+			wipe(p->scratch_size, scratch);
 		free(scratch);
 	}
 	return NULL;
@@ -123,7 +123,7 @@ pool_check(ProtobufCGrpcPasswordChecker *self, const char *password,
 		job->hashed = strdup(hashed);
 		if (job->password == NULL || job->hashed == NULL) {
 			if (job->password != NULL) {
-				wipe(job->password, job->password_len);
+				wipe(job->password_len, job->password);
 				free(job->password);
 			}
 			free(job->hashed);
@@ -140,7 +140,7 @@ pool_check(ProtobufCGrpcPasswordChecker *self, const char *password,
 	job->done_data = done_data;
 	if (protobuf_c_grpc_io_run_in_background(p->io, job_run, job,
 						  job_answer, job) != 0) {
-		wipe(job->password, job->password_len);
+		wipe(job->password_len, job->password);
 		free(job->password);
 		free(job->hashed);
 		free(job);

@@ -38,7 +38,7 @@ crc_init(void)
 }
 
 static uint32_t
-masked_crc(const uint8_t *data, size_t len)
+masked_crc(size_t len, const uint8_t *data)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
 	uint32_t c = 0xffffffffu;
@@ -155,7 +155,7 @@ damaged(Reader *r, const char *what)
 
 /* Read exactly `len` bytes, or say what is wrong. */
 static bool
-read_all(Reader *r, uint8_t *out, size_t len)
+read_all(Reader *r, size_t len, uint8_t *out)
 {
 	if (fread(out, 1, len, r->file) == len)
 		return true;
@@ -198,15 +198,15 @@ read_record(Reader *r, size_t *len_out)
 				damaged(r, "bad length");
 				return NULL;
 			}
-			if (!read_all(r, &b, 1))
+			if (!read_all(r, 1, &b))
 				return NULL;
 			len |= (uint64_t) (b & 0x7f) << shift;
 			shift += 7;
 		} while (b & 0x80);
 	} else {
-		if (!read_all(r, head, sizeof head))
+		if (!read_all(r, sizeof head, head))
 			return NULL;
-		if (get_le(head + 8, 4) != masked_crc(head, 8)) {
+		if (get_le(head + 8, 4) != masked_crc(8, head)) {
 			damaged(r, "bad checksum of the length");
 			return NULL;
 		}
@@ -222,13 +222,13 @@ read_record(Reader *r, size_t *len_out)
 		     "out of memory");
 		return NULL;
 	}
-	if (!read_all(r, data, (size_t) len)) {
+	if (!read_all(r, (size_t) len, data)) {
 		free(data);
 		return NULL;
 	}
 	if (r->format == PROTOBUF_C_GRPC_FILE_TFRECORD) {
-		if (!read_all(r, crc, sizeof crc) ||
-		    (get_le(crc, 4) != masked_crc(data, (size_t) len) &&
+		if (!read_all(r, sizeof crc, crc) ||
+		    (get_le(crc, 4) != masked_crc((size_t) len, data) &&
 		     (damaged(r, "bad checksum"), true))) {
 			free(data);
 			return NULL;
@@ -285,7 +285,7 @@ read_json(Reader *r)
 		size_t n = fread(chunk, 1, sizeof chunk, r->file);
 
 		if (n > 0) {
-			if (!protobuf_c_json_parser_feed(r->json, chunk, n))
+			if (!protobuf_c_json_parser_feed(r->json, n, chunk))
 				json_failed(r);
 		} else if (ferror(r->file)) {
 			fail_errno(&r->failure, "cannot read", errno);
@@ -436,7 +436,7 @@ typedef struct {
 } Writer;
 
 static bool
-write_all(Writer *w, const void *bytes, size_t len)
+write_all(Writer *w, size_t len, const void *bytes)
 {
 	if (fwrite(bytes, 1, len, w->file) == len)
 		return true;
@@ -456,8 +456,8 @@ write_json(Writer *w, const ProtobufCMessage *message)
 	else if (out.len > w->max_record)
 		fail(&w->failure, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 		     "message too large");
-	else if (write_all(w, out.data, out.len))
-		write_all(w, "\n", 1);
+	else if (write_all(w, out.len, out.data))
+		write_all(w, 1, "\n");
 	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&out);
 }
 
@@ -489,14 +489,14 @@ write_binary(Writer *w, const ProtobufCMessage *message)
 					       (v > 0x7f ? 0x80 : 0));
 			v >>= 7;
 		} while (v != 0);
-		if (write_all(w, head, n))
-			write_all(w, data, len);
+		if (write_all(w, n, head))
+			write_all(w, len, data);
 	} else {
 		put_le(head, len, 8);
-		put_le(head + 8, masked_crc(head, 8), 4);
-		put_le(crc, masked_crc(data, len), 4);
-		if (write_all(w, head, sizeof head) && write_all(w, data, len))
-			write_all(w, crc, sizeof crc);
+		put_le(head + 8, masked_crc(8, head), 4);
+		put_le(crc, masked_crc(len, data), 4);
+		if (write_all(w, sizeof head, head) && write_all(w, len, data))
+			write_all(w, sizeof crc, crc);
 	}
 	free(data);
 }

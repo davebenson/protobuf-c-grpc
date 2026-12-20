@@ -311,7 +311,7 @@ lex_number(Parser *P, Tok *t)
 		}
 		if (is_float) {
 			t->kind = T_FLOAT;
-			t->fval = text_to_double(P->in + start, P->at - start);
+			t->fval = text_to_double(P->at - start, P->in + start);
 			if (cur(P) == 'f' || cur(P) == 'F')
 				step(P);
 		} else {
@@ -406,7 +406,7 @@ is_sym(const Tok *t, char c)
 }
 
 static const char *
-describe(const Tok *t, char *buf, size_t n)
+describe(const Tok *t, size_t n, char *buf)
 {
 	if (t->kind == T_EOF)
 		return "the end of the text";
@@ -422,7 +422,7 @@ syntax_error(Parser *P, const Tok *t, const char *expected)
 	char buf[48];
 
 	fail(P, PROTOBUF_C_REGISTRY_ERROR_SYNTAX, t->pos, "expected %s, found %s",
-	     expected, describe(t, buf, sizeof buf));
+	     expected, describe(t, sizeof buf, buf));
 }
 
 static Tok
@@ -471,7 +471,7 @@ expect_kw(Parser *P, const char *kw)
 static char *
 ident_text(Parser *P, const Tok *t)
 {
-	return pstrndup(P, t->text, t->len);
+	return pstrndup(P, t->len, t->text);
 }
 
 /* ------------------------------------------------------------------ */
@@ -701,7 +701,7 @@ parse_type_name(Parser *P)
 		advance(P);
 		buf[n++] = '.';
 	}
-	return pstrndup(P, buf, n);
+	return pstrndup(P, n, buf);
 }
 
 static uint32_t
@@ -1259,8 +1259,8 @@ set_features(Parser *P)
 }
 
 typedef struct {
-	const char *str;
 	size_t len;
+	const char *str;
 } Text;
 
 static void
@@ -1286,8 +1286,8 @@ typedef struct {
 } Import;
 
 typedef struct {
-	Import *v;
 	size_t n;
+	Import *v;
 	int nomem;
 } ImportList;
 
@@ -1357,8 +1357,8 @@ scan_front(Parser *P, void *arg)
 
 typedef struct {
 	const ProtobufCRegistryParseOptions *o;
-	const char *stack[MAX_IMPORT_DEPTH];
 	size_t n_stack;
+	const char *stack[MAX_IMPORT_DEPTH];
 } LoadCtx;
 
 static void
@@ -1456,11 +1456,11 @@ static protobuf_c_boolean
 parse_text(ProtobufCRegistry *registry, size_t len, const char *str, const char *name,
 	   LoadCtx *ctx, ProtobufCRegistryResult *result)
 {
-	Text t = { str, len };
+	Text t = { len, str };
 	protobuf_c_boolean ok;
 
 	if (registry != NULL && !(ctx->o != NULL && ctx->o->ignore_imports)) {
-		ImportList il = { NULL, 0, 0 };
+		ImportList il = { 0, NULL, 0 };
 		struct { const Text *t; ImportList *out; } sa = { &t, &il };
 		ProtobufCRegistryResult sr;
 		size_t i;

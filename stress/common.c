@@ -226,7 +226,7 @@ result_summarize(Result *r, uint64_t completed, uint64_t errors,
 /* the line protocol */
 
 static void
-write_all(int fd, const char *s, size_t n)
+write_all(int fd, size_t n, const char *s)
 {
 	while (n > 0) {
 		ssize_t w = write(fd, s, n);
@@ -241,11 +241,11 @@ write_all(int fd, const char *s, size_t n)
 void
 proto_ready(int fd)
 {
-	write_all(fd, "ready\n", 6);
+	write_all(fd, 6, "ready\n");
 }
 
 int
-proto_read_line(int fd, char *buf, size_t size)
+proto_read_line(int fd, size_t size, char *buf)
 {
 	size_t n = 0;
 
@@ -271,7 +271,7 @@ proto_wait_go(int fd)
 {
 	char line[64];
 
-	return proto_read_line(fd, line, sizeof line) == 0 &&
+	return proto_read_line(fd, sizeof line, line) == 0 &&
 	       strcmp(line, "go") == 0 ? 0 : -1;
 }
 
@@ -286,7 +286,7 @@ proto_result(int fd, const Result *r)
 		r->completed, r->errors, r->replies, r->elapsed_s, r->mean_us,
 		r->stddev_us, r->min_us, r->p50_us, r->p99_us, r->max_us);
 
-	write_all(fd, line, (size_t) n);
+	write_all(fd, (size_t) n, line);
 }
 
 int

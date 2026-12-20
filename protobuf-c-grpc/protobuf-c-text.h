@@ -196,7 +196,7 @@ protobuf_c_text_parser_new(const ProtobufCTextParserOptions *options);
  */
 PROTOBUF_C__API
 protobuf_c_boolean
-protobuf_c_text_parser_feed(ProtobufCTextParser *parser, const void *data, size_t len);
+protobuf_c_text_parser_feed(ProtobufCTextParser *parser, size_t len, const void *data);
 
 /**
  * The text has ended: parse it and call `on_message` with the message (an
@@ -223,8 +223,8 @@ protobuf_c_text_parser_free(ProtobufCTextParser *parser);
  */
 PROTOBUF_C__API
 protobuf_c_boolean
-protobuf_c_text_parse(const ProtobufCTextParserOptions *options, const char *text,
-		     size_t len, ProtobufCTextError *error);
+protobuf_c_text_parse(const ProtobufCTextParserOptions *options, size_t len,
+		     const char *text, ProtobufCTextError *error);
 
 typedef enum {
 	/** Everything on one line, fields separated by a space. */

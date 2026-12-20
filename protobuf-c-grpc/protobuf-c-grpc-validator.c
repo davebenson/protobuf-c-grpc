@@ -5,7 +5,7 @@
 #include "protobuf-c-grpc-internal.h"
 
 void
-protobuf_c_grpc__validators_free(ProtobufCGrpcMethodValidators *mv, size_t n_methods)
+protobuf_c_grpc__validators_free(size_t n_methods, ProtobufCGrpcMethodValidators *mv)
 {
 	size_t j;
 

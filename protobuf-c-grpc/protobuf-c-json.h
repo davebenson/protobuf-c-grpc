@@ -62,7 +62,7 @@ o.descriptor = &person__descriptor;
 o.on_message = on_message;
 ProtobufCJsonParser *r = protobuf_c_json_parser_new(&o);
 while ((n = read(fd, buf, sizeof buf)) > 0)
-        if (!protobuf_c_json_parser_feed(r, buf, n))
+        if (!protobuf_c_json_parser_feed(r, n, buf))
                 break;
 if (!protobuf_c_json_parser_finish(r))
         fprintf(stderr, "%s\n", protobuf_c_json_parser_error(r)->message);
@@ -299,7 +299,7 @@ protobuf_c_json_parser_new(const ProtobufCJsonParserOptions *options);
 PROTOBUF_C__API
 protobuf_c_boolean
 protobuf_c_json_parser_feed(ProtobufCJsonParser *parser,
-			    const void *data, size_t len);
+			    size_t len, const void *data);
 
 /**
  * Read one message from a buffer that holds all of it (a document), the quick
@@ -323,7 +323,7 @@ protobuf_c_json_parser_feed(ProtobufCJsonParser *parser,
 PROTOBUF_C__API
 const ProtobufCMessage *
 protobuf_c_json_parser_feed_document(ProtobufCJsonParser *parser,
-				     const char *data, size_t len, const char **end);
+				     size_t len, const char *data, const char **end);
 
 /**
  * Tell the parser the input has ended. Returns false if a value is

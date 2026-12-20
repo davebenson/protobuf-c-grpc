@@ -61,7 +61,7 @@ enum_has(const Google__Protobuf__EnumDescriptorProto *e, const char *name)
 }
 
 static const Google__Protobuf__DescriptorProto *
-find_message(Google__Protobuf__DescriptorProto *const *messages, size_t n,
+find_message(size_t n, Google__Protobuf__DescriptorProto *const *messages,
 	     const char *name)
 {
 	size_t i;
@@ -73,8 +73,8 @@ find_message(Google__Protobuf__DescriptorProto *const *messages, size_t n,
 			continue;
 		if (*rest == 0)
 			return messages[i];
-		return find_message(messages[i]->nested_type,
-				    messages[i]->n_nested_type, rest);
+		return find_message(messages[i]->n_nested_type,
+				    messages[i]->nested_type, rest);
 	}
 	return NULL;
 }
@@ -365,8 +365,8 @@ answer(Stream *s, const Request *request)
 				PBC_GRPC__REFLECTION__EXTENSION_NUMBER_RESPONSE__INIT;
 
 			if (rest == NULL ||
-			    find_message(set->file[i]->message_type,
-					 set->file[i]->n_message_type,
+			    find_message(set->file[i]->n_message_type,
+					 set->file[i]->message_type,
 					 rest) == NULL)
 				continue;
 			numbers.base_type_name = (char *) name;

@@ -318,14 +318,14 @@ pump(ProtobufCGrpcConn *a, ProtobufCGrpcConn *b)
 	do {
 		ssize_t n;
 		moved = 0;
-		while ((n = protobuf_c_grpc_conn_write(a, buf, sizeof buf)) > 0) {
-			int rv = protobuf_c_grpc_conn_read(b, buf, (size_t) n);
+		while ((n = protobuf_c_grpc_conn_write(a, sizeof buf, buf)) > 0) {
+			int rv = protobuf_c_grpc_conn_read(b, (size_t) n, buf);
 			test_assert(rv == 0);
 			moved = 1;
 		}
 		test_assert(n == 0);
-		while ((n = protobuf_c_grpc_conn_write(b, buf, sizeof buf)) > 0) {
-			int rv = protobuf_c_grpc_conn_read(a, buf, (size_t) n);
+		while ((n = protobuf_c_grpc_conn_write(b, sizeof buf, buf)) > 0) {
+			int rv = protobuf_c_grpc_conn_read(a, (size_t) n, buf);
 			test_assert(rv == 0);
 			moved = 1;
 		}

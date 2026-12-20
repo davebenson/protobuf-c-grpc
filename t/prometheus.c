@@ -188,8 +188,8 @@ issue_calls(ProtobufCAsyncSvc *svc)
 /* ---- a raw HTTP client on the loop ---- */
 
 typedef struct {
-	char *text;			/* grows */
 	size_t n, cap;
+	char *text;			/* grows */
 	ProtobufCGrpcIoSystem *io;
 	void *stream;
 	const char *request;
@@ -198,7 +198,7 @@ typedef struct {
 } Http;
 
 static void
-http_received(void *data, const uint8_t *bytes, size_t len)
+http_received(void *data, size_t len, const uint8_t *bytes)
 {
 	Http *h = data;
 
@@ -251,8 +251,8 @@ http_connected(void *data, void *stream, int error)
 	handler.closed = http_closed;
 	handler.data = h;
 	test_assert(h->io->stream_start(h->io, stream, &handler) == 0);
-	test_assert(h->io->stream_write(h->io, stream, (const uint8_t *) h->request,
-					strlen(h->request)) == 0);
+	test_assert(h->io->stream_write(h->io, stream, strlen(h->request),
+					(const uint8_t *) h->request) == 0);
 }
 
 static void

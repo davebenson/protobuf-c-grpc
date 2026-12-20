@@ -99,7 +99,7 @@ struct ProtobufCGrpcLbResolver {
 
 A resolver reports to the *watcher* that `start` gave it:
 
-* `protobuf_c_grpc_lb_watcher_update(watcher, addresses, n)`: **all** the addresses
+* `protobuf_c_grpc_lb_watcher_update(watcher, n, addresses)`: **all** the addresses
   now (copied; the call may be made from any depth of your own callbacks, on the
   loop thread). An empty list is a list: calls fail until there is another.
 * `protobuf_c_grpc_lb_watcher_error(watcher, code, message)`: it could not find
@@ -114,10 +114,10 @@ taken: free the resolver and the policy yourself.
 
 ```c
 ProtobufCGrpcLbAddress addrs[] = { { "10.0.0.1", 50051 }, { "10.0.0.2", 50051 } };
-ProtobufCGrpcLbResolver *r = protobuf_c_grpc_lb_resolver_static_new(addrs, 2);
+ProtobufCGrpcLbResolver *r = protobuf_c_grpc_lb_resolver_static_new(2, addrs);
 ```
 
-A fixed list (copied). `protobuf_c_grpc_lb_resolver_static_set(r, addrs, n)`
+A fixed list (copied). `protobuf_c_grpc_lb_resolver_static_set(r, n, addrs)`
 replaces it later, on the loop thread: that is how a program with its own source of
 addresses (a service registry's callback, a file that it watches, a config reload)
 feeds the balancer. Nothing needs to be written to give it that: the balancer
@@ -189,7 +189,7 @@ static void on_timer(void *arg)
     FileResolver *r = arg;
     ProtobufCGrpcLbAddress addrs[64];
     size_t n = read_addresses("addresses.txt", addrs, 64);   /* yours */
-    protobuf_c_grpc_lb_watcher_update(r->watcher, addrs, n);  /* all of them */
+    protobuf_c_grpc_lb_watcher_update(r->watcher, n, addrs);  /* all of them */
     r->io->timer_start(r->io, r->timer, 5000);
 }
 

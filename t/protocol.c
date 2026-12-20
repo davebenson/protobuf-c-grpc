@@ -101,8 +101,8 @@ typedef struct {
 	uint32_t reset_code;
 	/* request to send */
 	const char *method, *path, *ctype;
-	const uint8_t *body;
 	size_t bodylen;
+	const uint8_t *body;
 	int sent_body;
 	/* deadlines (server tests) */
 	const char *timeout;			/* grpc-timeout to send */
@@ -119,8 +119,8 @@ typedef struct {
 	int n_seen;
 	int trailer_start;			/* index in seen of the trailers' fields; -1 if none */
 	/* extra request headers to send */
-	const char *req_name[4], *req_value[4];
 	int n_req;
+	const char *req_name[4], *req_value[4];
 	void (*after)(nghttp2_conn *raw);	/* once, after the first exchange */
 } Raw;
 
@@ -242,11 +242,11 @@ pump_raw(nghttp2_conn *raw, ProtobufCGrpcConn *ours)
 		ssize_t m;
 		moved = 0;
 		while ((n = nghttp2_conn_write(raw, buf, sizeof buf, now_ts += 1000)) > 0) {
-			test_assert(protobuf_c_grpc_conn_read(ours, buf, (size_t) n) == 0);
+			test_assert(protobuf_c_grpc_conn_read(ours, (size_t) n, buf) == 0);
 			moved = 1;
 		}
 		test_assert(n == 0);
-		while ((m = protobuf_c_grpc_conn_write(ours, buf, sizeof buf)) > 0) {
+		while ((m = protobuf_c_grpc_conn_write(ours, sizeof buf, buf)) > 0) {
 			test_assert(nghttp2_conn_read(raw, buf, (size_t) m, now_ts += 1000) == 0);
 			moved = 1;
 		}
@@ -340,7 +340,7 @@ raw_request(ProtobufCGrpcServer *server, Raw *r)
 
 /* a gRPC message frame around `payload` (a serialized Req) */
 static size_t
-frame(uint8_t *out, uint8_t compressed, const uint8_t *payload, size_t n)
+frame(uint8_t *out, uint8_t compressed, size_t n, const uint8_t *payload)
 {
 	out[0] = compressed;
 	out[1] = (uint8_t) (n >> 24);
@@ -404,7 +404,7 @@ late_window_updates(ProtobufCGrpcServer *server,
 	test_assert(r.closed);		/* stream 1 is over, on both ends */
 	window_update_frame(f, 1);
 	for (i = 0; i < max; i++)
-		if (protobuf_c_grpc_conn_read(ours, f, sizeof f) < 0)
+		if (protobuf_c_grpc_conn_read(ours, sizeof f, f) < 0)
 			break;
 	nghttp2_conn_del(raw);
 	protobuf_c_grpc_conn_free(ours);
@@ -519,7 +519,7 @@ test_server_responses(void)
 	/* sanity: a valid unary request works */
 	r.method = "POST"; r.path = "/loopback.Counter/Unary";
 	r.ctype = "application/grpc+proto";
-	n = frame(body, 0, payload, pn);
+	n = frame(body, 0, pn, payload);
 	r.body = body; r.bodylen = n;
 	raw_request(server, &r);
 	test_assert(r.status == 200 && r.grpc_status == 0 && r.got_trailers);
@@ -560,8 +560,8 @@ test_server_responses(void)
 	puts("protocol: HTTP 415 / 405 for non-gRPC requests ok");
 
 	/* request cardinality: two messages for a unary call -> UNIMPLEMENTED */
-	n = frame(body, 0, payload, pn);
-	n += frame(body + n, 0, payload, pn);
+	n = frame(body, 0, pn, payload);
+	n += frame(body + n, 0, pn, payload);
 	r.body = body; r.bodylen = n;
 	raw_request(server, &r);
 	test_assert(r.grpc_status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
@@ -574,7 +574,7 @@ test_server_responses(void)
 	/* a message that does not parse -> INTERNAL (not INVALID_ARGUMENT) */
 	{
 		static const uint8_t junk[] = { 0x0a, 0xff, 0xff, 0xff };
-		n = frame(body, 0, junk, sizeof junk);
+		n = frame(body, 0, sizeof junk, junk);
 		r.body = body; r.bodylen = n;
 		raw_request(server, &r);
 		test_assert(r.grpc_status == PROTOBUF_C_ERROR_INTERNAL);
@@ -582,12 +582,12 @@ test_server_responses(void)
 	/* a message flagged as compressed, with no `grpc-encoding` to say how
 	 * (as in gRPC: INTERNAL; an encoding that is not known is refused
 	 * with UNIMPLEMENTED when the request begins: see t/compress.c) */
-	n = frame(body, 1, payload, pn);
+	n = frame(body, 1, pn, payload);
 	r.body = body; r.bodylen = n;
 	raw_request(server, &r);
 	test_assert(r.grpc_status == PROTOBUF_C_ERROR_INTERNAL);
 	/* truncated message (length says more than is sent) -> INTERNAL */
-	n = frame(body, 0, payload, pn);
+	n = frame(body, 0, pn, payload);
 	r.body = body; r.bodylen = n - 1;
 	raw_request(server, &r);
 	test_assert(r.grpc_status == PROTOBUF_C_ERROR_INTERNAL);
@@ -830,27 +830,27 @@ s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 	rsp.n = 7;
 	switch (smode) {
 	case S_BASIC:
-		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
 		cl(&rsp, NULL, d);
 		break;
 	case S_ERROR: {
 		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "nope");
 
-		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
 		cl(NULL, &e, d);
 		break;
 	}
 	case S_FLUSH: {
 		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "nope");
 
-		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
 		s_note(protobuf_c_grpc_server_call_send_headers(call));
 		/* gone: too late to set them, and once is all */
-		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
 		s_note(protobuf_c_grpc_server_call_send_headers(call));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
 		cl(NULL, &e, d);
 		break;
 	}
@@ -862,16 +862,16 @@ s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 		s_note(protobuf_c_grpc_current_call(NULL) == NULL);
 		s_note(protobuf_c_grpc_current_call(&rsp.base) == NULL);
 		/* invalid headers change nothing, and do not use up the one call */
-		s_note(protobuf_c_grpc_server_call_set_headers(call, bad, 1));
-		s_note(protobuf_c_grpc_server_call_set_headers(call, bad2, 1));
-		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));
-		s_note(protobuf_c_grpc_server_call_set_headers(call, init, 2));	/* twice */
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));	/* twice */
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 1, bad));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 1, bad2));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));	/* twice */
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));	/* twice */
 		s_note(protobuf_c_grpc_server_call_principal(call) == NULL);
 		cl(&rsp, NULL, d);
 		/* answered: the status is decided */
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
 		break;
 	}
 	case S_END_OK:
@@ -919,12 +919,12 @@ s_impl_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 
 	test_assert(call != NULL);
 	s_n_rv = 0;
-	s_note(protobuf_c_grpc_server_call_set_headers(call, init, 1));
-	s_note(protobuf_c_grpc_server_call_set_trailers(call, trl, 1));
+	s_note(protobuf_c_grpc_server_call_set_headers(call, 1, init));
+	s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
 	rsp.n = 1;
 	protobuf_c_push_stream_message(responses, &rsp.base);
 	/* the headers went with the first message */
-	s_note(protobuf_c_grpc_server_call_set_headers(call, init, 1));
+	s_note(protobuf_c_grpc_server_call_set_headers(call, 1, init));
 	rsp.n = 2;
 	protobuf_c_push_stream_message(responses, &rsp.base);
 	protobuf_c_push_stream_end(responses);
@@ -966,7 +966,7 @@ test_server_headers(void)
 	memset(&r, 0, sizeof r);
 	req.n = 1;
 	pn = protobuf_c_message_pack(&req.base, payload);
-	n = frame(body, 0, payload, pn);
+	n = frame(body, 0, pn, payload);
 	r.method = "POST"; r.path = "/loopback.Counter/Unary";
 	r.ctype = "application/grpc";
 	r.body = body; r.bodylen = n;
@@ -1048,9 +1048,9 @@ test_server_headers(void)
 		/* nothing is held now: it is no one's to use (the pointer is only kept
 		 * to see that it says so, as the answer has not been given, so the
 		 * call is still there) */
-		test_assert(protobuf_c_grpc_server_call_set_headers(s_unreffed, trl, 1) ==
+		test_assert(protobuf_c_grpc_server_call_set_headers(s_unreffed, 1, trl) ==
 			    PROTOBUF_C_ERROR_FAILED_PRECONDITION);
-		test_assert(protobuf_c_grpc_server_call_set_trailers(s_unreffed, trl, 1) ==
+		test_assert(protobuf_c_grpc_server_call_set_trailers(s_unreffed, 1, trl) ==
 			    PROTOBUF_C_ERROR_FAILED_PRECONDITION);
 		test_assert(protobuf_c_grpc_server_call_request_headers(s_unreffed, &pn) == NULL && pn == 0);
 		test_assert(protobuf_c_grpc_server_call_ref(s_unreffed) == NULL);
@@ -1248,7 +1248,7 @@ h_status(const ProtobufCGrpcCallStatus *s, void *data)
  * is called with the raw server after the first exchange, and then they pump
  * once more. */
 static void
-headers_case(int mode, const ProtobufCGrpcHeader *hdrs, size_t n_hdrs,
+headers_case(int mode, size_t n_hdrs, const ProtobufCGrpcHeader *hdrs,
 	     void (*after)(nghttp2_conn *raw), Raw *seen)
 {
 	nghttp2_conn *raw;
@@ -1295,14 +1295,14 @@ headers_case(int mode, const ProtobufCGrpcHeader *hdrs, size_t n_hdrs,
 
 /* compressors that are only names: the calls here are too short to compress */
 static int
-fake_compress(ProtobufCGrpcCompressor *d, const uint8_t *in, size_t n, uint8_t **out, size_t *len)
+fake_compress(ProtobufCGrpcCompressor *d, size_t n, const uint8_t *in, size_t *len, uint8_t **out)
 {
 	(void) d; (void) in; (void) n; (void) out; (void) len;
 	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 }
 
 static int
-fake_decompress(ProtobufCGrpcCompressor *d, const uint8_t *in, size_t n, size_t max, uint8_t **out, size_t *len)
+fake_decompress(ProtobufCGrpcCompressor *d, size_t n, const uint8_t *in, size_t max, size_t *len, uint8_t **out)
 {
 	(void) d; (void) in; (void) n; (void) max; (void) out; (void) len;
 	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
@@ -1315,8 +1315,8 @@ static ProtobufCGrpcCompressor fake_gzip = { "gzip", fake_compress, fake_decompr
  * its response to call i (NULL: nothing). What the encoding of each request was
  * is stored in `enc[i]` ("" for none). */
 static void
-learning_case(ProtobufCGrpcCompressionMode mode, const char *const *accept,
-	      int n, char enc[4][16])
+learning_case(ProtobufCGrpcCompressionMode mode, int n,
+	      const char *const *accept, char enc[4][16])
 {
 	nghttp2_conn *raw;
 	nghttp2_callbacks cb;
@@ -1389,26 +1389,26 @@ test_compression_learning(void)
 
 	/* auto: only in what the server has listed, and a response that does not
 	 * list it does not undo what was learned */
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, none, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, n, none, enc);
 	ENC("", "", "");
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, gzip_then_none, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, n, gzip_then_none, enc);
 	ENC("", "gzip", "gzip");
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, identity, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_AUTO, n, identity, enc);
 	ENC("", "", "");
 	/* the first request in the first, then what the server lists; a silent
 	 * server never says, so it stays the first */
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, none, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, n, none, enc);
 	ENC("gzip", "gzip", "gzip");
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, gzip_then_none, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, n, gzip_then_none, enc);
 	ENC("gzip", "gzip", "gzip");
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, deflate, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE_FIRST, n, deflate, enc);
 	ENC("gzip", "", "");		/* it lists none that we have */
 	/* always the first, whatever the server lists */
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE, none, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE, n, none, enc);
 	ENC("gzip", "gzip", "gzip");
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE, deflate, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_FORCE, n, deflate, enc);
 	ENC("gzip", "gzip", "gzip");
-	learning_case(PROTOBUF_C_GRPC_COMPRESSION_NONE, gzip_then_none, n, enc);
+	learning_case(PROTOBUF_C_GRPC_COMPRESSION_NONE, n, gzip_then_none, enc);
 	ENC("", "", "");
 	puts("protocol: what a client learns of a server's compression ok");
 }
@@ -1445,7 +1445,7 @@ test_headers(void)
 
 	/* request headers go out with the request, after the library's own, in
 	 * the order given, duplicates included; binary ones as they are */
-	headers_case(H_FULL, send, 4, NULL, &seen);
+	headers_case(H_FULL, 4, send, NULL, &seen);
 	for (i = 0, found = 0; i < (size_t) seen.n_seen; i++) {
 		if (strcmp(seen.seen[i][0], "x-a") == 0 && found == 0) {
 			test_assert(strcmp(seen.seen[i][1], "1") == 0);
@@ -1469,7 +1469,7 @@ test_headers(void)
 
 	/* a header that breaks the rules fails the call at once, sending nothing */
 	for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-		headers_case(H_FULL, bad[i], 1, NULL, &seen);
+		headers_case(H_FULL, 1, bad[i], NULL, &seen);
 		test_assert(strcmp(hlog, "ES3") == 0);		/* INVALID_ARGUMENT */
 		test_assert(seen.headers_blocks == 0);
 	}
@@ -1477,21 +1477,21 @@ test_headers(void)
 
 	/* the response: initial headers, then trailers, before the closure and the
 	 * status; what the library reads itself is not among them */
-	headers_case(H_FULL, NULL, 0, NULL, NULL);
+	headers_case(H_FULL, 0, NULL, NULL, NULL);
 	test_assert(strcmp(hlog, "I[content-type=application/grpc,x-initial=a,x-dup=1,x-dup=2]"
 				 "T[x-trailer=t]CS0") == 0);
 
 	/* a call that is answered with trailers only: one part, both at once */
-	headers_case(H_TRAILERS_ONLY, NULL, 0, NULL, NULL);
+	headers_case(H_TRAILERS_ONLY, 0, NULL, NULL, NULL);
 	test_assert(strcmp(hlog, "O[content-type=application/grpc,x-only=o,x-only=o2]ES5") == 0);
 
 	/* ...and with nothing but the status in it: nothing to tell of */
-	headers_case(H_BARE_TRAILERS_ONLY, NULL, 0, NULL, NULL);
+	headers_case(H_BARE_TRAILERS_ONLY, 0, NULL, NULL, NULL);
 	test_assert(strcmp(hlog, "O[content-type=application/grpc]ES5") == 0);
 
 	/* initial headers, then the stream is reset: no trailers, still the
 	 * initial ones, before the failure */
-	headers_case(H_INITIAL_THEN_HOLD, NULL, 0, hold_then_reset, NULL);
+	headers_case(H_INITIAL_THEN_HOLD, 0, NULL, hold_then_reset, NULL);
 	test_assert(strcmp(hlog, "I[content-type=application/grpc,x-initial=a,x-dup=1,x-dup=2]"
 				 "ES1") == 0);		/* CANCELLED */
 	puts("protocol: response headers ok");

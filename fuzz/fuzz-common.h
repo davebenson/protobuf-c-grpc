@@ -337,7 +337,7 @@ fuzz_drain(ProtobufCGrpcConn *conn)
 	ssize_t n;
 	int rounds = 0;
 
-	while ((n = protobuf_c_grpc_conn_write(conn, out, sizeof out)) > 0)
+	while ((n = protobuf_c_grpc_conn_write(conn, sizeof out, out)) > 0)
 		if (++rounds > 10000)
 			abort();	/* it does not stop talking */
 	return n < 0 ? -1 : 0;
@@ -345,8 +345,8 @@ fuzz_drain(ProtobufCGrpcConn *conn)
 
 /* Feed `size` bytes of `data` (see the top), after `prefix`, then close. */
 static void
-fuzz_feed(ProtobufCGrpcConn *conn, const uint8_t *data, size_t size,
-	  const uint8_t *prefix, size_t prefix_len)
+fuzz_feed(ProtobufCGrpcConn *conn, size_t size, const uint8_t *data,
+	  size_t prefix_len, const uint8_t *prefix)
 {
 	size_t chunk = 0, off;
 	int alive = 1;
@@ -362,14 +362,14 @@ fuzz_feed(ProtobufCGrpcConn *conn, const uint8_t *data, size_t size,
 	if (fuzz_drain(conn) < 0)
 		goto done;
 	if (prefix_len > 0 &&
-	    protobuf_c_grpc_conn_read(conn, prefix, prefix_len) < 0)
+	    protobuf_c_grpc_conn_read(conn, prefix_len, prefix) < 0)
 		goto done;
 	for (off = 0; alive && off < size; ) {
 		size_t n = chunk ? chunk : size - off;
 
 		if (n > size - off)
 			n = size - off;
-		if (protobuf_c_grpc_conn_read(conn, data + off, n) < 0)
+		if (protobuf_c_grpc_conn_read(conn, n, data + off) < 0)
 			alive = 0;
 		off += n;
 		if (alive && fuzz_drain(conn) < 0)

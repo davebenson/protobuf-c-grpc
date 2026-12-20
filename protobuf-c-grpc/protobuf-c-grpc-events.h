@@ -172,8 +172,8 @@ typedef struct ProtobufCGrpcEvent {
 	 *  gRPC's own included; a client's: those that the caller gave), and for
 	 *  CALL_HEADERS the response's. Only if there is a `get_optional_tracer` or an
 	 *  observer of CALL_STARTED, or of CALL_HEADERS, for them; else NULL. */
-	const ProtobufCGrpcHeader *headers;
 	size_t n_headers;
+	const ProtobufCGrpcHeader *headers;
 	/** The method of a call: `service->methods[method_index]`. */
 	const ProtobufCSvcDescriptor *service;
 	unsigned method_index;
@@ -231,8 +231,8 @@ typedef struct ProtobufCGrpcCallInfo {
 	 * ProtobufCGrpcServerOptions::max_request_header_bytes of them; for a client,
 	 * those that the caller gave). Valid during the callback only.
 	 */
-	const ProtobufCGrpcHeader *request_headers;
 	size_t n_request_headers;
+	const ProtobufCGrpcHeader *request_headers;
 	/** The TLS identity of the peer, if there is one. */
 	const char *peer;
 } ProtobufCGrpcCallInfo;

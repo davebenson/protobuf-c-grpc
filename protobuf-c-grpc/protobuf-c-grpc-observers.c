@@ -113,7 +113,7 @@ protobuf_c_grpc__obs_free(ProtobufCGrpcObservers *set)
 
 int
 protobuf_c_grpc__obs_init(ProtobufCGrpcObservers *set, bool is_server,
-			   ProtobufCGrpcObserver *const *observers, size_t n_observers,
+			   size_t n_observers, ProtobufCGrpcObserver *const *observers,
 			   const char *client_target)
 {
 	size_t i;
@@ -139,7 +139,7 @@ fail:
 /* A set of observers that are the program's only (a lone connection). */
 int
 protobuf_c_grpc__obs_init_plain(ProtobufCGrpcObservers *set,
-				 ProtobufCGrpcObserver *const *observers, size_t n_observers)
+				 size_t n_observers, ProtobufCGrpcObserver *const *observers)
 {
 	size_t i;
 

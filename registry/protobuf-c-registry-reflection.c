@@ -80,8 +80,8 @@ typedef struct {
 	int closed;			/* the call is over */
 	int busy;			/* inside invoke or a closure */
 
-	char **services;
 	size_t n_services;
+	char **services;
 	Google__Protobuf__FileDescriptorProto **files;
 	size_t n_files, files_alloc;
 	char **asked;			/* file names that were asked for */
@@ -104,7 +104,7 @@ copy_string(const char *s)
 
 static void
 report(Fetch *f, int ok, ProtobufCRegistryErrorCode code, const char *message,
-       const ProtobufCSvcDescriptor *const *services, size_t n)
+       size_t n, const ProtobufCSvcDescriptor *const *services)
 {
 	ProtobufCRegistryReflectionResult result;
 
@@ -122,13 +122,13 @@ report(Fetch *f, int ok, ProtobufCRegistryErrorCode code, const char *message,
 static void
 fail(Fetch *f, const char *message)
 {
-	report(f, 0, PROTOBUF_C_REGISTRY_OK, message, NULL, 0);
+	report(f, 0, PROTOBUF_C_REGISTRY_OK, message, 0, NULL);
 }
 
 static void
 out_of_memory(Fetch *f)
 {
-	report(f, 0, PROTOBUF_C_REGISTRY_ERROR_NOMEM, "out of memory", NULL, 0);
+	report(f, 0, PROTOBUF_C_REGISTRY_ERROR_NOMEM, "out of memory", 0, NULL);
 }
 
 static void
@@ -283,7 +283,7 @@ finish(Fetch *f)
 	set.file = f->files;
 	if (!protobuf_c_registry_add_file_descriptor_set(f->registry, &set,
 							 &result)) {
-		report(f, 0, result.code, result.message, NULL, 0);
+		report(f, 0, result.code, result.message, 0, NULL);
 		protobuf_c_registry_result_clear(&result);
 		return;
 	}
@@ -302,7 +302,7 @@ finish(Fetch *f)
 			return;
 		}
 	}
-	report(f, 1, PROTOBUF_C_REGISTRY_OK, "", services, f->n_services);
+	report(f, 1, PROTOBUF_C_REGISTRY_OK, "", f->n_services, services);
 	free(services);
 }
 

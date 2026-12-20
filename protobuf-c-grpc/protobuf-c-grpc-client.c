@@ -66,8 +66,8 @@ struct ProtobufCGrpcClient {
 	atomic_int_least64_t last_call_id;
 	ProtobufCGrpc__IdMap calls;	/* under way, whatever connection */
 
-	ProtobufCAsyncSvc **handles;
 	size_t n_handles;
+	ProtobufCAsyncSvc **handles;
 	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
 	ProtobufCGrpcValidatorFactory *vfactory;	/* the options' */
 	bool shutting_down;
@@ -182,7 +182,7 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 		return NULL;
 	if (o.thread_safe && o.io->post == NULL)
 		return NULL;
-	if (protobuf_c_grpc__compressors_check(o.compressors, o.n_compressors) != 0)
+	if (protobuf_c_grpc__compressors_check(o.n_compressors, o.compressors) != 0)
 		return NULL;
 	/* credentials would travel in the clear */
 	if (o.credentials != NULL && o.credentials->get == NULL)
@@ -211,7 +211,7 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 		else
 			snprintf(text, sizeof text, "dns:///%s:%u", o.host, o.port);
 	}
-	if (protobuf_c_grpc__obs_init(&c->obs, false, o.observers, o.n_observers, text) != 0) {
+	if (protobuf_c_grpc__obs_init(&c->obs, false, o.n_observers, o.observers, text) != 0) {
 		if (c->thread_safe)
 			pthread_mutex_destroy(&c->mu);
 		free(c);
@@ -420,7 +420,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 	free(c->scheme);
 	free(c->user_agent);
 	if (c->owns_compressors)
-		protobuf_c_grpc__compressors_destroy(c->compressors, c->options.n_compressors);
+		protobuf_c_grpc__compressors_destroy(c->options.n_compressors, c->compressors);
 	free(c->compressors);
 	if (c->finalized != NULL)
 		*c->finalized = true;
@@ -576,8 +576,8 @@ typedef struct Op {
 	ProtobufCAsyncInvokeData data;	/* OP_CALL */
 	ForeignSink *sink;		/* not OP_CANCEL, if requests stream */
 	const ProtobufCMessageDescriptor *desc;	/* of the packed message */
-	uint8_t *data_packed;
 	size_t len;
+	uint8_t *data_packed;
 	bool has_message;
 	unsigned write_flags;		/* OP_SEND: ProtobufCGrpcWriteFlags */
 } Op;
@@ -1007,7 +1007,7 @@ protobuf_c_grpc__client_invoke_foreign(const ProtobufCGrpc__Target *t,
 		bool nomem;
 
 		op->request_headers = protobuf_c_grpc__headers_copy(
-			t->request_headers, t->n_request_headers, &nomem);
+			t->n_request_headers, t->request_headers, &nomem);
 		if (nomem)
 			goto fail;
 		op->target.request_headers = op->request_headers;

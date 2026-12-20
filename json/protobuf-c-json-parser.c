@@ -82,7 +82,7 @@ sys_free(void *data, void *ptr)
 static ProtobufCAllocator sys_allocator = { sys_alloc, sys_free, NULL };
 
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile uint8_t *v = p;
 
@@ -112,8 +112,8 @@ wipe(void *p, size_t n)
 /* What a pad that moved was: the pointers into [old_base, old_base+old_size)
  * are to be changed to point into the same offsets from new_base. */
 typedef struct {
-	const uint8_t *old_base;
 	size_t old_size;
+	const uint8_t *old_base;
 	uint8_t *new_base;
 } Move;
 
@@ -124,7 +124,7 @@ b_free(Builder *b, void *p, size_t used)
 	if (p == NULL)
 		return;
 	if (b->secure)
-		wipe(p, used);
+		wipe(used, p);
 	b->alloc.free(b->alloc.allocator_data, p);
 }
 
@@ -435,8 +435,8 @@ level_alloc(Builder *b, unsigned k, Pool pool, size_t n)
 /* Look through the messages that those of `d` hold, for Any. There may be
  * only one descriptor of it. */
 typedef struct {
-	const void **v;
 	size_t n, cap;
+	const void **v;
 } Visited;
 
 static int
@@ -483,7 +483,7 @@ scan_walk(Builder *b, Visited *vs, const ProtobufCMessageDescriptor *d)
 static int
 scan_any(Builder *b, const ProtobufCMessageDescriptor *root)
 {
-	Visited vs = { NULL, 0, 0 };
+	Visited vs = { 0, 0, NULL };
 	int rc = scan_walk(b, &vs, root);
 
 	b_free(b, vs.v, vs.cap * sizeof *vs.v);
@@ -586,7 +586,7 @@ builder_clear(Builder *b)
 		b_free(b, t, sizeof *t);
 	}
 	if (b->secure)
-		wipe(b, sizeof *b);
+		wipe(sizeof *b, b);
 }
 
 void
@@ -610,10 +610,10 @@ builder_reset(Builder *b)
 		Level *L = &b->levels[i];
 
 		if (b->secure) {
-			wipe(L->messages.data, L->messages.cur_size);
-			wipe(L->repeated.data, L->repeated.cur_size);
-			wipe(L->str.data, L->str.cur_size);
-			wipe(L->seen, L->seen_cap);
+			wipe(L->messages.cur_size, L->messages.data);
+			wipe(L->repeated.cur_size, L->repeated.data);
+			wipe(L->str.cur_size, L->str.data);
+			wipe(L->seen_cap, L->seen);
 		}
 		L->messages.cur_size = 0;
 		L->repeated.cur_size = 0;
@@ -630,7 +630,7 @@ builder_reset(Builder *b)
 	if (b->child != NULL)
 		builder_reset(b->child);
 	if (b->secure)
-		wipe(b->tmp.data, b->tmp.cur_size);
+		wipe(b->tmp.cur_size, b->tmp.data);
 	b->tmp.cur_size = 0;
 	b->depth = 0;
 	b->done = false;
@@ -705,7 +705,7 @@ skip_event(Builder *b, SkipEvent ev, bool done)
 }
 
 static BuilderResult redirect_done(Builder *b, SkipEvent ev, BuilderResult r);
-static const char *printable(const char *s, size_t n, char *out, size_t cap);
+static const char *printable(size_t n, const char *s, size_t cap, char *out);
 
 /* The first thing that every call does: while the value of an unknown field
  * is skipped, or the content of an Any goes to the child builder (`fwd`, the
@@ -1147,7 +1147,7 @@ days_in_month(int year, int month)
 }
 
 static BuilderResult
-parse_timestamp(Builder *b, const char *s, size_t n, int64_t *secs_out, int32_t *nanos_out)
+parse_timestamp(Builder *b, size_t n, const char *s, int64_t *secs_out, int32_t *nanos_out)
 {
 	const char *t = s, *end = s + n;
 	int Y, M, D, h, mi, sec;
@@ -1189,7 +1189,7 @@ parse_timestamp(Builder *b, const char *s, size_t n, int64_t *secs_out, int32_t 
 }
 
 static BuilderResult
-parse_duration(Builder *b, const char *s, size_t n, int64_t *secs_out, int32_t *nanos_out)
+parse_duration(Builder *b, size_t n, const char *s, int64_t *secs_out, int32_t *nanos_out)
 {
 	const char *t = s, *end = s + n;
 	int neg = 0, digits = 0;
@@ -1227,7 +1227,7 @@ parse_duration(Builder *b, const char *s, size_t n, int64_t *secs_out, int32_t *
  * the string back to the pad. */
 static BuilderResult
 wkt_from_string(Builder *b, const ProtobufCFieldDescriptor *f, JsonWkt kind,
-		const char *s, size_t n, size_t start)
+		size_t n, const char *s, size_t start)
 {
 	const ProtobufCMessageDescriptor *d = f->descriptor;
 	unsigned k = b->depth - 1;		/* where the string is */
@@ -1292,8 +1292,8 @@ wkt_from_string(Builder *b, const ProtobufCFieldDescriptor *f, JsonWkt kind,
 		if (sf == NULL || nf == NULL)
 			return fail(b, PROTOBUF_C_JSON_ERROR_UNSUPPORTED,
 				    "the descriptor of %s lacks the fields of the well-known type", d->name);
-		r = kind == WKT_TIMESTAMP ? parse_timestamp(b, s, n, &secs, &nanos) :
-					    parse_duration(b, s, n, &secs, &nanos);
+		r = kind == WKT_TIMESTAMP ? parse_timestamp(b, n, s, &secs, &nanos) :
+					    parse_duration(b, n, s, &secs, &nanos);
 		if (r != BUILDER_OK)
 			return r;
 		r = begin_message_value(b, f);
@@ -1471,7 +1471,7 @@ any_type_stored(Builder *b)
 	ed = b->resolve != NULL ? b->resolve(b->resolve_data, slash + 1) : NULL;
 	if (ed == NULL)
 		return fail(b, PROTOBUF_C_JSON_ERROR_UNSUPPORTED, "the type %s of an Any is not known",
-			    printable(slash + 1, strlen(slash + 1), shown, sizeof shown));
+			    printable(strlen(slash + 1), slash + 1, sizeof shown, shown));
 	r = any_type_for(b, ed, &t);
 	if (r != BUILDER_OK)
 		return r;
@@ -1584,7 +1584,7 @@ lex_number(const char *p, const char *end)
 /* A number that is an integer in value (1e3, 2.0): 0, 1 (out of range) or 2
  * (not integral). */
 static int
-number_to_integer(const char *t, size_t n, int *neg, uint64_t *mag)
+number_to_integer(size_t n, const char *t, int *neg, uint64_t *mag)
 {
 	char dig[MAX_NUMBER_DIGITS + 1];
 	size_t nd = 0, frac = 0, i = 0, lead;
@@ -1693,7 +1693,7 @@ plain_integer_prefix(const char *p, const char *end, int *neg, uint64_t *mag)
 }
 
 static bool
-text_to_double(const char *t, size_t n, double *out)
+text_to_double(size_t n, const char *t, double *out)
 {
 	char small[64];
 	char *tmp = small;
@@ -1702,7 +1702,7 @@ text_to_double(const char *t, size_t n, double *out)
 	size_t i;
 	double d;
 
-	if (protobuf_c_text_parse_double_fast(t, n, out))
+	if (protobuf_c_text_parse_double_fast(n, t, out))
 		return true;
 	point = localeconv()->decimal_point;
 	if (n >= sizeof small - 8) {
@@ -1803,7 +1803,7 @@ unknown_enum(Builder *b, const ProtobufCFieldDescriptor *f)
  * a string) as the value of the current field f, whose type is numeric or an
  * enum. */
 static BuilderResult
-store_number_text(Builder *b, const ProtobufCFieldDescriptor *f, const char *t, size_t n)
+store_number_text(Builder *b, const ProtobufCFieldDescriptor *f, size_t n, const char *t)
 {
 	union { int64_t i; uint64_t u; double d; float fl; int32_t i32; } v;
 	ProtobufCType type = f->type;
@@ -1817,7 +1817,7 @@ store_number_text(Builder *b, const ProtobufCFieldDescriptor *f, const char *t, 
 		if (protobuf_c_text_parse_double_prefix(t, t + n, &d) != n) {
 			if (lex_number(t, t + n) != n)
 				goto not_number;
-			if (!text_to_double(t, n, &d))
+			if (!text_to_double(n, t, &d))
 				return range_error(b, f);
 		}
 		if (type == PROTOBUF_C_TYPE_FLOAT) {
@@ -1836,7 +1836,7 @@ store_number_text(Builder *b, const ProtobufCFieldDescriptor *f, const char *t, 
 
 			if (n == 0 || lex_number(t, t + n) != n)
 				goto not_number;
-			rc = number_to_integer(t, n, &neg, &mag);
+			rc = number_to_integer(n, t, &neg, &mag);
 			if (rc == 2)
 				return fail(b, PROTOBUF_C_JSON_ERROR_RANGE,
 					    "field %s: not an integer", f->name);
@@ -1864,13 +1864,13 @@ not_number:
 
 /* A number, in the pieces the input has it in. */
 BuilderResult
-builder_append_number(Builder *b, const char *bytes, size_t len, bool starting, bool done)
+builder_append_number(Builder *b, size_t len, const char *bytes, bool starting, bool done)
 {
 	const ProtobufCFieldDescriptor *f;
 	const char *t;
 	size_t n;
 
-	SKIPPING(b, EV_PIECE, done, builder_append_number(b->child, bytes, len, starting, done));
+	SKIPPING(b, EV_PIECE, done, builder_append_number(b->child, len, bytes, starting, done));
 	if (starting) {
 		switch (wkt_prelude(b, EVT_NUMBER)) {
 		case PRE_ERROR: return BUILDER_ERROR;
@@ -1903,7 +1903,7 @@ builder_append_number(Builder *b, const char *bytes, size_t len, bool starting, 
 		return fail(b, PROTOBUF_C_JSON_ERROR_TYPE, "field %s: a number is not expected",
 			    f->name);
 	{
-		BuilderResult r = store_number_text(b, f, t, n);
+		BuilderResult r = store_number_text(b, f, n, t);
 
 		b->tmp.cur_size = 0;
 		return r;
@@ -1915,9 +1915,9 @@ builder_append_number(Builder *b, const char *bytes, size_t len, bool starting, 
  * with none of the checks that only a first or odd value needs. Anything else
  * (including an error) takes the way of builder_append_number(). */
 BuilderResult
-builder_append_number_scanned(Builder *b, const char *bytes, size_t len, const BuilderNumber *n)
+builder_append_number_scanned(Builder *b, size_t len, const char *bytes, const BuilderNumber *n)
 {
-	SKIPPING(b, EV_PIECE, true, builder_append_number_scanned(b->child, bytes, len, n));
+	SKIPPING(b, EV_PIECE, true, builder_append_number_scanned(b->child, len, bytes, n));
 	if (n->usable && b->depth > 0 && !b->done) {
 		Level *L = &b->levels[b->depth - 1];
 		const ProtobufCFieldDescriptor *f = L->cur_field;
@@ -1954,7 +1954,7 @@ builder_append_number_scanned(Builder *b, const char *bytes, size_t len, const B
 			}
 		}
 	}
-	return builder_append_number(b, bytes, len, true, true);
+	return builder_append_number(b, len, bytes, true, true);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2011,7 +2011,7 @@ put_utf8(char *out, unsigned cp)
  * buffer never has to grow. Returns the new length, or (size_t) -1 for a bad
  * escape, (size_t) -2 for an unpaired surrogate. */
 static size_t
-unescape(char *s, size_t n)
+unescape(size_t n, char *s)
 {
 	size_t r = 0, w = 0;
 
@@ -2087,7 +2087,7 @@ static const int8_t b64_table[256] = {
  * is always shorter than the input, and each group of 4 is read before its
  * 3 are written). The new length, or -1. */
 static long
-base64_decode_in_place(uint8_t *s, size_t n)
+base64_decode_in_place(size_t n, uint8_t *s)
 {
 	size_t o = 0, i = 0, pad = 0;
 
@@ -2132,7 +2132,7 @@ base64_decode_in_place(uint8_t *s, size_t n)
  * field needs: text, bytes (base64), a number, an enum name. What it shrinks
  * to is given back to the pad, since nothing was added after it. */
 SLOW static BuilderResult
-string_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done, unsigned sflags)
+string_slow(Builder *b, size_t len, const char *bytes, bool starting, bool done, unsigned sflags)
 {
 	bool escaped = (sflags & BSTR_ESCAPED) != 0;
 	const ProtobufCFieldDescriptor *f;
@@ -2142,7 +2142,7 @@ string_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done,
 	char *s;
 	size_t n, start;
 
-	SKIPPING(b, EV_PIECE, done, builder_append_string(b->child, bytes, len, starting, done, sflags));
+	SKIPPING(b, EV_PIECE, done, builder_append_string(b->child, len, bytes, starting, done, sflags));
 	if (starting) {
 		switch (wkt_prelude(b, EVT_STRING)) {
 		case PRE_ERROR: return BUILDER_ERROR;
@@ -2181,7 +2181,7 @@ string_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done,
 	/* (the lexer does not let a control character through, so a NUL in the text
 	 * can only come from an escape) */
 	if (escaped) {
-		size_t m = unescape(s, n);
+		size_t m = unescape(n, s);
 
 		if (m == (size_t) -2)
 			return fail(b, PROTOBUF_C_JSON_ERROR_UTF8, "field %s: unpaired surrogate", f->name);
@@ -2194,7 +2194,7 @@ string_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done,
 
 	switch (f->type) {
 	case PROTOBUF_C_TYPE_MESSAGE:
-		return wkt_from_string(b, f, json_wkt_kind(f->descriptor), s, n, start);
+		return wkt_from_string(b, f, json_wkt_kind(f->descriptor), n, s, start);
 	case PROTOBUF_C_TYPE_STRING:
 		/* (With BSTR_ASCII the text is valid UTF-8 even if there were escapes: what an
 		 * escape gives is a whole character, or unescape() has failed for a lone surrogate.) */
@@ -2219,7 +2219,7 @@ string_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done,
 		}
 	case PROTOBUF_C_TYPE_BYTES: {
 		ProtobufCBinaryData bd;
-		long m = base64_decode_in_place((uint8_t *) s, n);
+		long m = base64_decode_in_place(n, (uint8_t *) s);
 
 		if (m < 0)
 			return fail(b, PROTOBUF_C_JSON_ERROR_BASE64, "field %s: invalid base64", f->name);
@@ -2275,7 +2275,7 @@ string_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done,
 			L->str.cur_size = start;
 			return store(b, &v);
 		}
-		r = store_number_text(b, f, s, n);
+		r = store_number_text(b, f, n, s);
 		L->str.cur_size = start;
 		return r;
 	}
@@ -2531,7 +2531,7 @@ builder_end_array(Builder *b)
 /* field names */
 
 static bool
-camel_matches(const char *name, const char *key, size_t klen)
+camel_matches(const char *name, size_t klen, const char *key)
 {
 	size_t k = 0;
 	bool up = false;
@@ -2553,7 +2553,7 @@ camel_matches(const char *name, const char *key, size_t klen)
 }
 
 static int
-name_compare(const char *name, const char *key, size_t klen)
+name_compare(const char *name, size_t klen, const char *key)
 {
 	int c = strncmp(name, key, klen);
 
@@ -2573,7 +2573,7 @@ has_json_index(const ProtobufCMessageDescriptor *desc)
 
 /* A field by its JSON name, or the name as in the .proto. */
 static const ProtobufCFieldDescriptor *
-find_field(const ProtobufCMessageDescriptor *desc, const char *key, size_t klen)
+find_field(const ProtobufCMessageDescriptor *desc, size_t klen, const char *key)
 {
 	unsigned i;
 	bool indexed = has_json_index(desc);
@@ -2593,7 +2593,7 @@ find_field(const ProtobufCMessageDescriptor *desc, const char *key, size_t klen)
 			unsigned mid = lo + (hi - lo) / 2;
 			const ProtobufCFieldDescriptor *f =
 				desc->fields + desc->fields_sorted_by_name[mid];
-			int c = name_compare(f->name, key, klen);
+			int c = name_compare(f->name, klen, key);
 
 			if (c == 0)
 				return f;
@@ -2604,7 +2604,7 @@ find_field(const ProtobufCMessageDescriptor *desc, const char *key, size_t klen)
 		}
 	} else {
 		for (i = 0; i < desc->n_fields; i++)
-			if (name_compare(desc->fields[i].name, key, klen) == 0)
+			if (name_compare(desc->fields[i].name, klen, key) == 0)
 				return desc->fields + i;
 	}
 	if (indexed)		/* every JSON name was in the index */
@@ -2615,7 +2615,7 @@ find_field(const ProtobufCMessageDescriptor *desc, const char *key, size_t klen)
 		if (json_field_json_name(f) != NULL) {
 			if (strlen(json_field_json_name(f)) == klen && memcmp(json_field_json_name(f), key, klen) == 0)
 				return f;
-		} else if (camel_matches(f->name, key, klen)) {
+		} else if (camel_matches(f->name, klen, key)) {
 			return f;
 		}
 	}
@@ -2658,7 +2658,7 @@ copy_small(void *to, const void *from, size_t n)
 /* Is the NUL terminated `name` the same as the klen bytes of `key`? (A loop,
  * for the names are short, and it is no call.) */
 static inline bool
-name_eq(const char *name, const char *key, size_t klen)
+name_eq(const char *name, size_t klen, const char *key)
 {
 	size_t i;
 
@@ -2670,18 +2670,18 @@ name_eq(const char *name, const char *key, size_t klen)
 
 /* Is `key` the name of f, as in the .proto or as its JSON name? */
 static inline bool
-field_matches(const ProtobufCFieldDescriptor *f, const char *key, size_t klen)
+field_matches(const ProtobufCFieldDescriptor *f, size_t klen, const char *key)
 {
-	if (name_eq(f->name, key, klen))
+	if (name_eq(f->name, klen, key))
 		return true;
 	if (json_field_json_name(f) != NULL)
-		return name_eq(json_field_json_name(f), key, klen);
-	return camel_matches(f->name, key, klen);
+		return name_eq(json_field_json_name(f), klen, key);
+	return camel_matches(f->name, klen, key);
 }
 
 /* A name for a message, printable, shortened. */
 static const char *
-printable(const char *s, size_t n, char *out, size_t cap)
+printable(size_t n, const char *s, size_t cap, char *out)
 {
 	size_t i, o = 0;
 
@@ -2709,7 +2709,7 @@ entry_field(const ProtobufCMessageDescriptor *entry, uint32_t id)
 
 /* A member name inside a map: starts an entry, whose key is the name. */
 static BuilderResult
-map_key(Builder *b, const char *name, size_t nlen, bool escaped)
+map_key(Builder *b, size_t nlen, const char *name, bool escaped)
 {
 	Level *P = &b->levels[b->depth - 1];
 	const ProtobufCFieldDescriptor *mf = P->cur_field;
@@ -2732,7 +2732,7 @@ map_key(Builder *b, const char *name, size_t nlen, bool escaped)
 	E->seen[kf - ed->fields] = 2;
 	E->seen[vf - ed->fields] = 2;
 	/* the key goes the way of any string: the name still has its escapes */
-	r = builder_append_string(b, name, nlen, true, true, escaped ? BSTR_ESCAPED : 0);
+	r = builder_append_string(b, nlen, name, true, true, escaped ? BSTR_ESCAPED : 0);
 	if (r != BUILDER_OK)
 		return r;
 	E = &b->levels[b->depth - 1];
@@ -2742,7 +2742,7 @@ map_key(Builder *b, const char *name, size_t nlen, bool escaped)
 }
 
 SLOW static BuilderResult
-field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool done, bool escaped)
+field_name_slow(Builder *b, size_t len, const char *bytes, bool starting, bool done, bool escaped)
 {
 	Level *L;
 	const ProtobufCMessageDescriptor *d;
@@ -2752,7 +2752,7 @@ field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool d
 	uint8_t *seen;
 	bool in_map;
 
-	SKIPPING(b, EV_NAME, done, builder_append_field_name(b->child, bytes, len, starting, done, escaped));
+	SKIPPING(b, EV_NAME, done, builder_append_field_name(b->child, len, bytes, starting, done, escaped));
 	if (b->depth == 0 || b->done)
 		return fail(b, PROTOBUF_C_JSON_ERROR_SYNTAX, "a member name outside of an object");
 	L = &b->levels[b->depth - 1];
@@ -2779,7 +2779,7 @@ field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool d
 		nlen = b->tmp.cur_size;
 	}
 	if (in_map) {
-		BuilderResult r = map_key(b, name, nlen, escaped);
+		BuilderResult r = map_key(b, nlen, name, escaped);
 
 		b->tmp.cur_size = 0;
 		return r;
@@ -2799,7 +2799,7 @@ field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool d
 			memcpy(p, name, nlen);
 			name = (const char *) b->tmp.data;
 		}
-		m = unescape((char *) b->tmp.data, nlen);
+		m = unescape(nlen, (char *) b->tmp.data);
 		if (m >= (size_t) -2) {
 			b->tmp.cur_size = 0;
 			return fail(b, PROTOBUF_C_JSON_ERROR_SYNTAX, "bad escape in a member name");
@@ -2820,7 +2820,7 @@ field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool d
 		L->cur_field = uf;
 		return BUILDER_OK;
 	}
-	f = find_field(d, name, nlen);
+	f = find_field(d, nlen, name);
 	if (f != NULL)
 		L->next_field = (unsigned) (f - d->fields) + 1;
 	if (f == NULL && b->is_any_child && nlen == 5 && memcmp(name, "@type", 5) == 0) {
@@ -2837,7 +2837,7 @@ field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool d
 			return BUILDER_OK;
 		}
 		fail(b, PROTOBUF_C_JSON_ERROR_UNKNOWN_FIELD, "unknown field \"%s\" in %s",
-		     printable(name, nlen, shown, sizeof shown), d->name);
+		     printable(nlen, name, sizeof shown, shown), d->name);
 		b->tmp.cur_size = 0;
 		return BUILDER_ERROR;
 	}
@@ -2851,10 +2851,10 @@ field_name_slow(Builder *b, const char *bytes, size_t len, bool starting, bool d
 }
 
 BuilderResult
-builder_append_field_name(Builder *b, const char *bytes, size_t len, bool starting, bool done,
+builder_append_field_name(Builder *b, size_t len, const char *bytes, bool starting, bool done,
 			 bool escaped)
 {
-	SKIPPING(b, EV_NAME, done, builder_append_field_name(b->child, bytes, len, starting, done, escaped));
+	SKIPPING(b, EV_NAME, done, builder_append_field_name(b->child, len, bytes, starting, done, escaped));
 	if (starting && done && b->depth > 0 && !b->done) {
 		/* The usual case: the whole name, of the field after the last one. */
 		Level *L = &b->levels[b->depth - 1];
@@ -2863,10 +2863,10 @@ builder_append_field_name(Builder *b, const char *bytes, size_t len, bool starti
 			const ProtobufCMessageDescriptor *d = L->cur_message->descriptor;
 
 			unsigned idx = L->next_field;
-			bool hit = idx < d->n_fields && field_matches(d->fields + idx, bytes, len);
+			bool hit = idx < d->n_fields && field_matches(d->fields + idx, len, bytes);
 
 			if (!hit && !escaped) {		/* not the one expected: look it up */
-				const ProtobufCFieldDescriptor *f = find_field(d, bytes, len);
+				const ProtobufCFieldDescriptor *f = find_field(d, len, bytes);
 
 				if (f != NULL) {
 					idx = (unsigned) (f - d->fields);
@@ -2882,14 +2882,14 @@ builder_append_field_name(Builder *b, const char *bytes, size_t len, bool starti
 			/* unknown, a duplicate, or escaped: the slow case says which */
 		}
 	}
-	return field_name_slow(b, bytes, len, starting, done, escaped);
+	return field_name_slow(b, len, bytes, starting, done, escaped);
 }
 
 BuilderResult
-builder_append_string(Builder *b, const char *bytes, size_t len, bool starting, bool done,
+builder_append_string(Builder *b, size_t len, const char *bytes, bool starting, bool done,
 		      unsigned sflags)
 {
-	SKIPPING(b, EV_PIECE, done, builder_append_string(b->child, bytes, len, starting, done, sflags));
+	SKIPPING(b, EV_PIECE, done, builder_append_string(b->child, len, bytes, starting, done, sflags));
 	if (starting && done && b->depth > 0 && !b->done) {
 		/* The usual case: a whole string, with no escape, for a string field. */
 		unsigned k = b->depth - 1;
@@ -2911,7 +2911,7 @@ builder_append_string(Builder *b, const char *bytes, size_t len, bool starting, 
 			return store(b, &cs);
 		}
 	}
-	return string_slow(b, bytes, len, starting, done, sflags);
+	return string_slow(b, len, bytes, starting, done, sflags);
 }
 
 /* ========================================================================
@@ -3357,7 +3357,7 @@ value_start(ProtobufCJsonParser *r, const char *d, const char **pp, const char *
 		if (rc < 0)
 			return error_at(r, PROTOBUF_C_JSON_ERROR_SYNTAX, OFF(r, d, q), "a digit is expected");
 		if (rc > 0) {		/* all here: parsed where it is, without a copy */
-			BUILD(r, builder_append_number_scanned(&r->builder, p, (size_t) (q - p), &num));
+			BUILD(r, builder_append_number_scanned(&r->builder, (size_t) (q - p), p, &num));
 			after_value(r);
 			p = q;
 			/* the usual next thing in an array of numbers: ',' */
@@ -3373,7 +3373,7 @@ value_start(ProtobufCJsonParser *r, const char *d, const char **pp, const char *
 		break;
 	}
 	case '+':			/* not JSON: for the builder to say what is wrong */
-		BUILD(r, builder_append_number(&r->builder, p, 1, true, true));
+		BUILD(r, builder_append_number(&r->builder, 1, p, true, true));
 		return token_error(r, PROTOBUF_C_JSON_ERROR_SYNTAX, "not a JSON value");
 	case 't':
 		if (end - p >= 4 && memcmp(p, "true", 4) == 0) {	/* all here */
@@ -3460,7 +3460,7 @@ close_container(ProtobufCJsonParser *r, const char *d, const char *p)
 #define NEXT_IF_AFTER_VALUE() do { if (r->state == ST_AFTER_VALUE) NEXT(state_after_value); } while (0)
 
 protobuf_c_boolean
-protobuf_c_json_parser_feed(ProtobufCJsonParser *r, const void *data, size_t len)
+protobuf_c_json_parser_feed(ProtobufCJsonParser *r, size_t len, const void *data)
 {
 	const char *d = data, *p = d, *end = d + len;
 
@@ -3520,10 +3520,10 @@ protobuf_c_json_parser_feed(ProtobufCJsonParser *r, const void *data, size_t len
 			if (NON_ASCII(high))
 				r->str_nonascii = true;
 			if (r->str_key)
-				BUILD(r, builder_append_field_name(&r->builder, s, (size_t) (p - s),
+				BUILD(r, builder_append_field_name(&r->builder, (size_t) (p - s), s,
 								   !r->str_started, closed, r->str_escaped));
 			else
-				BUILD(r, builder_append_string(&r->builder, s, (size_t) (p - s),
+				BUILD(r, builder_append_string(&r->builder, (size_t) (p - s), s,
 							       !r->str_started, closed,
 							       (r->str_escaped ? BSTR_ESCAPED : 0) |
 							       (r->str_nonascii ? 0 : BSTR_ASCII)));
@@ -3640,7 +3640,7 @@ protobuf_c_json_parser_feed(ProtobufCJsonParser *r, const void *data, size_t len
 			ended = true;
 		num_out:
 			r->num_state = (uint8_t) ns;
-			BUILD(r, builder_append_number(&r->builder, s, (size_t) (p - s),
+			BUILD(r, builder_append_number(&r->builder, (size_t) (p - s), s,
 						       !r->num_started, ended));
 			r->num_started = true;
 			if (ended) {
@@ -3788,7 +3788,7 @@ protobuf_c_json_parser_feed(ProtobufCJsonParser *r, const void *data, size_t len
 
 				q = scan_plain(q, end, NULL);
 				if (q < end && *q == '"') {
-					BUILD(r, builder_append_field_name(&r->builder, p + 1, (size_t) (q - p - 1),
+					BUILD(r, builder_append_field_name(&r->builder, (size_t) (q - p - 1), p + 1,
 									   true, true, false));
 					if (OFF(r, d, q) - r->v_off > r->max_value) {
 						token_start(r, OFF(r, d, q));
@@ -4060,9 +4060,9 @@ doc_string(Doc *D, const char *tok, bool key)
 		}
 	}
 	if (key)
-		DBUILD(D, tok, builder_append_field_name(&D->r->builder, s, (size_t) (p - s), true, true, escaped));
+		DBUILD(D, tok, builder_append_field_name(&D->r->builder, (size_t) (p - s), s, true, true, escaped));
 	else
-		DBUILD(D, tok, builder_append_string(&D->r->builder, s, (size_t) (p - s), true, true,
+		DBUILD(D, tok, builder_append_string(&D->r->builder, (size_t) (p - s), s, true, true,
 						      (escaped ? BSTR_ESCAPED : 0) | (NON_ASCII(high) ? 0 : BSTR_ASCII)));
 	return p + 1;
 }
@@ -4193,7 +4193,7 @@ doc_value(Doc *D, const char *p)
 			return doc_error(D, PROTOBUF_C_JSON_ERROR_SYNTAX, q, "a digit is expected");
 		if (rc == 0)
 			return doc_incomplete(D);
-		DBUILD(D, p, builder_append_number_scanned(b, p, (size_t) (q - p), &num));
+		DBUILD(D, p, builder_append_number_scanned(b, (size_t) (q - p), p, &num));
 		return q;
 	}
 	case 't':
@@ -4238,7 +4238,7 @@ bad_literal:
 }
 
 const ProtobufCMessage *
-protobuf_c_json_parser_feed_document(ProtobufCJsonParser *r, const char *data, size_t len,
+protobuf_c_json_parser_feed_document(ProtobufCJsonParser *r, size_t len, const char *data,
 				     const char **end_out)
 {
 	Doc D;
@@ -4409,10 +4409,10 @@ protobuf_c_json_parser_free(ProtobufCJsonParser *r)
 	a = r->alloc;
 	builder_clear(&r->builder);
 	if (r->secure && r->stack != NULL)
-		wipe(r->stack, r->max_depth / 8 + 1);
+		wipe(r->max_depth / 8 + 1, r->stack);
 	a->free(a->allocator_data, r->stack);
 	if (r->secure)
-		wipe(r, sizeof *r);
+		wipe(sizeof *r, r);
 	a->free(a->allocator_data, r);
 }
 

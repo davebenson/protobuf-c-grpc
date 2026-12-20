@@ -46,7 +46,7 @@ typedef struct ProtobufCGrpcLogOptions {
 	 *  yours. */
 	FILE *file;
 	/** Optional: gets each line, with its newline, instead of the file. */
-	void (*write)(void *data, const char *line, size_t len);
+	void (*write)(void *data, size_t len, const char *line);
 	void *data;
 	ProtobufCGrpcLogFormat format;
 	/** The lowest level that is written (INFO in the INIT macro; DEBUG, which is
@@ -75,7 +75,7 @@ void protobuf_c_grpc_log_observer_free(ProtobufCGrpcObserver *observer);
  * as snprintf() does. For your own observers that want the same format.
  */
 size_t protobuf_c_grpc_event_format(const ProtobufCGrpcEvent *event,
-				    ProtobufCGrpcLogFormat format, char *buf, size_t size);
+				    ProtobufCGrpcLogFormat format, size_t size, char *buf);
 
 #ifdef __cplusplus
 }

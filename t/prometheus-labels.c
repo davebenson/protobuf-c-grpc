@@ -39,7 +39,7 @@ static int n_points, n_points_with_env;
 static void v_begin(void *d, const char *n, const char *u, const char *h, int hist) { (void) d; (void) n; (void) u; (void) h; (void) hist; }
 
 static void
-note_labels(const ProtobufCGrpcMetricLabel *l, size_t n)
+note_labels(size_t n, const ProtobufCGrpcMetricLabel *l)
 {
 	size_t i;
 	int env = 0;
@@ -52,18 +52,18 @@ note_labels(const ProtobufCGrpcMetricLabel *l, size_t n)
 }
 
 static void
-v_counter(void *d, const ProtobufCGrpcMetricLabel *l, size_t n, uint64_t v)
+v_counter(void *d, size_t n, const ProtobufCGrpcMetricLabel *l, uint64_t v)
 {
 	(void) d; (void) v;
-	note_labels(l, n);
+	note_labels(n, l);
 }
 
 static void
-v_histogram(void *d, const ProtobufCGrpcMetricLabel *l, size_t n, const double *b, size_t nb,
+v_histogram(void *d, size_t n, const ProtobufCGrpcMetricLabel *l, size_t nb, const double *b,
 	    const uint64_t *c, uint64_t count, double sum)
 {
 	(void) d; (void) b; (void) nb; (void) c; (void) count; (void) sum;
-	note_labels(l, n);
+	note_labels(n, l);
 }
 
 #define HAS(text, what) do { \

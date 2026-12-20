@@ -77,7 +77,7 @@ typedef struct ProtobufCGrpcAuthCallInfo {
  */
 typedef void (*ProtobufCGrpcCredentialsDone)(
 	void *done_data, ProtobufCErrorCode status, const char *message,
-	const ProtobufCGrpcHeader *headers, size_t n_headers);
+	size_t n_headers, const ProtobufCGrpcHeader *headers);
 
 typedef struct ProtobufCGrpcCallCredentials ProtobufCGrpcCallCredentials;
 struct ProtobufCGrpcCallCredentials {
@@ -127,8 +127,8 @@ struct ProtobufCGrpcServerAuth {
 	 * NULL (with n_header_names 0) means just "authorization". Read when
 	 * the server is created.
 	 */
-	const char *const *header_names;
 	size_t n_header_names;
+	const char *const *header_names;
 	/**
 	 * Decide whether a call may proceed, once its request headers are in
 	 * and its method is known (unknown methods are answered
@@ -144,7 +144,7 @@ struct ProtobufCGrpcServerAuth {
 	 */
 	void (*check)(ProtobufCGrpcServerAuth *self,
 		      const ProtobufCGrpcAuthCallInfo *info,
-		      const ProtobufCGrpcHeader *headers, size_t n_headers,
+		      size_t n_headers, const ProtobufCGrpcHeader *headers,
 		      ProtobufCGrpcAuthDone done, void *done_data);
 	/** Optional; see ProtobufCGrpcCallCredentials::destroy. */
 	void (*destroy)(ProtobufCGrpcServerAuth *self);
@@ -316,8 +316,8 @@ typedef struct ProtobufCGrpcBasicAuthOptions {
 	/** sizeof(ProtobufCGrpcBasicAuthOptions). */
 	size_t struct_size;
 	/** The users, copied; at most one entry per user name. */
-	const ProtobufCGrpcBasicAuthUser *users;
 	size_t n_users;
+	const ProtobufCGrpcBasicAuthUser *users;
 	/** Required: the password checker. The authenticator takes
 	 *  ownership of it (it calls `destroy` when it is destroyed itself),
 	 *  unless the constructor fails, which leaves the checker alone. */

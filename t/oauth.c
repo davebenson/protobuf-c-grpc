@@ -46,7 +46,7 @@ fake_post(ProtobufCGrpcTokenTransport *self, const ProtobufCGrpcTokenRequest *r,
 		 r->n_headers > 0 ? r->headers[0].name : "",
 		 r->n_headers > 0 ? r->headers[0].value : "");
 	if (f->auto_body != NULL) {
-		done(data, f->auto_status, f->auto_body, strlen(f->auto_body));
+		done(data, f->auto_status, strlen(f->auto_body), f->auto_body);
 		return;
 	}
 	test_assert(f->pending_fn == NULL);
@@ -68,7 +68,7 @@ fake_answer(Fake *f, int status, const char *body)
 
 	test_assert(fn != NULL);
 	f->pending_fn = NULL;
-	fn(data, status, body, strlen(body));
+	fn(data, status, strlen(body), body);
 }
 
 static Fake *
@@ -92,7 +92,7 @@ typedef struct {
 
 static void
 got_done(void *data, ProtobufCErrorCode status, const char *message,
-	 const ProtobufCGrpcHeader *h, size_t n)
+	 size_t n, const ProtobufCGrpcHeader *h)
 {
 	Got *g = data;
 

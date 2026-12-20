@@ -118,7 +118,7 @@ static atomic_int n_headers_seen;
 
 static void
 check_seq(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
-	  const ProtobufCGrpcHeader *headers, size_t n_headers,
+	  size_t n_headers, const ProtobufCGrpcHeader *headers,
 	  ProtobufCGrpcAuthDone done, void *done_data)
 {
 	size_t i;
@@ -134,7 +134,7 @@ check_seq(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
 }
 
 static const char *const seq_names[] = { "x-seq" };
-static ProtobufCGrpcServerAuth seq_auth = { seq_names, 1, check_seq, NULL, NULL };
+static ProtobufCGrpcServerAuth seq_auth = { 1, seq_names, check_seq, NULL, NULL };
 
 static pthread_t main_thread;
 static TestLoop *loop;

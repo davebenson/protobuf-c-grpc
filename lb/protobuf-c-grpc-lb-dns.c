@@ -29,8 +29,8 @@ typedef struct Req {
 	char *host;
 	unsigned port;
 	int gai_error;			/* 0, or the getaddrinfo() error */
-	char **ips;			/* numeric, in the order given, without repeats */
 	size_t n_ips;
+	char **ips;			/* numeric, in the order given, without repeats */
 } Req;
 
 struct Dns {
@@ -154,7 +154,7 @@ apply(Dns *d, Req *r)
 					a[i].port = d->port;
 					a[i].server_name = d->host_is_ip ? NULL : d->host;
 				}
-				protobuf_c_grpc_lb_watcher_update(d->watcher, a, r->n_ips);
+				protobuf_c_grpc_lb_watcher_update(d->watcher, r->n_ips, a);
 				free(a);
 			}
 			d->retry_ms = 0;

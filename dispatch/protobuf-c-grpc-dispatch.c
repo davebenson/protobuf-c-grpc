@@ -262,7 +262,7 @@ disp_stream_start(ProtobufCGrpcIoSystem *io, void *stream,
 
 static int
 disp_stream_write(ProtobufCGrpcIoSystem *io, void *stream,
-		  const uint8_t *data, size_t len)
+		  size_t len, const uint8_t *data)
 {
 	Stream *s = stream;
 	(void) io;
@@ -364,7 +364,7 @@ stream_dispatch(Stream *s, unsigned events)
 		ssize_t n = read(s->e.fd, s->rbuf, sizeof s->rbuf);
 
 		if (n > 0) {
-			s->handler.received(s->handler.data, s->rbuf, (size_t) n);
+			s->handler.received(s->handler.data, (size_t) n, s->rbuf);
 		} else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK &&
 				      errno != EINTR)) {
 			int err = n == 0 ? 0 : errno;
@@ -800,10 +800,10 @@ disp_destroy(ProtobufCGrpcIoSystem *io)
 
 static void
 dispatch_describe_error(ProtobufCGrpcIoSystem *io, int error,
-		  ProtobufCGrpcIoFailure *out, char *buf, size_t size)
+		  ProtobufCGrpcIoFailure *out, size_t size, char *buf)
 {
 	(void) io;
-	protobuf_c_grpc_io_describe_posix_error("dispatch", error, out, buf, size);
+	protobuf_c_grpc_io_describe_posix_error("dispatch", error, out, size, buf);
 }
 
 ProtobufCGrpcIoSystem *

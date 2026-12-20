@@ -89,14 +89,14 @@ pump(Pair *p)
 		ssize_t n;
 
 		round = 0;
-		n = protobuf_c_grpc_conn_write(p->c, buf, sizeof buf);
+		n = protobuf_c_grpc_conn_write(p->c, sizeof buf, buf);
 		if (n > 0) {
-			protobuf_c_grpc_conn_read(p->s, buf, (size_t) n);
+			protobuf_c_grpc_conn_read(p->s, (size_t) n, buf);
 			round += (size_t) n;
 		}
-		n = protobuf_c_grpc_conn_write(p->s, buf, sizeof buf);
+		n = protobuf_c_grpc_conn_write(p->s, sizeof buf, buf);
 		if (n > 0) {
-			protobuf_c_grpc_conn_read(p->c, buf, (size_t) n);
+			protobuf_c_grpc_conn_read(p->c, (size_t) n, buf);
 			round += (size_t) n;
 		}
 		moved += round;

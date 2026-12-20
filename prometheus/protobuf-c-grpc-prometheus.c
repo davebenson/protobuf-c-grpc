@@ -86,18 +86,18 @@ enum { ROLE_SERVER = 0, ROLE_CLIENT = 1 };
 
 struct ProtobufCGrpcPrometheus {
 	pthread_mutex_t mu;		/* the lists of services */
-	double *bounds;
 	size_t n_bounds;
-	double *size_bounds;
+	double *bounds;
 	size_t n_size_bounds;
+	double *size_bounds;
 	unsigned styles;
 	uint64_t start_unix_ns;		/* of the registry */
-	double *otel_lat, *otel_size;
 	size_t n_otel_lat, n_otel_size;
+	double *otel_lat, *otel_size;
 	/* the constant labels: copies, and as text for the text format (`,k="v",k2="v2"`, or "") */
 	char *const_names[MAX_CONST_LABELS], *const_values[MAX_CONST_LABELS];
-	ProtobufCGrpcMetricLabel consts[MAX_CONST_LABELS];
 	size_t n_consts;
+	ProtobufCGrpcMetricLabel consts[MAX_CONST_LABELS];
 	char *const_text;
 	Role role[2];
 };
@@ -182,7 +182,7 @@ entry_find_or_add(ProtobufCGrpcPrometheus *p, Role *role,
 
 /* A copy of bounds that ascend, or NULL */
 static double *
-copy_bounds(const double *b, size_t n)
+copy_bounds(size_t n, const double *b)
 {
 	double *copy;
 	size_t i;
@@ -381,8 +381,8 @@ protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 		sb = options->size_buckets;
 		sn = options->n_size_buckets;
 	}
-	p->bounds = copy_bounds(b, n);
-	p->size_bounds = copy_bounds(sb, sn);
+	p->bounds = copy_bounds(n, b);
+	p->size_bounds = copy_bounds(sn, sb);
 	p->styles = options != NULL && options->styles != 0 ? options->styles
 		: PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GO_GRPC;
 	{
@@ -399,8 +399,8 @@ protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 			os = options->otel_size_buckets;
 			osn = options->n_otel_size_buckets;
 		}
-		p->otel_lat = copy_bounds(ol, oln);
-		p->otel_size = copy_bounds(os, osn);
+		p->otel_lat = copy_bounds(oln, ol);
+		p->otel_size = copy_bounds(osn, os);
 		p->n_otel_lat = oln;
 		p->n_otel_size = osn;
 	}
@@ -588,7 +588,7 @@ pu_start(Common *c, const ProtobufCGrpcEvent *ev)
 }
 
 static size_t
-bucket_of(const double *bounds, size_t n, double v)
+bucket_of(size_t n, const double *bounds, double v)
 {
 	size_t i;
 
@@ -609,15 +609,15 @@ otel_observe(ProtobufCGrpcPrometheus *p, CallState *cs, ProtobufCErrorCode statu
 
 	if (s == NULL)
 		return;
-	atomic_fetch_add_explicit(&s->lat[bucket_of(p->otel_lat, p->n_otel_lat,
+	atomic_fetch_add_explicit(&s->lat[bucket_of(p->n_otel_lat, p->otel_lat,
 						    (double) ns / 1e9)], 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&s->lat_count, 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&s->lat_sum_ns, ns, memory_order_relaxed);
-	atomic_fetch_add_explicit(&s->sent[bucket_of(p->otel_size, p->n_otel_size,
+	atomic_fetch_add_explicit(&s->sent[bucket_of(p->n_otel_size, p->otel_size,
 						     (double) cs->sent)], 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&s->sent_count, 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&s->sent_sum, cs->sent, memory_order_relaxed);
-	atomic_fetch_add_explicit(&s->rcvd[bucket_of(p->otel_size, p->n_otel_size,
+	atomic_fetch_add_explicit(&s->rcvd[bucket_of(p->n_otel_size, p->otel_size,
 						     (double) cs->rcvd)], 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&s->rcvd_count, 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&s->rcvd_sum, cs->rcvd, memory_order_relaxed);
@@ -626,7 +626,7 @@ otel_observe(ProtobufCGrpcPrometheus *p, CallState *cs, ProtobufCErrorCode statu
 static void
 observe_size(Common *c, Method *m, int dir, size_t bytes, size_t wire)
 {
-	size_t i = bucket_of(c->prom->size_bounds, c->prom->n_size_bounds, (double) bytes);
+	size_t i = bucket_of(c->prom->n_size_bounds, c->prom->size_bounds, (double) bytes);
 
 	atomic_fetch_add_explicit(&m->size_buckets[dir][i], 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&m->size_count[dir], 1, memory_order_relaxed);
@@ -645,7 +645,7 @@ pu_end(Common *c, const ProtobufCGrpcEvent *ev, void *cookie, Method *m)
 
 	atomic_fetch_add_explicit(&m->codes[code], 1, memory_order_relaxed);
 	inner_event(c, ev, m);
-	i = bucket_of(p->bounds, p->n_bounds, (double) ev->duration_ns / 1e9);
+	i = bucket_of(p->n_bounds, p->bounds, (double) ev->duration_ns / 1e9);
 	atomic_fetch_add_explicit(&m->buckets[i], 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&m->count, 1, memory_order_relaxed);
 	atomic_fetch_add_explicit(&m->sum_ns, ev->duration_ns, memory_order_relaxed);
@@ -846,14 +846,14 @@ protobuf_c_grpc_prometheus_observer_new_client(ProtobufCGrpcPrometheus *p)
 /* ---- the text format ---- */
 
 typedef struct {
-	char *p;
 	size_t n, cap;
+	char *p;
 	int oom;
 	const char *consts;		/* the constant labels, as `,k="v"...`, or "" */
 } Buf;
 
 static void
-buf_put(Buf *b, const char *s, size_t n)
+buf_put(Buf *b, size_t n, const char *s)
 {
 	if (b->oom)
 		return;
@@ -876,7 +876,7 @@ buf_put(Buf *b, const char *s, size_t n)
 static void
 buf_str(Buf *b, const char *s)
 {
-	buf_put(b, s, strlen(s));
+	buf_put(b, strlen(s), s);
 }
 
 static void
@@ -891,10 +891,10 @@ buf_printf(Buf *b, const char *fmt, ...)
 	n = vsnprintf(tmp, sizeof tmp, fmt, ap);
 	va_end(ap);
 	if (n >= 0 && (size_t) n < sizeof tmp) {
-		buf_put(b, tmp, (size_t) n);
+		buf_put(b, (size_t) n, tmp);
 	} else if (n >= 0 && (big = malloc((size_t) n + 1)) != NULL) {
 		vsnprintf(big, (size_t) n + 1, fmt, ap2);
-		buf_put(b, big, (size_t) n);
+		buf_put(b, (size_t) n, big);
 		free(big);
 	} else {
 		b->oom = 1;
@@ -914,7 +914,7 @@ buf_label_value(Buf *b, const char *s)
 		else if (*s == '\n')
 			buf_str(b, "\\n");
 		else
-			buf_put(b, s, 1);
+			buf_put(b, 1, s);
 	}
 }
 
@@ -951,7 +951,7 @@ plain_sample(Buf *b, const char *name, uint64_t value)
 /* Text that reads back as `v` (printf's %g stops at six digits: it would make
  * 1048576 into 1.04858e+06; and with the fewest digits 10 would be 1e+01). */
 static void
-fmt_double(char *out, size_t size, double v)
+fmt_double(size_t size, char *out, double v)
 {
 	int prec;
 
@@ -976,7 +976,7 @@ family(Buf *b, const char *name, const char *type, const char *help)
 
 /* the samples of one method of a histogram: cumulative buckets, +Inf, sum, count */
 static void
-emit_histogram(Buf *b, const char *name, const double *bounds, size_t n_bounds,
+emit_histogram(Buf *b, const char *name, size_t n_bounds, const double *bounds,
 	       const Counter *buckets, uint64_t count, double sum,
 	       const ProtobufCSvcDescriptor *svc, const Method *m)
 {
@@ -989,7 +989,7 @@ emit_histogram(Buf *b, const char *name, const double *bounds, size_t n_bounds,
 		if (k < n_bounds) {
 			char le[40];
 
-			fmt_double(le, sizeof le, bounds[k]);
+			fmt_double(sizeof le, le, bounds[k]);
 			buf_printf(b, ",le=\"%s\"} %llu\n", le, (unsigned long long) cum);
 		} else
 			buf_printf(b, ",le=\"+Inf\"} %llu\n", (unsigned long long) cum);
@@ -1096,7 +1096,7 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 					labels[n_labels++].value = e->target;
 				}
 				if (f == O_STARTED) {
-					v->counter(v->data, labels, n_labels, load(&om->started));
+					v->counter(v->data, n_labels, labels, load(&om->started));
 					continue;
 				}
 				for (code = 0; code < N_CODES; code++) {
@@ -1127,7 +1127,7 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 					}
 					for (kk = 0; kk <= nb; kk++)
 						counts[kk] = load(&buckets[kk]);
-					v->histogram(v->data, labels, n_labels + 1, bounds, nb, counts,
+					v->histogram(v->data, n_labels + 1, labels, nb, bounds, counts,
 						     count, sum);
 				}
 			}
@@ -1195,7 +1195,7 @@ sink_begin(void *data, const char *name, const char *unit, const char *help, int
 
 /* NAME SUFFIX{label="value",...  (not closed) */
 static void
-sink_head(TextSink *s, const char *suffix, const ProtobufCGrpcMetricLabel *labels, size_t n)
+sink_head(TextSink *s, const char *suffix, size_t n, const ProtobufCGrpcMetricLabel *labels)
 {
 	size_t i;
 
@@ -1206,7 +1206,7 @@ sink_head(TextSink *s, const char *suffix, const ProtobufCGrpcMetricLabel *label
 
 		buf_str(s->b, i == 0 ? "{" : ",");
 		for (c = labels[i].name; *c != 0; c++)
-			buf_put(s->b, *c == '.' ? "_" : c, 1);
+			buf_put(s->b, 1, *c == '.' ? "_" : c);
 		buf_str(s->b, "=\"");
 		buf_label_value(s->b, labels[i].value);
 		buf_str(s->b, "\"");
@@ -1214,17 +1214,17 @@ sink_head(TextSink *s, const char *suffix, const ProtobufCGrpcMetricLabel *label
 }
 
 static void
-sink_counter(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n, uint64_t value)
+sink_counter(void *data, size_t n, const ProtobufCGrpcMetricLabel *labels, uint64_t value)
 {
 	TextSink *s = data;
 
-	sink_head(s, "", labels, n);
+	sink_head(s, "", n, labels);
 	buf_printf(s->b, "} %llu\n", (unsigned long long) value);
 }
 
 static void
-sink_histogram(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n,
-	       const double *bounds, size_t n_bounds, const uint64_t *counts,
+sink_histogram(void *data, size_t n, const ProtobufCGrpcMetricLabel *labels,
+	       size_t n_bounds, const double *bounds, const uint64_t *counts,
 	       uint64_t count, double sum)
 {
 	TextSink *s = data;
@@ -1233,19 +1233,19 @@ sink_histogram(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n,
 
 	for (k = 0; k <= n_bounds; k++) {
 		cum += counts[k];
-		sink_head(s, "_bucket", labels, n);
+		sink_head(s, "_bucket", n, labels);
 		if (k < n_bounds) {
 			char le[40];
 
-			fmt_double(le, sizeof le, bounds[k]);
+			fmt_double(sizeof le, le, bounds[k]);
 			buf_printf(s->b, ",le=\"%s\"} %llu\n", le, (unsigned long long) cum);
 		} else {
 			buf_printf(s->b, ",le=\"+Inf\"} %llu\n", (unsigned long long) cum);
 		}
 	}
-	sink_head(s, "_sum", labels, n);
+	sink_head(s, "_sum", n, labels);
 	buf_printf(s->b, "} %.9g\n", sum);
-	sink_head(s, "_count", labels, n);
+	sink_head(s, "_count", n, labels);
 	buf_printf(s->b, "} %llu\n", (unsigned long long) count);
 }
 
@@ -1335,7 +1335,7 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 					}
 					break;
 				case F_SECONDS:
-					emit_histogram(b, name, p->bounds, p->n_bounds, m->buckets,
+					emit_histogram(b, name, p->n_bounds, p->bounds, m->buckets,
 						       load(&m->count), (double) load(&m->sum_ns) / 1e9,
 						       e->svc, m);
 					break;
@@ -1343,7 +1343,7 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 				case F_SENT_BYTES: {
 					int dir = f == F_SENT_BYTES;
 
-					emit_histogram(b, name, p->size_bounds, p->n_size_bounds,
+					emit_histogram(b, name, p->n_size_bounds, p->size_bounds,
 						       m->size_buckets[dir], load(&m->size_count[dir]),
 						       (double) load(&m->size_sum[dir]), e->svc, m);
 					break;
@@ -1442,8 +1442,8 @@ struct HConn {
 	ProtobufCGrpcPrometheusEndpoint *ep;
 	ProtobufCGrpcIoSystem *io;
 	void *stream, *timer;
-	char buf[REQUEST_MAX];
 	size_t n;
+	char buf[REQUEST_MAX];
 	bool answered, closing;
 	HConn *prev, *next;
 };
@@ -1466,7 +1466,7 @@ hconn_idle(void *data)
 
 static void
 hconn_answer(HConn *h, const char *status, const char *extra, const char *ctype,
-	     const char *body, size_t body_len, bool with_body)
+	     size_t body_len, const char *body, bool with_body)
 {
 	char head[512];
 	int n = snprintf(head, sizeof head,
@@ -1479,9 +1479,9 @@ hconn_answer(HConn *h, const char *status, const char *extra, const char *ctype,
 		return;
 	}
 	h->answered = true;
-	if (h->io->stream_write(h->io, h->stream, (const uint8_t *) head, (size_t) n) != 0 ||
+	if (h->io->stream_write(h->io, h->stream, (size_t) n, (const uint8_t *) head) != 0 ||
 	    (with_body && body_len > 0 &&
-	     h->io->stream_write(h->io, h->stream, (const uint8_t *) body, body_len) != 0)) {
+	     h->io->stream_write(h->io, h->stream, body_len, (const uint8_t *) body) != 0)) {
 		hconn_close(h);
 		return;
 	}
@@ -1490,7 +1490,7 @@ hconn_answer(HConn *h, const char *status, const char *extra, const char *ctype,
 }
 
 static void
-hconn_request(HConn *h, size_t head_len)
+hconn_request(size_t head_len, HConn *h)
 {
 	char *line_end = memchr(h->buf, '\r', head_len);
 	char method[16], target[1024];
@@ -1498,19 +1498,19 @@ hconn_request(HConn *h, size_t head_len)
 
 	h->buf[head_len > 0 ? head_len - 1 : 0] = 0;
 	if (line_end == NULL || sscanf(h->buf, "%15s %1023s", method, target) != 2) {
-		hconn_answer(h, "400 Bad Request", "", "text/plain", "bad request\n", 12, true);
+		hconn_answer(h, "400 Bad Request", "", "text/plain", 12, "bad request\n", true);
 		return;
 	}
 	q = strchr(target, '?');
 	if (q != NULL)
 		*q = 0;
 	if (strcmp(target, h->ep->path) != 0) {
-		hconn_answer(h, "404 Not Found", "", "text/plain", "not found\n", 10, true);
+		hconn_answer(h, "404 Not Found", "", "text/plain", 10, "not found\n", true);
 		return;
 	}
 	if (strcmp(method, "GET") != 0 && strcmp(method, "HEAD") != 0) {
 		hconn_answer(h, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "text/plain",
-			     "method not allowed\n", 19, true);
+			     19, "method not allowed\n", true);
 		return;
 	}
 	{
@@ -1518,17 +1518,17 @@ hconn_request(HConn *h, size_t head_len)
 
 		if (text == NULL) {
 			hconn_answer(h, "500 Internal Server Error", "", "text/plain",
-				     "out of memory\n", 14, true);
+				     14, "out of memory\n", true);
 			return;
 		}
 		hconn_answer(h, "200 OK", "", "text/plain; version=0.0.4; charset=utf-8",
-			     text, strlen(text), strcmp(method, "HEAD") != 0);
+			     strlen(text), text, strcmp(method, "HEAD") != 0);
 		free(text);
 	}
 }
 
 static void
-hconn_received(void *data, const uint8_t *bytes, size_t len)
+hconn_received(void *data, size_t len, const uint8_t *bytes)
 {
 	HConn *h = data;
 	size_t i;
@@ -1541,12 +1541,12 @@ hconn_received(void *data, const uint8_t *bytes, size_t len)
 	h->n += len;
 	for (i = 3; i < h->n; i++)
 		if (memcmp(h->buf + i - 3, "\r\n\r\n", 4) == 0) {
-			hconn_request(h, i + 1);
+			hconn_request(i + 1, h);
 			return;
 		}
 	if (h->n >= REQUEST_MAX)
 		hconn_answer(h, "431 Request Header Fields Too Large", "", "text/plain",
-			     "too large\n", 10, true);
+			     10, "too large\n", true);
 }
 
 static void

@@ -9,12 +9,12 @@
 #include <sys/stat.h>
 
 typedef struct {
-	uint8_t *p;
 	size_t n, cap;
+	uint8_t *p;
 } Rec;
 
 static void
-rec_add(Rec *r, const uint8_t *d, size_t n)
+rec_add(Rec *r, size_t n, const uint8_t *d)
 {
 	if (r->n + n > r->cap) {
 		r->cap = (r->n + n) * 2;
@@ -59,15 +59,15 @@ talk(ProtobufCGrpcConn *cc, ProtobufCGrpcConn *sc, Rec *to_server, Rec *to_clien
 		ssize_t n;
 
 		moved = 0;
-		while ((n = protobuf_c_grpc_conn_write(cc, buf, sizeof buf)) > 0) {
-			rec_add(to_server, buf, (size_t) n);
-			if (protobuf_c_grpc_conn_read(sc, buf, (size_t) n) < 0)
+		while ((n = protobuf_c_grpc_conn_write(cc, sizeof buf, buf)) > 0) {
+			rec_add(to_server, (size_t) n, buf);
+			if (protobuf_c_grpc_conn_read(sc, (size_t) n, buf) < 0)
 				abort();
 			moved = 1;
 		}
-		while ((n = protobuf_c_grpc_conn_write(sc, buf, sizeof buf)) > 0) {
-			rec_add(to_client, buf, (size_t) n);
-			if (protobuf_c_grpc_conn_read(cc, buf, (size_t) n) < 0)
+		while ((n = protobuf_c_grpc_conn_write(sc, sizeof buf, buf)) > 0) {
+			rec_add(to_client, (size_t) n, buf);
+			if (protobuf_c_grpc_conn_read(cc, (size_t) n, buf) < 0)
 				abort();
 			moved = 1;
 		}

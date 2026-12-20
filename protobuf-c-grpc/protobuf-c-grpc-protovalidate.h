@@ -49,8 +49,8 @@ typedef enum ProtobufCGrpcProtovalidateWhere {
 typedef struct ProtobufCGrpcProtovalidateOptions {
 	size_t struct_size;		/**< sizeof(ProtobufCGrpcProtovalidateOptions) */
 	/** The generated validators to use. The array and the tables are copied. */
-	const ProtobufCValidatorTable *tables;
 	size_t n_tables;
+	const ProtobufCValidatorTable *tables;
 	/** ProtobufCGrpcProtovalidateWhere bits, used as they are (0 checks nothing); the
 	 *  INIT macro sets all four. */
 	unsigned where;

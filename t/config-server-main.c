@@ -383,7 +383,7 @@ test_cannot_start(void)
 	if (pid == 0) {
 		quiet();
 		config_server_main_add_svc_descriptor(&SVC);
-		config_server_main_add_svc_descriptors((const ProtobufCSvcDescriptor *const[]) { &SVC }, 1);
+		config_server_main_add_svc_descriptors(1, (const ProtobufCSvcDescriptor *const[]) { &SVC });
 		if (config_server_main_parse_command_line(1, none) != CONFIG_SERVER_MAIN_CONTINUE)
 			_exit(2);
 		_exit(config_server_main_run());

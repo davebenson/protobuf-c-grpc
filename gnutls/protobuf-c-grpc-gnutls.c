@@ -34,8 +34,8 @@ typedef struct {
 
 /* A byte queue: append at the end, take from the front. */
 typedef struct {
-	uint8_t *p;
 	size_t len, off, cap;
+	uint8_t *p;
 } Buf;
 
 typedef struct {
@@ -57,7 +57,7 @@ typedef struct {
 } GtlsSession;
 
 static int
-buf_append(Buf *b, const void *data, size_t len)
+buf_append(Buf *b, size_t len, const void *data)
 {
 	if (b->off == b->len)
 		b->off = b->len = 0;
@@ -84,7 +84,7 @@ buf_append(Buf *b, const void *data, size_t len)
 }
 
 static size_t
-buf_take(Buf *b, void *dst, size_t len)
+buf_take(Buf *b, size_t len, void *dst)
 {
 	size_t n = b->len - b->off;
 
@@ -102,7 +102,7 @@ gt_push(gnutls_transport_ptr_t ptr, const void *data, size_t len)
 {
 	GtlsSession *s = ptr;
 
-	if (buf_append(&s->out, data, len) != 0) {
+	if (buf_append(&s->out, len, data) != 0) {
 		gnutls_transport_set_errno(s->session, ENOMEM);
 		return -1;
 	}
@@ -118,7 +118,7 @@ gt_pull(gnutls_transport_ptr_t ptr, void *data, size_t len)
 		gnutls_transport_set_errno(s->session, EAGAIN);
 		return -1;
 	}
-	return (ssize_t) buf_take(&s->in, data, len);
+	return (ssize_t) buf_take(&s->in, len, data);
 }
 
 /* Remember why the session failed (before anything else is sent). */
@@ -196,13 +196,13 @@ advance(GtlsSession *s)
 }
 
 static int
-sess_feed(ProtobufCGrpcSecureTransport *t, const uint8_t *data, size_t len)
+sess_feed(ProtobufCGrpcSecureTransport *t, size_t len, const uint8_t *data)
 {
 	GtlsSession *s = (GtlsSession *) t;
 
 	if (s->state < 0)
 		return -1;
-	if (len > 0 && buf_append(&s->in, data, len) != 0) {
+	if (len > 0 && buf_append(&s->in, len, data) != 0) {
 		s->state = -1;
 		return -1;
 	}
@@ -211,7 +211,7 @@ sess_feed(ProtobufCGrpcSecureTransport *t, const uint8_t *data, size_t len)
 }
 
 static ssize_t
-sess_read_plaintext(ProtobufCGrpcSecureTransport *t, uint8_t *buf, size_t len)
+sess_read_plaintext(ProtobufCGrpcSecureTransport *t, size_t len, uint8_t *buf)
 {
 	GtlsSession *s = (GtlsSession *) t;
 
@@ -245,8 +245,8 @@ sess_read_plaintext(ProtobufCGrpcSecureTransport *t, uint8_t *buf, size_t len)
 }
 
 static ssize_t
-sess_write_plaintext(ProtobufCGrpcSecureTransport *t, const uint8_t *data,
-		     size_t len)
+sess_write_plaintext(ProtobufCGrpcSecureTransport *t, size_t len,
+		     const uint8_t *data)
 {
 	GtlsSession *s = (GtlsSession *) t;
 	size_t off = 0;
@@ -270,11 +270,11 @@ sess_write_plaintext(ProtobufCGrpcSecureTransport *t, const uint8_t *data,
 }
 
 static ssize_t
-sess_read_ciphertext(ProtobufCGrpcSecureTransport *t, uint8_t *buf, size_t len)
+sess_read_ciphertext(ProtobufCGrpcSecureTransport *t, size_t len, uint8_t *buf)
 {
 	GtlsSession *s = (GtlsSession *) t;
 
-	return (ssize_t) buf_take(&s->out, buf, len);
+	return (ssize_t) buf_take(&s->out, len, buf);
 }
 
 static int
@@ -299,7 +299,7 @@ sess_alpn(ProtobufCGrpcSecureTransport *t)
 
 /* A copy of `n` bytes as a string, or NULL if empty or with a NUL in it. */
 static char *
-bytes_to_string(const void *d, size_t n)
+bytes_to_string(size_t n, const void *d)
 {
 	char *r;
 
@@ -329,7 +329,7 @@ san_of_type(gnutls_x509_crt_t crt, int type)
 		if (t < 0)
 			continue;	/* too long, say: skip it */
 		if (t == type)
-			return bytes_to_string(buf, size);
+			return bytes_to_string(size, buf);
 	}
 }
 
@@ -354,7 +354,7 @@ cert_identity(gnutls_x509_crt_t crt, int kind)
 
 		if (gnutls_x509_crt_get_dn3(crt, &dn, 0) != 0)
 			return NULL;
-		r = bytes_to_string(dn.data, dn.size);
+		r = bytes_to_string(dn.size, dn.data);
 		gnutls_free(dn.data);
 		return r;
 	}
@@ -368,7 +368,7 @@ cert_identity(gnutls_x509_crt_t crt, int kind)
 
 		if (gnutls_x509_crt_get_dn_by_oid(crt, GNUTLS_OID_X520_COMMON_NAME,
 						  0, 0, buf, &size) == 0)
-			r = bytes_to_string(buf, size);
+			r = bytes_to_string(size, buf);
 	}
 	return r;
 }

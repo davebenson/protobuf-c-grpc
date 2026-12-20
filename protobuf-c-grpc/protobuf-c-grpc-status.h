@@ -17,7 +17,7 @@
  * not parse as its type): only its type name is kept, in `left_out`.
  *
  *     const char *error;
- *     ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(value, len, NULL, &error);
+ *     ProtobufCGrpcStatus *st = protobuf_c_grpc_status_unpack_base64(len, value, NULL, &error);
  *     if (st == NULL)
  *         fprintf(stderr, "bad status details: %s\n", error);
  *     else {
@@ -146,12 +146,12 @@ ProtobufCRegistry *protobuf_c_grpc_status_registry_new(void);
  * is not NULL), if the status is malformed: a truncated or overlong field, a string that is not
  * UTF-8, a group, or more than 1024 details; or if memory is short ("out of memory").
  */
-ProtobufCGrpcStatus *protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len,
+ProtobufCGrpcStatus *protobuf_c_grpc_status_unpack(size_t len, const uint8_t *data,
 						   const ProtobufCRegistry *registry, const char **error);
 
 /** As protobuf_c_grpc_status_unpack(), from the text of a `grpc-status-details-bin` header:
  *  base64 (the standard alphabet; padding may be left out, as senders do). */
-ProtobufCGrpcStatus *protobuf_c_grpc_status_unpack_base64(const char *text, size_t len,
+ProtobufCGrpcStatus *protobuf_c_grpc_status_unpack_base64(size_t len, const char *text,
 							  const ProtobufCRegistry *registry,
 							  const char **error);
 
@@ -165,10 +165,10 @@ char *protobuf_c_grpc_status_pack_base64(const ProtobufCGrpcStatus *status);
 /** The value of a binary (`-bin`) header, as bytes, from base64 text (standard alphabet,
  *  padding optional): malloc'd (at least one byte), its length in `*out_len`; NULL if it
  *  is not base64 or memory is short. */
-uint8_t *protobuf_c_grpc_bin_header_decode(const char *text, size_t len, size_t *out_len);
+uint8_t *protobuf_c_grpc_bin_header_decode(size_t len, const char *text, size_t *out_len);
 
 /** The text of a binary header's value: base64 with no padding, NUL-terminated, to free(). */
-char *protobuf_c_grpc_bin_header_encode(const uint8_t *data, size_t len);
+char *protobuf_c_grpc_bin_header_encode(size_t len, const uint8_t *data);
 
 /**
  * A detail of a ProtobufCError (protobuf_c_error_add_detail()) that is a

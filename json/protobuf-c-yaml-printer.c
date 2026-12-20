@@ -74,7 +74,7 @@ typedef struct {
 /* ---- the text ---- */
 
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -100,7 +100,7 @@ put(Writer *w, char c)
 }
 
 static void
-write_text(Writer *w, const char *s, size_t n)
+write_text(Writer *w, size_t n, const char *s)
 {
 	while (n > 0) {
 		size_t room = sizeof w->buf - w->n, take;
@@ -120,7 +120,7 @@ write_text(Writer *w, const char *s, size_t n)
 static void
 write_str(Writer *w, const char *s)
 {
-	write_text(w, s, strlen(s));
+	write_text(w, strlen(s), s);
 }
 
 /* ---- the layout ---- */
@@ -161,7 +161,7 @@ block_item(Writer *w)
 		indent(w, b->column);
 	b->empty = 0;
 	if (b->is_seq) {
-		write_text(w, "- ", 2);
+		write_text(w, 2, "- ");
 		w->at = AT_DASH;
 	}
 }
@@ -228,7 +228,7 @@ printable(unsigned long c)
 
 /* A word that some parser reads as a boolean or null, in any case. */
 static int
-reserved_word(const char *s, size_t n)
+reserved_word(size_t n, const char *s)
 {
 	static const char *const words[] = {
 		"null", "true", "false", "yes", "no", "on", "off", "y", "n"
@@ -248,7 +248,7 @@ reserved_word(const char *s, size_t n)
  * `/` or a non-ASCII character: that leaves out every indicator of YAML, and
  * everything that could be a number or a date. */
 static int
-is_plain(const char *s, size_t n, int ascii)
+is_plain(size_t n, const char *s, int ascii)
 {
 	size_t i, len;
 	unsigned char first;
@@ -268,7 +268,7 @@ is_plain(const char *s, size_t n, int ascii)
 		    (c == ' ' && i + 1 < n && s[i + 1] == '#'))
 			return 0;
 	}
-	return !reserved_word(s, n);
+	return !reserved_word(n, s);
 }
 
 static void
@@ -283,7 +283,7 @@ write_hex(Writer *o, char letter, unsigned long c, int digits)
 }
 
 static void
-write_double_quoted(Writer *o, const char *s, size_t n, int ascii)
+write_double_quoted(Writer *o, size_t n, const char *s, int ascii)
 {
 	size_t i, len;
 
@@ -292,16 +292,16 @@ write_double_quoted(Writer *o, const char *s, size_t n, int ascii)
 		unsigned long c = decode_utf8(s + i, &len);
 
 		switch (c) {
-		case '"': write_text(o, "\\\"", 2); break;
-		case '\\': write_text(o, "\\\\", 2); break;
-		case '\n': write_text(o, "\\n", 2); break;
-		case '\r': write_text(o, "\\r", 2); break;
-		case '\t': write_text(o, "\\t", 2); break;
-		case '\b': write_text(o, "\\b", 2); break;
-		case '\f': write_text(o, "\\f", 2); break;
+		case '"': write_text(o, 2, "\\\""); break;
+		case '\\': write_text(o, 2, "\\\\"); break;
+		case '\n': write_text(o, 2, "\\n"); break;
+		case '\r': write_text(o, 2, "\\r"); break;
+		case '\t': write_text(o, 2, "\\t"); break;
+		case '\b': write_text(o, 2, "\\b"); break;
+		case '\f': write_text(o, 2, "\\f"); break;
 		default:
 			if (printable(c) && !(c >= 0x80 && ascii))
-				write_text(o, s + i, len);
+				write_text(o, len, s + i);
 			else if (c < 0x100)
 				write_hex(o, 'x', c, 2);
 			else if (c < 0x10000)
@@ -315,23 +315,23 @@ write_double_quoted(Writer *o, const char *s, size_t n, int ascii)
 
 /* A string, which is valid UTF-8, as a scalar. */
 static void
-write_scalar(Writer *w, const char *s, size_t n)
+write_scalar(Writer *w, size_t n, const char *s)
 {
 	int ascii = (w->options.flags & PROTOBUF_C_YAML_PRINT_ASCII) != 0;
 
-	if (is_plain(s, n, ascii))
-		write_text(w, s, n);
+	if (is_plain(n, s, ascii))
+		write_text(w, n, s);
 	else
-		write_double_quoted(w, s, n, ascii);
+		write_double_quoted(w, n, s, ascii);
 }
 
 static int
-write_string(Writer *w, const char *s, size_t n)
+write_string(Writer *w, size_t n, const char *s)
 {
 	if (!protobuf_c_json_validate_utf8(n, s))
 		return 0;
 	value_begin(w);
-	write_scalar(w, s, n);
+	write_scalar(w, n, s);
 	value_end(w);
 	return 1;
 }
@@ -350,7 +350,7 @@ key_end(Writer *w, int long_key)
 
 /* A new member of the innermost block, with a string for its key. */
 static int
-write_key(Writer *w, const char *s, size_t n)
+write_key(Writer *w, size_t n, const char *s)
 {
 	int long_key = n > MAX_SIMPLE_KEY;
 
@@ -358,33 +358,33 @@ write_key(Writer *w, const char *s, size_t n)
 		return 0;
 	block_item(w);
 	if (long_key)
-		write_text(w, "? ", 2);
-	write_scalar(w, s, n);
+		write_text(w, 2, "? ");
+	write_scalar(w, n, s);
 	key_end(w, long_key);
 	return 1;
 }
 
 static void
-write_base64(Writer *w, const uint8_t *p, size_t n)
+write_base64(Writer *w, size_t n, const uint8_t *p)
 {
 	char t[PROTOBUF_C_TEXT_BASE64_SIZE(384)];
 	int quoted = -1;
 
 	value_begin(w);
 	if (n == 0)
-		write_text(w, "\"\"", 2);
+		write_text(w, 2, "\"\"");
 	while (n > 0) {		/* in pieces of a multiple of 3, so only the last pads */
 		size_t take = n < 384 ? n : 384;
-		size_t len = protobuf_c_text_print_base64(t, p, take);
+		size_t len = protobuf_c_text_print_base64(t, take, p);
 
 		/* the first piece tells: how it begins, and whether it is all
 		 * of it and a reserved word */
 		if (quoted < 0) {
-			quoted = !is_plain(t, len, 0);
+			quoted = !is_plain(len, t, 0);
 			if (quoted)
 				put(w, '"');
 		}
-		write_text(w, t, len);
+		write_text(w, len, t);
 		p += take;
 		n -= take;
 	}
@@ -392,7 +392,7 @@ write_base64(Writer *w, const uint8_t *p, size_t n)
 		put(w, '"');
 	value_end(w);
 	if (w->options.flags & PROTOBUF_C_YAML_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 /* ---- numbers ---- */
@@ -403,10 +403,10 @@ write_signed(Writer *w, int64_t v)
 	char t[PROTOBUF_C_TEXT_INT_SIZE];
 
 	value_begin(w);
-	write_text(w, t, protobuf_c_text_print_int64(t, v));
+	write_text(w, protobuf_c_text_print_int64(t, v), t);
 	value_end(w);
 	if (w->options.flags & PROTOBUF_C_YAML_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 static void
@@ -415,10 +415,10 @@ write_unsigned(Writer *w, uint64_t v)
 	char t[PROTOBUF_C_TEXT_INT_SIZE];
 
 	value_begin(w);
-	write_text(w, t, protobuf_c_text_print_uint64(t, v));
+	write_text(w, protobuf_c_text_print_uint64(t, v), t);
 	value_end(w);
 	if (w->options.flags & PROTOBUF_C_YAML_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 static void
@@ -443,15 +443,15 @@ write_floating(Writer *w, double d, int is_float)
 		e = memchr(t, 'e', n);
 	value_begin(w);
 	if (e != NULL) {
-		write_text(w, t, (size_t) (e - t));
-		write_text(w, ".0", 2);
-		write_text(w, e, n - (size_t) (e - t));
+		write_text(w, (size_t) (e - t), t);
+		write_text(w, 2, ".0");
+		write_text(w, n - (size_t) (e - t), e);
 	} else {
-		write_text(w, t, n);
+		write_text(w, n, t);
 	}
 	value_end(w);
 	if (w->options.flags & PROTOBUF_C_YAML_PRINT_SECURE)
-		wipe(t, sizeof t);
+		wipe(sizeof t, t);
 }
 
 /* ---- messages for the walk's own use ---- */
@@ -485,7 +485,7 @@ wipe_free(void *data, void *p)
 	if (p == NULL)
 		return;
 	h = (WipeHeader *) p - 1;
-	wipe(h, sizeof *h + h->size);
+	wipe(sizeof *h + h->size, h);
 	free(h);
 }
 
@@ -519,8 +519,8 @@ write_bd_element(Writer *w, const ProtobufCFieldDescriptor *f, const void *p)
 	int ok;
 
 	if (f->type == PROTOBUF_C_TYPE_STRING)
-		return write_string(w, bd->data != NULL ? (const char *) bd->data : "",
-				    bd->data != NULL ? bd->len : 0);
+		return write_string(w, bd->data != NULL ? bd->len : 0,
+				    bd->data != NULL ? (const char *) bd->data : "");
 	if (f->descriptor == NULL)
 		return 0;
 	m = protobuf_c_message_unpack(f->descriptor, unpack_allocator(w), bd->len,
@@ -581,19 +581,19 @@ write_element(Writer *w, const ProtobufCFieldDescriptor *f, const void *p)
 		    ed != NULL)
 			ev = protobuf_c_enum_descriptor_get_value(ed, v);
 		if (ev != NULL)
-			return write_string(w, ev->name, strlen(ev->name));
+			return write_string(w, strlen(ev->name), ev->name);
 		write_signed(w, v);
 		return 1;
 	}
 	case PROTOBUF_C_TYPE_STRING: {
 		const char *s = *(const char *const *) p;
 
-		return write_string(w, s != NULL ? s : "", s != NULL ? strlen(s) : 0);
+		return write_string(w, s != NULL ? strlen(s) : 0, s != NULL ? s : "");
 	}
 	case PROTOBUF_C_TYPE_BYTES: {
 		const ProtobufCBinaryData *bd = p;
 
-		write_base64(w, bd->data, bd->len);
+		write_base64(w, bd->len, bd->data);
 		return 1;
 	}
 	case PROTOBUF_C_TYPE_MESSAGE: {
@@ -670,12 +670,12 @@ write_map_key(Writer *w, const ProtobufCFieldDescriptor *kf, const void *p)
 		if (is_bd(kf))
 			return 0;
 		s = *(const char *const *) p;
-		return write_key(w, s != NULL ? s : "", s != NULL ? strlen(s) : 0);
+		return write_key(w, s != NULL ? strlen(s) : 0, s != NULL ? s : "");
 	}
 	case PROTOBUF_C_TYPE_BOOL:
 		/* quoted: a string, as in JSON */
-		return *(const protobuf_c_boolean *) p ? write_key(w, "true", 4) :
-							 write_key(w, "false", 5);
+		return *(const protobuf_c_boolean *) p ? write_key(w, 4, "true") :
+							 write_key(w, 5, "false");
 	case PROTOBUF_C_TYPE_FLOAT:
 	case PROTOBUF_C_TYPE_DOUBLE:
 	case PROTOBUF_C_TYPE_BYTES:
@@ -709,7 +709,7 @@ write_map_key(Writer *w, const ProtobufCFieldDescriptor *kf, const void *p)
 		default:
 			n = protobuf_c_text_print_int64(t, *(const int64_t *) p);
 		}
-		write_text(w, t, n);
+		write_text(w, n, t);
 	}
 	key_end(w, 0);
 	return 1;
@@ -807,9 +807,9 @@ write_name(Writer *w, const ProtobufCFieldDescriptor *f)
 	int up = 0, ok;
 
 	if (w->options.flags & PROTOBUF_C_YAML_PRINT_PROTO_NAMES)
-		return write_key(w, n, strlen(n));
+		return write_key(w, strlen(n), n);
 	if (json_field_json_name(f) != NULL)
-		return write_key(w, json_field_json_name(f), strlen(json_field_json_name(f)));
+		return write_key(w, strlen(json_field_json_name(f)), json_field_json_name(f));
 	/* older generated code: lowerCamelCase, as protoc derives it */
 	camel = c = malloc(strlen(n) + 1);
 	if (camel == NULL)
@@ -822,7 +822,7 @@ write_name(Writer *w, const ProtobufCFieldDescriptor *f)
 		*c++ = up && *n >= 'a' && *n <= 'z' ? (char) (*n - 'a' + 'A') : *n;
 		up = 0;
 	}
-	ok = write_key(w, camel, (size_t) (c - camel));
+	ok = write_key(w, (size_t) (c - camel), camel);
 	free(camel);
 	return ok;
 }
@@ -830,8 +830,8 @@ write_name(Writer *w, const ProtobufCFieldDescriptor *f)
 static int
 write_type_url(Writer *w, const char *type_url)
 {
-	return write_key(w, "@type", 5) &&
-	       write_string(w, type_url, strlen(type_url));
+	return write_key(w, 5, "@type") &&
+	       write_string(w, strlen(type_url), type_url);
 }
 
 /* A mapping of the fields of `m`, preceded by "@type" if `type_url`. */
@@ -872,7 +872,7 @@ write_object(Writer *w, const ProtobufCMessage *m, const char *type_url)
 
 /* ".5", ".000001", or nothing; returns its length */
 static int
-format_fraction(char *t, size_t size, int32_t nanos)
+format_fraction(size_t size, char *t, int32_t nanos)
 {
 	if (nanos == 0)
 		return 0;
@@ -921,9 +921,9 @@ write_timestamp(Writer *w, const ProtobufCMessage *m)
 	json_civil_from_days(days, &y, &mo, &da);
 	n = snprintf(t, sizeof t, "%04d-%02u-%02uT%02d:%02d:%02d", (int) y, mo, da,
 		     (int) (secs / 3600), (int) (secs / 60 % 60), (int) (secs % 60));
-	n += format_fraction(t + n, sizeof t - (size_t) n, nanos);
+	n += format_fraction(sizeof t - (size_t) n, t + n, nanos);
 	t[n++] = 'Z';
-	return write_string(w, t, (size_t) n);
+	return write_string(w, (size_t) n, t);
 }
 
 static int
@@ -941,9 +941,9 @@ write_duration(Writer *w, const ProtobufCMessage *m)
 		return 0;
 	n = snprintf(t, sizeof t, "%s%" PRId64, secs < 0 || nanos < 0 ? "-" : "",
 		     secs < 0 ? -secs : secs);
-	n += format_fraction(t + n, sizeof t - (size_t) n, nanos < 0 ? -nanos : nanos);
+	n += format_fraction(sizeof t - (size_t) n, t + n, nanos < 0 ? -nanos : nanos);
 	t[n++] = 's';
-	return write_string(w, t, (size_t) n);
+	return write_string(w, (size_t) n, t);
 }
 
 static int
@@ -984,9 +984,9 @@ write_field_mask(Writer *w, const ProtobufCMessage *m)
 			}
 		}
 	}
-	ok = ok && write_string(w, text, (size_t) (out - text));
+	ok = ok && write_string(w, (size_t) (out - text), text);
 	if (w->options.flags & PROTOBUF_C_YAML_PRINT_SECURE)
-		wipe(text, size);
+		wipe(size, text);
 	free(text);
 	return ok;
 }
@@ -1069,7 +1069,7 @@ write_any(Writer *w, const ProtobufCMessage *m)
 		ok = write_object(w, inner, url);
 	} else {
 		block_begin(w, &block, 0);
-		ok = write_type_url(w, url) && write_key(w, "value", 5) &&
+		ok = write_type_url(w, url) && write_key(w, 5, "value") &&
 		     write_message(w, inner);
 		if (ok)
 			block_end(w);
@@ -1150,6 +1150,6 @@ protobuf_c_yaml_print(const ProtobufCMessage *message, ProtobufCBuffer *buffer,
 	ok = write_message(&w, message);
 	flush(&w);
 	if (w.options.flags & PROTOBUF_C_YAML_PRINT_SECURE)
-		wipe(w.buf, sizeof w.buf);
+		wipe(sizeof w.buf, w.buf);
 	return ok;
 }

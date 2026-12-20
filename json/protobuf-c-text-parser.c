@@ -76,8 +76,8 @@ struct ProtobufCTextParser {
 	ProtobufCTextError error;
 	int finished;
 
-	char *buf;
 	size_t len, cap;
+	char *buf;
 
 	Chunk *cur, *keep;
 	size_t next_chunk;
@@ -100,7 +100,7 @@ sys_free(void *data, void *ptr)
 static ProtobufCAllocator sys_allocator = { sys_alloc, sys_free, NULL };
 
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -112,12 +112,12 @@ wipe(void *p, size_t n)
 }
 
 static void
-rd_free(ProtobufCTextParser *r, void *p, size_t size)
+rd_free(ProtobufCTextParser *r, size_t size, void *p)
 {
 	if (p == NULL)
 		return;
 	if (r->secure)
-		wipe(p, size);
+		wipe(size, p);
 	r->alloc->free(r->alloc->allocator_data, p);
 }
 
@@ -164,11 +164,11 @@ arena_reset(ProtobufCTextParser *r)
 
 		if (c == r->keep) {
 			if (r->secure)
-				wipe((char *) c + CHUNK_HEADER, c->used);
+				wipe(c->used, (char *) c + CHUNK_HEADER);
 			c->used = 0;
 			c->next = NULL;
 		} else {
-			rd_free(r, c, CHUNK_HEADER + c->cap);
+			rd_free(r, CHUNK_HEADER + c->cap, c);
 		}
 		c = next;
 	}
@@ -184,14 +184,14 @@ typedef enum { T_EOF, T_IDENT, T_INT, T_FLOAT, T_STRING, T_SYM } TokKind;
 typedef struct {
 	TokKind kind;
 	size_t off;
-	const char *text;
 	size_t len;
+	const char *text;
 	char sym;
 	uint64_t ival;
 	int base;		/* of an integer: 8, 10 or 16 */
 	double fval;
-	char *sval;		/* a string, decoded, NUL terminated */
 	size_t slen;
+	char *sval;		/* a string, decoded, NUL terminated */
 } Tok;
 
 typedef struct {
@@ -249,7 +249,7 @@ pnew(Parse *P, size_t n)
 
 /* A name from the text, made safe to put in a message. */
 static const char *
-printable(const char *s, size_t n, char out[56])
+printable(size_t n, const char *s, char out[56])
 {
 	size_t i;
 
@@ -358,8 +358,8 @@ put_utf8(char *out, uint32_t cp)
 
 /* The decoded bytes of a string, growing in the arena. */
 typedef struct {
-	char *p;
 	size_t n, cap;
+	char *p;
 } SBuf;
 
 static void
@@ -471,7 +471,7 @@ lex_quoted(Parse *P, SBuf *sb)
 static void
 lex_string(Parse *P, Tok *t)
 {
-	SBuf sb = { NULL, 0, 0 };
+	SBuf sb = { 0, 0, NULL };
 
 	while (peekc(P, 0) == '"' || peekc(P, 0) == '\'') {
 		lex_quoted(P, &sb);
@@ -485,14 +485,14 @@ lex_string(Parse *P, Tok *t)
 }
 
 static double
-text_to_double(const char *t, size_t n)
+text_to_double(size_t n, const char *t)
 {
 	char buf[128];
 	const char *point;
 	size_t i;
 	double d;
 
-	if (protobuf_c_text_parse_double_fast(t, n, &d))
+	if (protobuf_c_text_parse_double_fast(n, t, &d))
 		return d;
 	point = localeconv()->decimal_point;
 	if (n >= sizeof buf)
@@ -551,12 +551,12 @@ lex_number(Parse *P, Tok *t)
 				fail(P, PROTOBUF_C_TEXT_ERROR_SYNTAX, off,
 				     "a number with a fraction or exponent cannot start with 0");
 			t->kind = T_FLOAT;
-			t->fval = text_to_double(start, (size_t) (P->p - start));
+			t->fval = text_to_double((size_t) (P->p - start), start);
 			if (peekc(P, 0) == 'f' || peekc(P, 0) == 'F')
 				P->p++;
 		} else if ((peekc(P, 0) == 'f' || peekc(P, 0) == 'F') && !leading_zero) {
 			t->kind = T_FLOAT;	/* 10f */
-			t->fval = text_to_double(start, (size_t) (P->p - start));
+			t->fval = text_to_double((size_t) (P->p - start), start);
 			P->p++;
 		} else {
 			uint64_t v = 0;
@@ -684,7 +684,7 @@ syntax_error(Parse *P, const Tok *t, const char *expected)
 	if (t->kind == T_STRING)
 		fail(P, PROTOBUF_C_TEXT_ERROR_SYNTAX, t->off, "expected %s, found a string", expected);
 	fail(P, PROTOBUF_C_TEXT_ERROR_SYNTAX, t->off, "expected %s, found \"%s\"", expected,
-	     printable(t->text, t->len, buf));
+	     printable(t->len, t->text, buf));
 }
 
 /* ------------------------------------------------------------------ */
@@ -763,7 +763,7 @@ field_by_id(const ProtobufCMessageDescriptor *d, uint32_t id, ProtobufCType type
 }
 
 static const ProtobufCFieldDescriptor *
-find_field(const ProtobufCMessageDescriptor *d, const char *name, size_t n)
+find_field(const ProtobufCMessageDescriptor *d, size_t n, const char *name)
 {
 	unsigned i;
 
@@ -1054,8 +1054,8 @@ parse_message_value(Parse *P, const ProtobufCMessageDescriptor *d)
 /* ---- maps: the last of equal keys wins ---- */
 
 typedef struct {
-	size_t *slots;		/* index + 1 into the entries, 0: empty */
 	size_t cap;
+	size_t *slots;		/* index + 1 into the entries, 0: empty */
 } MapIndex;
 
 static uint64_t
@@ -1229,7 +1229,7 @@ skip_field_value(Parse *P)
 static char *
 bracket_name(Parse *P, size_t off)
 {
-	SBuf sb = { NULL, 0, 0 };
+	SBuf sb = { 0, 0, NULL };
 
 	for (;;) {
 		int c;
@@ -1363,13 +1363,13 @@ parse_fields(Parse *P, const ProtobufCMessageDescriptor *d, ProtobufCMessage *ms
 		if (t->kind != T_IDENT)
 			syntax_error(P, t, "a field name or the closing bracket");
 		name = advance(P);
-		f = find_field(d, name.text, name.len);
+		f = find_field(d, name.len, name.text);
 		if (f == NULL) {
 			char shown[56];
 
 			if (!(P->r->flags & PROTOBUF_C_TEXT_PARSER_IGNORE_UNKNOWN_FIELDS))
 				fail(P, PROTOBUF_C_TEXT_ERROR_UNKNOWN_FIELD, name.off,
-				     "unknown field \"%s\" in %s", printable(name.text, name.len, shown),
+				     "unknown field \"%s\" in %s", printable(name.len, name.text, shown),
 				     d->name);
 			skip_field_value(P);
 		} else {
@@ -1494,7 +1494,7 @@ reader_error(ProtobufCTextParser *r, ProtobufCTextErrorCode code, const char *ms
 }
 
 protobuf_c_boolean
-protobuf_c_text_parser_feed(ProtobufCTextParser *r, const void *data, size_t len)
+protobuf_c_text_parser_feed(ProtobufCTextParser *r, size_t len, const void *data)
 {
 	if (r->error.code != PROTOBUF_C_TEXT_ERROR_NONE)
 		return 0;
@@ -1519,7 +1519,7 @@ protobuf_c_text_parser_feed(ProtobufCTextParser *r, const void *data, size_t len
 		}
 		if (r->len > 0)
 			memcpy(nb, r->buf, r->len);
-		rd_free(r, r->buf, r->cap);
+		rd_free(r, r->cap, r->buf);
 		r->buf = nb;
 		r->cap = cap;
 	}
@@ -1561,7 +1561,7 @@ protobuf_c_text_parser_finish(ProtobufCTextParser *r)
 	}
 	arena_reset(r);
 	if (r->buf != NULL && r->secure)
-		wipe(r->buf, r->len);
+		wipe(r->len, r->buf);
 	return ok;
 }
 
@@ -1581,15 +1581,15 @@ protobuf_c_text_parser_free(ProtobufCTextParser *r)
 	a = r->alloc;
 	arena_reset(r);
 	if (r->keep != NULL)
-		rd_free(r, r->keep, CHUNK_HEADER + r->keep->cap);
-	rd_free(r, r->buf, r->cap);
+		rd_free(r, CHUNK_HEADER + r->keep->cap, r->keep);
+	rd_free(r, r->cap, r->buf);
 	if (r->secure)
-		wipe(r, sizeof *r);
+		wipe(sizeof *r, r);
 	a->free(a->allocator_data, r);
 }
 
 protobuf_c_boolean
-protobuf_c_text_parse(const ProtobufCTextParserOptions *options, const char *text, size_t len,
+protobuf_c_text_parse(const ProtobufCTextParserOptions *options, size_t len, const char *text,
 		     ProtobufCTextError *error)
 {
 	ProtobufCTextParser *r = protobuf_c_text_parser_new(options);
@@ -1604,7 +1604,7 @@ protobuf_c_text_parse(const ProtobufCTextParserOptions *options, const char *tex
 		}
 		return 0;
 	}
-	ok = protobuf_c_text_parser_feed(r, text, len) && protobuf_c_text_parser_finish(r);
+	ok = protobuf_c_text_parser_feed(r, len, text) && protobuf_c_text_parser_finish(r);
 	if (error != NULL)
 		*error = *protobuf_c_text_parser_error(r);
 	protobuf_c_text_parser_free(r);

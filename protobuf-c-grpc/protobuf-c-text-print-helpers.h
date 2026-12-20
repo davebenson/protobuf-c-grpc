@@ -62,7 +62,7 @@ size_t protobuf_c_text_print_double_simple(char *out, double v);
 size_t protobuf_c_text_print_float_simple(char *out, float v);
 
 /** Standard base64 of `n` bytes at `data`, with `=` padding. */
-size_t protobuf_c_text_print_base64(char *out, const uint8_t *data, size_t n);
+size_t protobuf_c_text_print_base64(char *out, size_t n, const uint8_t *data);
 
 #ifdef __cplusplus
 }

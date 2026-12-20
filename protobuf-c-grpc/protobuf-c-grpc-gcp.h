@@ -53,11 +53,11 @@ typedef struct ProtobufCGrpcGcpKey ProtobufCGrpcGcpKey;
  * quotes the key.
  */
 ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_json(
-	const char *json, size_t len, char *error, size_t error_size);
+	size_t len, const char *json, size_t error_size, char *error);
 
 /** The same, from the file at `path`. */
 ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_file(
-	const char *path, char *error, size_t error_size);
+	const char *path, size_t error_size, char *error);
 
 /**
  * The key that Google's libraries find: the file named by the environment
@@ -65,7 +65,7 @@ ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_file(
  * set or cannot be read.
  */
 ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_environment(
-	char *error, size_t error_size);
+	size_t error_size, char *error);
 
 /** The account's email address, which is its name ("iss" of its JWTs). */
 const char *protobuf_c_grpc_gcp_key_client_email(const ProtobufCGrpcGcpKey *key);

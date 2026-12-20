@@ -155,7 +155,7 @@ protobuf_c_text_decimal_to_double(uint64_t w, int e10, int neg, double *out)
 }
 
 int
-protobuf_c_text_parse_double_fast(const char *s, size_t n, double *out)
+protobuf_c_text_parse_double_fast(size_t n, const char *s, double *out)
 {
 	const char *p = s, *end = s + n;
 	uint64_t w = 0;

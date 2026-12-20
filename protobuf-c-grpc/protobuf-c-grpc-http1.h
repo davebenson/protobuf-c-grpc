@@ -64,12 +64,12 @@ typedef struct ProtobufCGrpcHttp1Request {
 	/** Headers to send besides Host, Connection, User-Agent and
 	 *  Content-Length (which are always set, and must not be given here).
 	 *  A name or value with a control character is refused. */
-	const ProtobufCGrpcHeader *headers;
 	size_t n_headers;
+	const ProtobufCGrpcHeader *headers;
 	/** The body, if any: `body_len` bytes. Sent with a Content-Length,
 	 *  also if empty for a POST or PUT. */
-	const void *body;
 	size_t body_len;
+	const void *body;
 } ProtobufCGrpcHttp1Request;
 
 /**
@@ -80,7 +80,7 @@ typedef struct ProtobufCGrpcHttp1Request {
  * of the problem.
  */
 typedef void (*ProtobufCGrpcHttp1Done)(void *done_data, int http_status,
-					const char *body, size_t body_len);
+					size_t body_len, const char *body);
 
 /**
  * Start a request. Everything the arguments hold is copied. Returns 0, with

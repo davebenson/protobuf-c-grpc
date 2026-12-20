@@ -526,8 +526,8 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 
 		for (k = 0; k < server->n_services; k++)
 			if (server->validators != NULL)
-				protobuf_c_grpc__validators_free(server->validators[k],
-								 server->services[k]->descriptor->n_methods);
+				protobuf_c_grpc__validators_free(server->services[k]->descriptor->n_methods,
+								 server->validators[k]);
 	}
 	{
 		size_t k;
@@ -541,7 +541,7 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 	free(server->reflection);
 	free(server->server_header);
 	if (server->owns_compressors)
-		protobuf_c_grpc__compressors_destroy(server->compressors, server->n_compressors);
+		protobuf_c_grpc__compressors_destroy(server->n_compressors, server->compressors);
 	free(server->compressors);
 	protobuf_c_grpc__obs_free(&server->obs);
 }
@@ -569,12 +569,12 @@ protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 	}
 	if (o.thread_safe && o.io->post == NULL)
 		return NULL;
-	if (protobuf_c_grpc__compressors_check(o.compressors, o.n_compressors) != 0)
+	if (protobuf_c_grpc__compressors_check(o.n_compressors, o.compressors) != 0)
 		return NULL;
 	server = calloc(1, sizeof(*server));
 	if (server == NULL)
 		return NULL;
-	if (protobuf_c_grpc__obs_init(&server->obs, true, o.observers, o.n_observers, NULL) != 0) {
+	if (protobuf_c_grpc__obs_init(&server->obs, true, o.n_observers, o.observers, NULL) != 0) {
 		free(server);
 		return NULL;
 	}

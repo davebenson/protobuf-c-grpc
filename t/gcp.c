@@ -66,7 +66,7 @@ b64v(char c)
 }
 
 static size_t
-b64url_decode(const char *in, size_t n, unsigned char *out)
+b64url_decode(size_t n, const char *in, unsigned char *out)
 {
 	size_t o = 0, i;
 	unsigned acc = 0;
@@ -106,11 +106,11 @@ read_jwt(const char *jwt)
 	test_assert(strchr(jwt, '=') == NULL && strchr(jwt, '+') == NULL &&
 		    strchr(jwt, '/') == NULL);	/* base64url, unpadded */
 	memset(&j, 0, sizeof j);
-	n = b64url_decode(jwt, (size_t) (d1 - jwt), (unsigned char *) j.header);
+	n = b64url_decode((size_t) (d1 - jwt), jwt, (unsigned char *) j.header);
 	j.header[n] = '\0';
-	n = b64url_decode(d1 + 1, (size_t) (d2 - d1 - 1), (unsigned char *) j.claims);
+	n = b64url_decode((size_t) (d2 - d1 - 1), d1 + 1, (unsigned char *) j.claims);
 	j.claims[n] = '\0';
-	sl = b64url_decode(d2 + 1, strlen(d2 + 1), sig);
+	sl = b64url_decode(strlen(d2 + 1), d2 + 1, sig);
 	test_assert(EVP_DigestVerifyInit(ctx, NULL, EVP_sha256(), NULL, test_pkey) == 1);
 	test_assert(EVP_DigestVerify(ctx, sig, sl, (const unsigned char *) jwt,
 				     (size_t) (d2 - jwt)) == 1);
@@ -145,7 +145,7 @@ typedef struct {
 
 static void
 got_done(void *data, ProtobufCErrorCode status, const char *message,
-	 const ProtobufCGrpcHeader *h, size_t n)
+	 size_t n, const ProtobufCGrpcHeader *h)
 {
 	Got *g = data;
 
@@ -207,7 +207,7 @@ fake_answer(Fake *f, int status, const char *body)
 
 	test_assert(fn != NULL);
 	f->fn = NULL;
-	fn(f->data, status, body, strlen(body));
+	fn(f->data, status, strlen(body), body);
 }
 
 /* The assertion in a form body. */
@@ -229,26 +229,26 @@ test_key_reading(void)
 	ProtobufCGrpcGcpKey *k;
 	char *bad;
 
-	k = protobuf_c_grpc_gcp_key_from_json(key_json, strlen(key_json), err, sizeof err);
+	k = protobuf_c_grpc_gcp_key_from_json(strlen(key_json), key_json, sizeof err, err);
 	test_assert(k != NULL);
 	test_assert(strcmp(protobuf_c_grpc_gcp_key_client_email(k), "sa@proj.example") == 0);
 	test_assert(strcmp(protobuf_c_grpc_gcp_key_project_id(k), "proj") == 0);
 	protobuf_c_grpc_gcp_key_free(k);
 
-	test_assert(protobuf_c_grpc_gcp_key_from_json("{nope", 5, err, sizeof err) == NULL);
+	test_assert(protobuf_c_grpc_gcp_key_from_json(5, "{nope", sizeof err, err) == NULL);
 	test_assert(!has(err, "BEGIN"));
 	/* a user credential is not a service account */
 	bad = "{\"type\":\"authorized_user\",\"client_email\":\"x\",\"private_key\":\"y\"}";
-	test_assert(protobuf_c_grpc_gcp_key_from_json(bad, strlen(bad), err, sizeof err) == NULL);
+	test_assert(protobuf_c_grpc_gcp_key_from_json(strlen(bad), bad, sizeof err, err) == NULL);
 	test_assert(has(err, "authorized_user"));
 	bad = "{\"type\":\"service_account\",\"client_email\":\"x\"}";
-	test_assert(protobuf_c_grpc_gcp_key_from_json(bad, strlen(bad), err, sizeof err) == NULL);
+	test_assert(protobuf_c_grpc_gcp_key_from_json(strlen(bad), bad, sizeof err, err) == NULL);
 	bad = "{\"type\":\"service_account\",\"client_email\":\"x\",\"private_key\":\"SECRET-NOT-PEM\"}";
-	test_assert(protobuf_c_grpc_gcp_key_from_json(bad, strlen(bad), err, sizeof err) == NULL);
+	test_assert(protobuf_c_grpc_gcp_key_from_json(strlen(bad), bad, sizeof err, err) == NULL);
 	test_assert(!has(err, "SECRET"));
-	test_assert(protobuf_c_grpc_gcp_key_from_file("/nonexistent/key.json", err, sizeof err) == NULL);
+	test_assert(protobuf_c_grpc_gcp_key_from_file("/nonexistent/key.json", sizeof err, err) == NULL);
 	unsetenv("GOOGLE_APPLICATION_CREDENTIALS");
-	test_assert(protobuf_c_grpc_gcp_key_from_environment(err, sizeof err) == NULL);
+	test_assert(protobuf_c_grpc_gcp_key_from_environment(sizeof err, err) == NULL);
 	test_assert(has(err, "GOOGLE_APPLICATION_CREDENTIALS"));
 }
 
@@ -256,8 +256,8 @@ static void
 test_self_signed(void)
 {
 	ProtobufCGrpcGcpOptions o = PROTOBUF_C_GRPC_GCP_OPTIONS_INIT;
-	ProtobufCGrpcGcpKey *k = protobuf_c_grpc_gcp_key_from_json(key_json,
-		strlen(key_json), NULL, 0);
+	ProtobufCGrpcGcpKey *k = protobuf_c_grpc_gcp_key_from_json(strlen(key_json),
+		key_json, 0, NULL);
 	ProtobufCGrpcCallCredentials *c;
 	Got a = { 0 }, b = { 0 };
 	Jwt j;
@@ -288,7 +288,7 @@ test_self_signed(void)
 	c->destroy(c);
 
 	/* a scope instead of an audience */
-	k = protobuf_c_grpc_gcp_key_from_json(key_json, strlen(key_json), NULL, 0);
+	k = protobuf_c_grpc_gcp_key_from_json(strlen(key_json), key_json, 0, NULL);
 	o.key = k;
 	o.audience = NULL;
 	o.scope = "https://www.googleapis.com/auth/cloud-platform";
@@ -305,8 +305,8 @@ static void
 test_exchange(ProtobufCGrpcGcpKind kind)
 {
 	ProtobufCGrpcGcpOptions o = PROTOBUF_C_GRPC_GCP_OPTIONS_INIT;
-	ProtobufCGrpcGcpKey *k = protobuf_c_grpc_gcp_key_from_json(key_json,
-		strlen(key_json), NULL, 0);
+	ProtobufCGrpcGcpKey *k = protobuf_c_grpc_gcp_key_from_json(strlen(key_json),
+		key_json, 0, NULL);
 	Fake *f = fake_new();
 	ProtobufCGrpcCallCredentials *c;
 	Got a = { 0 }, b = { 0 }, d = { 0 };
@@ -364,8 +364,8 @@ static void
 test_exchange_failures(void)
 {
 	ProtobufCGrpcGcpOptions o = PROTOBUF_C_GRPC_GCP_OPTIONS_INIT;
-	ProtobufCGrpcGcpKey *k = protobuf_c_grpc_gcp_key_from_json(key_json,
-		strlen(key_json), NULL, 0);
+	ProtobufCGrpcGcpKey *k = protobuf_c_grpc_gcp_key_from_json(strlen(key_json),
+		key_json, 0, NULL);
 	Fake *f = fake_new();
 	ProtobufCGrpcCallCredentials *c;
 	Got a = { 0 };

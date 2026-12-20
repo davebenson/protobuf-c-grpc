@@ -31,7 +31,7 @@ bearer_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 
 	h.name = "authorization";
 	h.value = b->value;
-	done(done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);	/* at once */
+	done(done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);	/* at once */
 }
 
 static void
@@ -137,7 +137,7 @@ protobuf_c_grpc_call_credentials_new_basic(
 	pair[nu] = ':';
 	memcpy(pair + nu + 1, o.password, np);
 	strcpy(value, "Basic ");
-	protobuf_c_text_print_base64(value + 6, pair, n);
+	protobuf_c_text_print_base64(value + 6, n, pair);
 	c = fixed_credentials_new(value);
 	memset(pair, 0, n);			/* secrets */
 	memset(value, 0, strlen(value));
@@ -159,7 +159,7 @@ typedef struct {
 
 static void
 bearer_check(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
-	     const ProtobufCGrpcHeader *headers, size_t n_headers,
+	     size_t n_headers, const ProtobufCGrpcHeader *headers,
 	     ProtobufCGrpcAuthDone done, void *done_data)
 {
 	BearerAuth *a = (BearerAuth *) self;
@@ -242,8 +242,8 @@ typedef struct {
 	ProtobufCGrpcServerAuth base;		/* must be first */
 	int refs;
 	bool floating;
-	BasicUser *users;
 	size_t n_users;
+	BasicUser *users;
 	ProtobufCGrpcPasswordChecker *checker;
 	char *unknown_hash;
 } BasicAuth;
@@ -310,7 +310,7 @@ basic_password_checked(void *data, bool matches)
 /* Decode standard base64 (padding optional) into a new NUL-terminated buffer;
  * NULL if malformed, if there is a NUL byte in it or out of memory. */
 static unsigned char *
-base64_decode(const char *in, size_t n, size_t *out_len)
+base64_decode(size_t n, const char *in, size_t *out_len)
 {
 	unsigned char *out = malloc(n / 4 * 3 + 4);
 	size_t o = 0;
@@ -357,7 +357,7 @@ bad:
 
 static void
 basic_check(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
-	    const ProtobufCGrpcHeader *headers, size_t n_headers,
+	    size_t n_headers, const ProtobufCGrpcHeader *headers,
 	    ProtobufCGrpcAuthDone done, void *done_data)
 {
 	BasicAuth *a = (BasicAuth *) self;
@@ -377,7 +377,7 @@ basic_check(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info
 	while (v != NULL && *v == ' ')
 		v++;
 	if (v == NULL || *v == 0 ||
-	    (decoded = base64_decode(v, strlen(v), &len)) == NULL ||
+	    (decoded = base64_decode(strlen(v), v, &len)) == NULL ||
 	    (colon = memchr(decoded, ':', len)) == NULL) {
 		if (decoded != NULL) {
 			memset(decoded, 0, len);

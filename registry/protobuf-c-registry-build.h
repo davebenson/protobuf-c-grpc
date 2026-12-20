@@ -74,8 +74,8 @@ typedef struct {
 	char sym;
 	uint64_t ival;
 	double fval;
-	char *sval;		/* T_STRING: decoded, NUL terminated */
 	size_t slen;
+	char *sval;		/* T_STRING: decoded, NUL terminated */
 } Tok;
 
 /* ------------------------------------------------------------------ */
@@ -91,8 +91,8 @@ typedef struct {
 	int neg;
 	uint64_t ival;		/* magnitude */
 	double fval;
-	char *sval;		/* a string, or an identifier */
 	size_t slen;
+	char *sval;		/* a string, or an identifier */
 } Const;
 
 typedef struct Message Message;
@@ -126,8 +126,8 @@ struct Service {
 	Pos pos;
 	const char *name;
 	char *full_name;
-	Method *methods, **methods_tail;
 	size_t n_methods;
+	Method *methods, **methods_tail;
 	ProtobufCSvcDescriptor *desc;
 	const ProtobufCSvcDescriptor *existing;	/* an identical one */
 };
@@ -192,8 +192,8 @@ struct Message {
 	Pos pos;
 	const char *name;
 	char *full_name;
-	Field *fields, **fields_tail;
 	size_t n_fields;
+	Field *fields, **fields_tail;
 	Oneof *oneofs, **oneofs_tail;
 	Range *reserved_ranges, **ranges_tail;
 	Name *reserved_names, **names_tail;
@@ -217,8 +217,8 @@ struct Enum {
 	Pos pos;
 	const char *name;
 	char *full_name;
-	EnumValue *values, **values_tail;
 	size_t n_values;
+	EnumValue *values, **values_tail;
 	int allow_alias;
 	Range *reserved_ranges, **ranges_tail;
 	Name *reserved_names, **names_tail;
@@ -238,8 +238,8 @@ typedef struct {
 } Sym;
 
 typedef struct {
-	Sym *slots;
 	size_t cap, n;
+	Sym *slots;
 } SymTable;
 
 /* ------------------------------------------------------------------ */
@@ -252,14 +252,14 @@ typedef struct {
 	const char *in;
 	size_t len, at, line, col;
 
-	Tok la[3];
 	size_t n_la;
+	Tok la[3];
 
 	int syntax;			/* the parser: 2 or 3 */
 	const char *package;		/* the parser: "" if none */
 	File *file;			/* the parser's */
-	Service *services, **services_tail;
 	size_t n_services;
+	Service *services, **services_tail;
 	/* keep what the registry has if what we make is identical to it */
 	int allow_identical;
 	int have_package;
@@ -268,8 +268,8 @@ typedef struct {
 	size_t n_messages, n_enums;
 	SymTable syms;
 
-	const ProtobufCFeatures *feats[16];
 	size_t n_feats;
+	const ProtobufCFeatures *feats[16];
 	int built, adopted;
 
 	/* the error */
@@ -284,7 +284,7 @@ __attribute__((noreturn, format(printf, 4, 5)))
 #endif
 void pc_reg__fail(Parser *P, ErrorCode code, Pos pos, const char *fmt, ...);
 void *pc_reg__pnew(Parser *P, size_t n);
-char *pc_reg__pstrndup(Parser *P, const char *s, size_t n);
+char *pc_reg__pstrndup(Parser *P, size_t n, const char *s);
 char *pc_reg__pstrdup(Parser *P, const char *s);
 char *pc_reg__pjoin(Parser *P, const char *a, const char *b);
 char *pc_reg__camel(Parser *P, const char *name);
@@ -294,7 +294,7 @@ Enum *pc_reg__new_enum(Parser *P, Message *parent, const char *name, Pos pos);
 Service *pc_reg__new_service(Parser *P, File *file, const char *name, Pos pos);
 void pc_reg__add_field(Message *m, Field *f);
 void pc_reg__add_method(Service *s, Method *m);
-double pc_reg__text_to_double(const char *t, size_t n);
+double pc_reg__text_to_double(size_t n, const char *t);
 void pc_reg__syntax_features(ProtobufCFeatures *out, int syntax);
 
 /* Run `front`, which fills in the tree, and build what it made. */

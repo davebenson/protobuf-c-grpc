@@ -141,7 +141,7 @@ void protobuf_c_grpc_io_freeaddrinfo(struct addrinfo *ai);
  */
 void protobuf_c_grpc_io_describe_posix_error(const char *adapter, int error,
 					      ProtobufCGrpcIoFailure *out,
-					      char *buf, size_t size);
+					      size_t size, char *buf);
 
 /**
  * Events the core wants from one TCP stream. The core fills this in and
@@ -149,7 +149,7 @@ void protobuf_c_grpc_io_describe_posix_error(const char *adapter, int error,
  */
 struct ProtobufCGrpcIoHandler {
 	/** Bytes arrived. Only valid for the duration of the call. */
-	void (*received)(void *data, const uint8_t *bytes, size_t len);
+	void (*received)(void *data, size_t len, const uint8_t *bytes);
 	/** The peer closed the stream, or it failed (`error` != 0). No more
 	 *  `received` calls follow. The core will then call `stream_close`. */
 	void (*eof)(void *data, int error);
@@ -202,7 +202,7 @@ struct ProtobufCGrpcIoSystem {
 			    const ProtobufCGrpcIoHandler *handler);
 	/** Queue `len` bytes for writing; the data is copied. 0 or -1. */
 	int (*stream_write)(ProtobufCGrpcIoSystem *io, void *stream,
-			    const uint8_t *data, size_t len);
+			    size_t len, const uint8_t *data);
 	/** Close the stream; `handler->closed` is called once finished
 	 *  (never re-entrantly). A stream that was never started is simply
 	 *  released, with no callback. */
@@ -326,8 +326,8 @@ struct ProtobufCGrpcIoSystem {
 	 * an implementation that predates it must have this zeroed.
 	 */
 	void (*describe_error)(ProtobufCGrpcIoSystem *io, int error,
-			       ProtobufCGrpcIoFailure *out, char *buf,
-			       size_t size);
+			       ProtobufCGrpcIoFailure *out, size_t size,
+			       char *buf);
 	/**
 	 * Optional (NULL: servers do not know their callers' addresses). The
 	 * address of the other end of an accepted `stream`: store it in `*addr`
@@ -456,21 +456,21 @@ struct ProtobufCGrpcSecureTransportVTable {
 	/** Bytes received from the network. Returns 0, or -1 on a fatal TLS
 	 *  error (the connection must then be closed). */
 	int (*feed_ciphertext)(ProtobufCGrpcSecureTransport *t,
-			       const uint8_t *data, size_t len);
+			       size_t len, const uint8_t *data);
 	/** Decrypted application data, if any. Returns the number of bytes
 	 *  (0 if none is available now), or -1 when the session has failed
 	 *  or been closed by the peer. */
 	ssize_t (*read_plaintext)(ProtobufCGrpcSecureTransport *t,
-				  uint8_t *buf, size_t len);
+				  size_t len, uint8_t *buf);
 	/** Encrypt application data. The transport buffers as much as
 	 *  needed; returns `len` or -1. Only called once the handshake is
 	 *  complete. */
 	ssize_t (*write_plaintext)(ProtobufCGrpcSecureTransport *t,
-				   const uint8_t *data, size_t len);
+				   size_t len, const uint8_t *data);
 	/** Bytes to send to the network (handshake messages and encrypted
 	 *  data). Returns the number of bytes, 0 if none. */
 	ssize_t (*read_ciphertext)(ProtobufCGrpcSecureTransport *t,
-				   uint8_t *buf, size_t len);
+				   size_t len, uint8_t *buf);
 	/** 1 when the handshake is complete, 0 while in progress, -1 if it
 	 *  failed. */
 	int (*handshake_state)(ProtobufCGrpcSecureTransport *t);

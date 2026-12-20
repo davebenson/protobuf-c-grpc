@@ -57,13 +57,13 @@ fill_totals(ProtobufCGrpcStats *s, const Counters *c, bool timed)
  * pointer to its method's Counters; the arrays do not move once made. */
 typedef struct {
 	const ProtobufCSvcDescriptor *descriptor;
-	Counters *methods;
 	size_t n_methods;
+	Counters *methods;
 } ServiceEntry;
 
 typedef struct {
-	ServiceEntry *services;		/* sorted by descriptor address */
 	size_t n_services;
+	ServiceEntry *services;		/* sorted by descriptor address */
 	size_t last;			/* the entry used last: calls come in runs */
 } MethodTable;
 
@@ -452,8 +452,8 @@ protobuf_c_grpc_server_free_stats(ProtobufCGrpcServer *server,
 /* ---- text ---- */
 
 typedef struct {
-	char *p;
 	size_t len, cap;
+	char *p;
 	bool failed;
 } Text;
 
@@ -523,7 +523,7 @@ text_timings(Text *t, uint64_t completed, uint64_t total, uint64_t max)
 char *
 protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *s)
 {
-	Text t = { NULL, 0, 0, false };
+	Text t = { 0, 0, NULL, false };
 	size_t i;
 
 	if (s == NULL)

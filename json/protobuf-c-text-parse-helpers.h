@@ -18,7 +18,7 @@
  * significant digits, a literal that is not of that form, or a value that
  * is out of range (infinity). The point is always '.', whatever the locale.
  */
-int protobuf_c_text_parse_double_fast(const char *s, size_t n, double *out);
+int protobuf_c_text_parse_double_fast(size_t n, const char *s, double *out);
 
 /*
  * The same for the JSON number (`-?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?`)

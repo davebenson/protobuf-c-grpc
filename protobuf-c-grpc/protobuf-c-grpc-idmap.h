@@ -15,8 +15,8 @@ typedef struct {
 } ProtobufCGrpc__IdSlot;
 
 typedef struct {
-	ProtobufCGrpc__IdSlot *slots;
 	size_t n_slots;			/* 0 or a power of two */
+	ProtobufCGrpc__IdSlot *slots;
 	size_t n_used;
 } ProtobufCGrpc__IdMap;
 

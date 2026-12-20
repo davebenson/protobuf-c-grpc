@@ -12,7 +12,7 @@
 #define TYPE_URL_PREFIX "type.googleapis.com/"
 
 static char *
-dup_n(const char *s, size_t n)
+dup_n(size_t n, const char *s)
 {
 	char *p = malloc(n + 1);
 
@@ -35,7 +35,7 @@ protobuf_c_grpc_status_new(int32_t code, const char *message)
 		return NULL;
 	s->struct_size = sizeof *s;
 	s->code = code;
-	s->message = dup_n(message != NULL ? message : "", message != NULL ? strlen(message) : 0);
+	s->message = dup_n(message != NULL ? strlen(message) : 0, message != NULL ? message : "");
 	if (s->message == NULL) {
 		free(s);
 		return NULL;
@@ -230,7 +230,7 @@ read_varint(Reader *r, uint64_t *v)
 
 /* A length-delimited field's bytes: -1 if they are not all there. */
 static int
-read_bytes(Reader *r, const uint8_t **data, size_t *len)
+read_bytes(Reader *r, size_t *len, const uint8_t **data)
 {
 	uint64_t n;
 
@@ -261,7 +261,7 @@ skip_field(Reader *r, unsigned wire_type, const char **error)
 		r->p += 8;
 		return 0;
 	case 2:
-		if (read_bytes(r, &d, &n) != 0)
+		if (read_bytes(r, &n, &d) != 0)
 			break;
 		return 0;
 	case 5:
@@ -282,7 +282,7 @@ skip_field(Reader *r, unsigned wire_type, const char **error)
 }
 
 static int
-utf8_valid(const uint8_t *s, size_t n)
+utf8_valid(size_t n, const uint8_t *s)
 {
 	size_t i = 0;
 
@@ -326,7 +326,7 @@ utf8_valid(const uint8_t *s, size_t n)
 
 /* One google.protobuf.Any: its type_url and value, as new copies; 0 or -1 with `*error`. */
 static int
-parse_any(const uint8_t *data, size_t len, char **type_url, uint8_t **value, size_t *value_len,
+parse_any(size_t len, const uint8_t *data, char **type_url, size_t *value_len, uint8_t **value,
 	  const char **error)
 {
 	Reader r = { data, data + len };
@@ -351,18 +351,18 @@ parse_any(const uint8_t *data, size_t len, char **type_url, uint8_t **value, siz
 			goto fail;
 		}
 		if ((field == 1 || field == 2) && wt == 2) {
-			if (read_bytes(&r, &d, &n) != 0) {
+			if (read_bytes(&r, &n, &d) != 0) {
 				*error = "the status is cut short";
 				goto fail;
 			}
 			if (field == 1) {
 				char *u;
 
-				if (!utf8_valid(d, n)) {
+				if (!utf8_valid(n, d)) {
 					*error = "a type_url that is not UTF-8";
 					goto fail;
 				}
-				u = dup_n((const char *) d, n);
+				u = dup_n(n, (const char *) d);
 				if (u == NULL) {
 					*error = "out of memory";
 					goto fail;
@@ -389,7 +389,7 @@ parse_any(const uint8_t *data, size_t len, char **type_url, uint8_t **value, siz
 		}
 	}
 	if (url == NULL) {
-		url = dup_n("", 0);
+		url = dup_n(0, "");
 		if (url == NULL) {
 			*error = "out of memory";
 			goto fail;
@@ -406,7 +406,7 @@ fail:
 }
 
 ProtobufCGrpcStatus *
-protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const ProtobufCRegistry *registry,
+protobuf_c_grpc_status_unpack(size_t len, const uint8_t *data, const ProtobufCRegistry *registry,
 			      const char **error)
 {
 	Reader r = { data, data + len };
@@ -450,18 +450,18 @@ protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const ProtobufCRe
 			}
 			s->code = (int32_t) (uint32_t) v;	/* as protobuf reads an int32 */
 		} else if ((field == 2 || field == 3) && wt == 2) {
-			if (read_bytes(&r, &d, &n) != 0) {
+			if (read_bytes(&r, &n, &d) != 0) {
 				*error = "the status is cut short";
 				goto fail;
 			}
 			if (field == 2) {
 				char *m;
 
-				if (!utf8_valid(d, n)) {
+				if (!utf8_valid(n, d)) {
 					*error = "a message that is not UTF-8";
 					goto fail;
 				}
-				m = dup_n((const char *) d, n);
+				m = dup_n(n, (const char *) d);
 				if (m == NULL) {
 					*error = "out of memory";
 					goto fail;
@@ -480,7 +480,7 @@ protobuf_c_grpc_status_unpack(const uint8_t *data, size_t len, const ProtobufCRe
 					*error = "too many details in the status";
 					goto fail;
 				}
-				if (parse_any(d, n, &url, &val, &vlen, error) != 0)
+				if (parse_any(n, d, &url, &vlen, &val, error) != 0)
 					goto fail;
 				/* a detail of a type that we do not know, or that is not that type, is not there */
 				name = strrchr(url, '/');
@@ -614,7 +614,7 @@ protobuf_c_grpc_status_pack(const ProtobufCGrpcStatus *s, size_t *len)
 static const char b64_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 char *
-protobuf_c_grpc_bin_header_encode(const uint8_t *data, size_t len)
+protobuf_c_grpc_bin_header_encode(size_t len, const uint8_t *data)
 {
 	size_t i, o = 0;
 	char *out = malloc((len / 3 + 1) * 4 + 1);
@@ -662,7 +662,7 @@ b64_value(unsigned char c)
 }
 
 uint8_t *
-protobuf_c_grpc_bin_header_decode(const char *text, size_t len, size_t *out_len)
+protobuf_c_grpc_bin_header_decode(size_t len, const char *text, size_t *out_len)
 {
 	size_t i, o = 0, pad = 0;
 	uint32_t acc = 0;
@@ -701,11 +701,11 @@ protobuf_c_grpc_bin_header_decode(const char *text, size_t len, size_t *out_len)
 }
 
 ProtobufCGrpcStatus *
-protobuf_c_grpc_status_unpack_base64(const char *text, size_t len, const ProtobufCRegistry *registry,
+protobuf_c_grpc_status_unpack_base64(size_t len, const char *text, const ProtobufCRegistry *registry,
 				     const char **error)
 {
 	size_t n = 0;
-	uint8_t *bytes = protobuf_c_grpc_bin_header_decode(text, len, &n);
+	uint8_t *bytes = protobuf_c_grpc_bin_header_decode(len, text, &n);
 	ProtobufCGrpcStatus *s;
 	const char *why;
 
@@ -715,7 +715,7 @@ protobuf_c_grpc_status_unpack_base64(const char *text, size_t len, const Protobu
 		*error = "the status is not base64";
 		return NULL;
 	}
-	s = protobuf_c_grpc_status_unpack(bytes, n, registry, error);
+	s = protobuf_c_grpc_status_unpack(n, bytes, registry, error);
 	free(bytes);
 	return s;
 }
@@ -729,7 +729,7 @@ protobuf_c_grpc_status_pack_base64(const ProtobufCGrpcStatus *status)
 
 	if (bytes == NULL)
 		return NULL;
-	text = protobuf_c_grpc_bin_header_encode(bytes, n);
+	text = protobuf_c_grpc_bin_header_encode(n, bytes);
 	free(bytes);
 	return text;
 }

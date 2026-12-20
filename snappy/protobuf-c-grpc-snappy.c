@@ -5,7 +5,7 @@
 #include "protobuf-c-grpc/protobuf-c-grpc-snappy.h"
 
 static int
-sn_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)
+sn_compress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t *out_len, uint8_t **out)
 {
 	size_t n = snappy_max_compressed_length(in_len);
 	uint8_t *buf = malloc(n ? n : 1);
@@ -23,8 +23,8 @@ sn_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, uin
 }
 
 static int
-sn_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
-	      uint8_t **out, size_t *out_len)
+sn_decompress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t max_out_len,
+	      size_t *out_len, uint8_t **out)
 {
 	size_t n;
 	uint8_t *buf;

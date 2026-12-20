@@ -191,8 +191,8 @@ test_namespaces(void)
 }
 
 typedef struct {
-	const char *names[16];
 	int n;
+	const char *names[16];
 	int stop_at;
 } Names;
 

@@ -101,7 +101,7 @@ struct JsonPrinter {
 
 void json_out_init(Out *o, JsonPrinter *w, ProtobufCBuffer *buffer);
 void json_out_flush(Out *o);
-void json_out_write_slow(Out *o, const char *s, size_t n);
+void json_out_write_slow(Out *o, size_t n, const char *s);
 
 /* The position, in the text of the whole output, of the next byte. */
 static inline size_t
@@ -119,20 +119,20 @@ out_put(Out *o, char c)
 }
 
 static inline void
-out_write(Out *o, const char *s, size_t n)
+out_write(Out *o, size_t n, const char *s)
 {
 	if (n <= sizeof o->buf - o->n) {
 		memcpy(o->buf + o->n, s, n);
 		o->n += n;
 		return;
 	}
-	json_out_write_slow(o, s, n);
+	json_out_write_slow(o, n, s);
 }
 
 static inline void
 out_str(Out *o, const char *s)
 {
-	out_write(o, s, strlen(s));
+	out_write(o, strlen(s), s);
 }
 
 /* The color of a kind of token, or NULL. */
@@ -168,7 +168,7 @@ out_punct(Out *o, const ProtobufCJsonColors *c, char ch)
 int json_print_walk(Out *o, const ProtobufCMessage *message);
 
 /* Zero memory so that the compiler cannot drop the stores. */
-void json_print_wipe(void *p, size_t n);
+void json_print_wipe(size_t n, void *p);
 
 /* The compact or pretty printer. */
 typedef struct {

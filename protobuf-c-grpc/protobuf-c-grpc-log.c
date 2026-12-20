@@ -14,12 +14,12 @@
 /* ---- formatting ---- */
 
 typedef struct {
-	char *p;
 	size_t cap, n;		/* n counts what was wanted, even past cap */
+	char *p;
 } Out;
 
 static void
-out_put(Out *o, const char *s, size_t len)
+out_put(Out *o, size_t len, const char *s)
 {
 	if (o->n < o->cap) {
 		size_t room = o->cap - 1 - o->n < len ? (o->cap > o->n + 1 ? o->cap - 1 - o->n : 0) : len;
@@ -33,7 +33,7 @@ out_put(Out *o, const char *s, size_t len)
 static void
 out_str(Out *o, const char *s)
 {
-	out_put(o, s, strlen(s));
+	out_put(o, strlen(s), s);
 }
 
 static void
@@ -47,21 +47,21 @@ out_printf(Out *o, const char *fmt, ...)
 	n = vsnprintf(tmp, sizeof tmp, fmt, ap);
 	va_end(ap);
 	if (n > 0)
-		out_put(o, tmp, (size_t) n < sizeof tmp ? (size_t) n : sizeof tmp - 1);
+		out_put(o, (size_t) n < sizeof tmp ? (size_t) n : sizeof tmp - 1, tmp);
 }
 
 /* a string in double quotes, with JSON's escapes (which are also fine in text) */
 static void
 out_quoted(Out *o, const char *s)
 {
-	out_put(o, "\"", 1);
+	out_put(o, 1, "\"");
 	for (; *s != 0; s++) {
 		unsigned char c = (unsigned char) *s;
 
 		if (c == '"' || c == '\\') {
 			char e[2] = { '\\', (char) c };
 
-			out_put(o, e, 2);
+			out_put(o, 2, e);
 		} else if (c == '\n') {
 			out_str(o, "\\n");
 		} else if (c == '\r') {
@@ -71,10 +71,10 @@ out_quoted(Out *o, const char *s)
 		} else if (c < 0x20) {
 			out_printf(o, "\\u%04x", c);
 		} else {
-			out_put(o, s, 1);
+			out_put(o, 1, s);
 		}
 	}
-	out_put(o, "\"", 1);
+	out_put(o, 1, "\"");
 }
 
 static void
@@ -102,12 +102,12 @@ static void
 field_key(Fields *f, const char *key)
 {
 	if (f->json) {
-		out_put(f->o, f->first ? "" : ",", f->first ? 0 : 1);
+		out_put(f->o, f->first ? 0 : 1, f->first ? "" : ",");
 		out_printf(f->o, "\"%s\":", key);
 	} else {
-		out_put(f->o, " ", 1);
+		out_put(f->o, 1, " ");
 		out_str(f->o, key);
-		out_put(f->o, "=", 1);
+		out_put(f->o, 1, "=");
 	}
 	f->first = 0;
 }
@@ -162,21 +162,21 @@ header_is_secret(const char *name)
 }
 
 static void
-field_headers(Fields *f, const ProtobufCGrpcHeader *h, size_t n)
+field_headers(Fields *f, size_t n, const ProtobufCGrpcHeader *h)
 {
 	size_t i;
 
 	if (f->json) {
 		field_key(f, "headers");
-		out_put(f->o, "[", 1);
+		out_put(f->o, 1, "[");
 		for (i = 0; i < n; i++) {
 			out_str(f->o, i == 0 ? "[" : ",[");
 			out_quoted(f->o, h[i].name);
-			out_put(f->o, ",", 1);
+			out_put(f->o, 1, ",");
 			out_quoted(f->o, header_is_secret(h[i].name) ? "<redacted>" : h[i].value);
-			out_put(f->o, "]", 1);
+			out_put(f->o, 1, "]");
 		}
-		out_put(f->o, "]", 1);
+		out_put(f->o, 1, "]");
 		return;
 	}
 	for (i = 0; i < n; i++) {
@@ -188,9 +188,9 @@ field_headers(Fields *f, const ProtobufCGrpcHeader *h, size_t n)
 }
 
 static size_t
-format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *buf, size_t size)
+format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, size_t size, char *buf)
 {
-	Out o = { buf, size, 0 };
+	Out o = { size, 0, buf };
 	Fields f = { &o, format == PROTOBUF_C_GRPC_LOG_JSON, 1 };
 	const char *kind = protobuf_c_grpc_event_kind_name(ev->kind);
 	const char *level = protobuf_c_grpc_log_level_name(ev->level);
@@ -232,7 +232,7 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *
 	if (ev->path != NULL)
 		field_str(&f, "path", ev->path);
 	if (ev->headers != NULL && ev->n_headers > 0)
-		field_headers(&f, ev->headers, ev->n_headers);
+		field_headers(&f, ev->n_headers, ev->headers);
 	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_REJECTED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR ||
@@ -273,9 +273,9 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, char *
 
 size_t
 protobuf_c_grpc_event_format(const ProtobufCGrpcEvent *event, ProtobufCGrpcLogFormat format,
-			     char *buf, size_t size)
+			     size_t size, char *buf)
 {
-	return format_event(event, format, buf, size);
+	return format_event(event, format, size, buf);
 }
 
 /* ---- the observer ---- */
@@ -283,7 +283,7 @@ protobuf_c_grpc_event_format(const ProtobufCGrpcEvent *event, ProtobufCGrpcLogFo
 typedef struct {
 	ProtobufCGrpcObserver base;		/* must be first */
 	FILE *file;
-	void (*write)(void *, const char *, size_t);
+	void (*write)(void *, size_t, const char *);
 	void *data;
 	ProtobufCGrpcLogFormat format;
 	ProtobufCGrpcLogLevel min_level;
@@ -299,15 +299,15 @@ log_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 
 	if (ev->level < l->min_level)
 		return;
-	n = format_event(ev, l->format, small, sizeof small);
+	n = format_event(ev, l->format, sizeof small, small);
 	if (n >= sizeof small) {		/* a long line: again, with room */
 		buf = malloc(n + 1);
 		if (buf == NULL)
 			return;
-		format_event(ev, l->format, buf, n + 1);
+		format_event(ev, l->format, n + 1, buf);
 	}
 	if (l->write != NULL) {
-		l->write(l->data, buf, n);
+		l->write(l->data, n, buf);
 	} else {
 		fwrite(buf, 1, n, l->file);
 		if (l->flush)

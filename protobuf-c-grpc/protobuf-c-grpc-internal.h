@@ -120,8 +120,8 @@ struct ConnPump {
 	 * server end of its loopback). */
 	bool http1;			/* the server allows it */
 	bool decided;			/* HTTP/2 or HTTP/1.1 is known */
-	uint8_t sniff[3];
 	unsigned n_sniff;
+	uint8_t sniff[3];
 	Gateway *gw;
 	/* The stream is closed: on_closing is called before the connection is
 	 * freed (so the owner can stop using it), and on_closed after
@@ -142,9 +142,9 @@ struct ConnPump {
 Gateway *protobuf_c_grpc__gateway_new(ConnPump *pump);
 void protobuf_c_grpc__gateway_free(Gateway *g);
 /* bytes of the HTTP/1.1 peer: -1 if the connection is to be closed */
-int protobuf_c_grpc__gateway_read(Gateway *g, const uint8_t *bytes, size_t len);
+int protobuf_c_grpc__gateway_read(Gateway *g, size_t len, const uint8_t *bytes);
 /* like protobuf_c_grpc_conn_write(): what to send to the peer; -1: close */
-ssize_t protobuf_c_grpc__gateway_write(Gateway *g, uint8_t *buf, size_t len);
+ssize_t protobuf_c_grpc__gateway_write(Gateway *g, size_t len, uint8_t *buf);
 /* like protobuf_c_grpc_conn_get_timeout_ns() and _handle_expiry() */
 int64_t protobuf_c_grpc__gateway_get_timeout_ns(Gateway *g);
 int protobuf_c_grpc__gateway_handle_expiry(Gateway *g);
@@ -203,7 +203,7 @@ struct ProtobufCGrpcObservers {
 /* For a server (is_server) or a client: the program's `observers`, each told it is attached
  * (`client_target` is a client's). Returns 0, or -1 (too many, or one refused; nothing is kept). */
 int protobuf_c_grpc__obs_init(ProtobufCGrpcObservers *set, bool is_server,
-			       ProtobufCGrpcObserver *const *observers, size_t n_observers,
+			       size_t n_observers, ProtobufCGrpcObserver *const *observers,
 			       const char *client_target);
 /* Forgets the observers, which are not the set's to free. */
 void protobuf_c_grpc__obs_free(ProtobufCGrpcObservers *set);
@@ -217,7 +217,7 @@ typedef struct ProtobufCGrpcMethodValidators {
 int protobuf_c_grpc__validators_new(ProtobufCGrpcValidatorFactory *factory, bool server,
 				    const ProtobufCSvcDescriptor *service,
 				    ProtobufCGrpcMethodValidators **out);
-void protobuf_c_grpc__validators_free(ProtobufCGrpcMethodValidators *mv, size_t n_methods);
+void protobuf_c_grpc__validators_free(size_t n_methods, ProtobufCGrpcMethodValidators *mv);
 /* A client's service handle takes over the validators made for it (NULL: none). */
 void protobuf_c_grpc__client_service_set_validators(ProtobufCAsyncSvc *service,
 						    ProtobufCGrpcMethodValidators *mv);
@@ -229,7 +229,7 @@ int protobuf_c_grpc__validators_run(ProtobufCGrpcValidator *validator,
 
 /* A set of the program's own observers only (a lone connection). */
 int protobuf_c_grpc__obs_init_plain(ProtobufCGrpcObservers *set,
-				     ProtobufCGrpcObserver *const *observers, size_t n_observers);
+				     size_t n_observers, ProtobufCGrpcObserver *const *observers);
 int protobuf_c_grpc__obs_service_added(ProtobufCGrpcObservers *set,
 					const ProtobufCSvcDescriptor *service);
 /* Tell the observers of `ev->kind`; `states` is the call's array, or NULL. */
@@ -257,9 +257,9 @@ typedef struct ServerShared {
 struct ProtobufCGrpcServer {
 	ProtobufCGrpcPageFunc page;	/* the options' */
 	void *page_data;
+	size_t n_services;
 	ProtobufCAsyncSvc **services;
 	char **service_paths;		/* by service: the URL prefix its methods are under (malloc'd) */
-	size_t n_services;
 	ProtobufCGrpcMethodValidators **validators;	/* by service, as `services`; entries may be NULL */
 	ProtobufCGrpcValidatorFactory *vfactory;	/* the options' */
 	ProtobufCGrpcObservers obs;	/* statistics and the program's observers */
@@ -270,14 +270,14 @@ struct ProtobufCGrpcServer {
 	ProtobufCGrpcSecureTransportSystem *sts;
 	ProtobufCGrpcConnOptions conn_options;
 	char *server_header;		/* conn_options.server_header's */
-	ProtobufCGrpcCompressor **compressors;	/* conn_options's: the server's, to destroy with it */
 	size_t n_compressors;
+	ProtobufCGrpcCompressor **compressors;	/* conn_options's: the server's, to destroy with it */
 	bool owns_compressors;		/* set once the server is made */
 	ConnPump *conns;
 	ConnPump *dirty;		/* those of them to flush */
 	size_t n_conns;
-	void **listeners;
 	size_t n_listeners;
+	void **listeners;
 	void *hook;
 	bool shutting_down;
 	bool http1;			/* the options' */
@@ -286,8 +286,8 @@ struct ProtobufCGrpcServer {
 	/* optional authenticator; the lower case names of the headers it wants
 	 * are copied here */
 	ProtobufCGrpcServerAuth *auth;
-	char **auth_names;
 	size_t n_auth_names;
+	char **auth_names;
 
 	/* the reflection service, if the options asked for it */
 	struct ProtobufCGrpcReflection *reflection;
@@ -300,8 +300,8 @@ int protobuf_c_grpc__server_add_reflection(ProtobufCGrpcServer *server);
 /* server.c */
 /* The compressors of a server or client: usable (names that differ), and owned by it
  * (given to the options; see protobuf-c-grpc-compress.h). */
-int protobuf_c_grpc__compressors_check(ProtobufCGrpcCompressor *const *list, size_t n);
-void protobuf_c_grpc__compressors_destroy(ProtobufCGrpcCompressor *const *list, size_t n);
+int protobuf_c_grpc__compressors_check(size_t n, ProtobufCGrpcCompressor *const *list);
+void protobuf_c_grpc__compressors_destroy(size_t n, ProtobufCGrpcCompressor *const *list);
 void protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server);
 void protobuf_c_grpc__server_release_auth(ProtobufCGrpcServer *server);
 void protobuf_c_grpc__server_shared_unref(ServerShared *shared);
@@ -389,8 +389,8 @@ typedef struct {
 	void *begin_data;
 	ProtobufCGrpcStatusFn status_fn;
 	void *status_data;
-	const ProtobufCGrpcHeader *request_headers;	/* borrowed */
 	size_t n_request_headers;
+	const ProtobufCGrpcHeader *request_headers;	/* borrowed */
 	ProtobufCGrpcHeadersFn headers_fn;
 	void *headers_data;
 	ProtobufCGrpcCompressionMode compression;
@@ -401,8 +401,8 @@ typedef struct {
 
 /* A copy of the headers, in one allocation (free() it); NULL if there are none
  * or there is no memory (then `*nomem` is set). */
-ProtobufCGrpcHeader *protobuf_c_grpc__headers_copy(const ProtobufCGrpcHeader *h,
-						    size_t n, bool *nomem);
+ProtobufCGrpcHeader *protobuf_c_grpc__headers_copy(size_t n,
+						    const ProtobufCGrpcHeader *h, bool *nomem);
 /* build the info structs and call `fn` (not NULL) with them */
 void protobuf_c_grpc__tell_begin(const ProtobufCGrpc__Target *target,
 				  int64_t call_id,

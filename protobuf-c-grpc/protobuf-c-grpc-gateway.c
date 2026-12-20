@@ -49,8 +49,8 @@ typedef struct {
 	char *method;
 	char *target;
 	bool http10;
-	Header *headers;
 	size_t n_headers;
+	Header *headers;
 	bool keep_alive;
 	bool expect_continue;
 	bool chunked;
@@ -67,8 +67,8 @@ struct Gateway {
 	ConnPump *pump;
 	ProtobufCGrpcServer *server;
 	ProtobufCGrpcConn *cc;		/* the client end of the loopback */
-	ProtobufCAsyncSvc **handles;	/* of the client end, by service index */
 	size_t n_handles;
+	ProtobufCAsyncSvc **handles;	/* of the client end, by service index */
 	uint8_t *in;			/* received, not yet parsed */
 	size_t in_len, in_cap;
 	uint8_t *out;			/* to send */
@@ -121,7 +121,7 @@ buf_reserve(uint8_t **buf, size_t *cap, size_t need)
 }
 
 static bool
-out_append(Gateway *g, const void *data, size_t len)
+out_append(Gateway *g, size_t len, const void *data)
 {
 	if (!buf_reserve(&g->out, &g->out_cap, g->out_len + len))
 		return false;
@@ -133,7 +133,7 @@ out_append(Gateway *g, const void *data, size_t len)
 static bool
 out_str(Gateway *g, const char *s)
 {
-	return out_append(g, s, strlen(s));
+	return out_append(g, strlen(s), s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -208,7 +208,7 @@ code_name(int code)
 /* responses */
 
 static void
-http_date(char *out, size_t n)
+http_date(size_t n, char *out)
 {
 	static const char *const days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 	static const char *const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -223,12 +223,12 @@ http_date(char *out, size_t n)
 
 /* Queue a response. `keep_alive` false closes the connection after it. */
 static void
-send_response(Gateway *g, int status, const char *content_type, const void *body, size_t len,
+send_response(Gateway *g, int status, const char *content_type, size_t len, const void *body,
 	      const char *extra, bool keep_alive)
 {
 	char head[512], date[40], ctype[96];
 
-	http_date(date, sizeof date);
+	http_date(sizeof date, date);
 	ctype[0] = 0;
 	if (content_type != NULL)
 		snprintf(ctype, sizeof ctype, "Content-Type: %s\r\n", content_type);
@@ -237,7 +237,7 @@ send_response(Gateway *g, int status, const char *content_type, const void *body
 		 keep_alive ? "" : "Connection: close\r\n", extra != NULL ? extra : "");
 	if (!out_str(g, head) ||
 	    (!(g->req.method != NULL && strcmp(g->req.method, "HEAD") == 0) &&
-	     !out_append(g, body, len))) {
+	     !out_append(g, len, body))) {
 		g->close_after = true;		/* out of memory: nothing more can be said */
 		return;
 	}
@@ -316,7 +316,7 @@ send_error(Gateway *g, int code, int http_status, const char *message, bool keep
 		}
 	}
 	protobuf_c_buffer_simple_append(&b.base, 2, (const uint8_t *) "\"}");
-	send_response(g, http_status, "application/json", b.data, b.len, extra, keep_alive);
+	send_response(g, http_status, "application/json", b.len, b.data, extra, keep_alive);
 	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&b);
 }
 
@@ -396,7 +396,7 @@ list_has(const char *v, const char *token)
 
 /* the media type of a Content-Type or Accept item: lower case, no parameters */
 static Encoding
-encoding_of(const char *start, size_t len)
+encoding_of(size_t len, const char *start)
 {
 	char t[64];
 	size_t i, n = 0;
@@ -473,7 +473,7 @@ choose_response(const char *accept, Encoding fallback)
 			    (n == 13 && strncasecmp(s, "application/*", 13) == 0))
 				enc = fallback;
 			else
-				enc = encoding_of(s, n);
+				enc = encoding_of(n, s);
 		}
 		if (enc != CT_NONE && q > 0 && q > best_q) {
 			best = enc;
@@ -548,7 +548,7 @@ add_header(Request *r, char *name, char *value)
 }
 
 static int
-parse_request_line(Request *r, const char *line, size_t len, ParseError *e)
+parse_request_line(Request *r, size_t len, const char *line, ParseError *e)
 {
 	const char *sp1 = memchr(line, ' ', len), *sp2;
 	size_t i;
@@ -585,7 +585,7 @@ parse_request_line(Request *r, const char *line, size_t len, ParseError *e)
 }
 
 static int
-parse_header_line(Request *r, const char *line, size_t len, ParseError *e)
+parse_header_line(Request *r, size_t len, const char *line, ParseError *e)
 {
 	const char *colon = memchr(line, ':', len);
 	const char *v, *ve;
@@ -709,12 +709,12 @@ parse_head(Gateway *g, ParseError *e)
 			if (first) {
 				if (len == 0)
 					return fail(e, 400, "empty request line");
-				rv = parse_request_line(r, (const char *) g->in + line_start, len, e);
+				rv = parse_request_line(r, len, (const char *) g->in + line_start, e);
 				first = false;
 			} else if (len == 0) {
 				break;
 			} else {
-				rv = parse_header_line(r, (const char *) g->in + line_start, len, e);
+				rv = parse_header_line(r, len, (const char *) g->in + line_start, e);
 			}
 			if (rv != P_OK)
 				return rv;
@@ -730,7 +730,7 @@ parse_head(Gateway *g, ParseError *e)
 }
 
 static bool
-body_append(Request *r, const uint8_t *p, size_t n)
+body_append(Request *r, size_t n, const uint8_t *p)
 {
 	if (!buf_reserve(&r->body, &r->body_cap, r->body_len + n + 1))
 		return false;
@@ -750,7 +750,7 @@ parse_body(Gateway *g, ParseError *e)
 	if (!r->chunked) {
 		if (g->in_len < r->content_length)
 			return P_MORE;
-		if (!body_append(r, g->in, r->content_length))
+		if (!body_append(r, r->content_length, g->in))
 			return fail(e, 500, "out of memory");
 		memmove(g->in, g->in + r->content_length, g->in_len - r->content_length);
 		g->in_len -= r->content_length;
@@ -793,7 +793,7 @@ parse_body(Gateway *g, ParseError *e)
 		case CH_DATA: {
 			size_t take = r->chunk_left < avail ? r->chunk_left : avail;
 
-			if (take > 0 && !body_append(r, p, take))
+			if (take > 0 && !body_append(r, take, p))
 				return fail(e, 500, "out of memory");
 			used += take;
 			r->chunk_left -= take;
@@ -861,16 +861,16 @@ shuttle(Gateway *g)
 	g->in_shuttle = true;
 	do {
 		progress = false;
-		while ((n = protobuf_c_grpc_conn_write(g->cc, buf, sizeof buf)) > 0) {
+		while ((n = protobuf_c_grpc_conn_write(g->cc, sizeof buf, buf)) > 0) {
 			progress = true;
-			if (protobuf_c_grpc_conn_read(sc, buf, (size_t) n) < 0)
+			if (protobuf_c_grpc_conn_read(sc, (size_t) n, buf) < 0)
 				goto bad;
 		}
 		if (n < 0)
 			goto bad;
-		while ((n = protobuf_c_grpc_conn_write(sc, buf, sizeof buf)) > 0) {
+		while ((n = protobuf_c_grpc_conn_write(sc, sizeof buf, buf)) > 0) {
 			progress = true;
-			if (protobuf_c_grpc_conn_read(g->cc, buf, (size_t) n) < 0)
+			if (protobuf_c_grpc_conn_read(g->cc, (size_t) n, buf) < 0)
 				goto bad;
 		}
 		if (n < 0)
@@ -928,7 +928,7 @@ on_response(const ProtobufCMessage *response, const ProtobufCError *error, void 
 				   g->resp_keep_alive, NULL);
 		} else {
 			protobuf_c_message_pack(response, buf);
-			send_response(g, 200, "application/x-protobuf", buf, n, NULL, g->resp_keep_alive);
+			send_response(g, 200, "application/x-protobuf", n, buf, NULL, g->resp_keep_alive);
 			free(buf);
 		}
 	} else {
@@ -939,7 +939,7 @@ on_response(const ProtobufCMessage *response, const ProtobufCError *error, void 
 			send_error(g, PROTOBUF_C_ERROR_INTERNAL, 500, "the response cannot be written as JSON",
 				   g->resp_keep_alive, NULL);
 		else
-			send_response(g, 200, "application/json", b.data, b.len, NULL, g->resp_keep_alive);
+			send_response(g, 200, "application/json", b.len, b.data, NULL, g->resp_keep_alive);
 		PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&b);
 	}
 	g->resume = true;
@@ -998,14 +998,14 @@ dispatch(Gateway *g)
 		}
 	if (srv->page != NULL &&
 	    (strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0)) {
-		ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", NULL, 0 };
+		ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", 0, NULL };
 		char path[MAX_TARGET + 1];
 
 		memcpy(path, target, plen);	/* the parser limits the target */
 		path[plen] = 0;
 		if (srv->page(srv->page_data, path, &page)) {
-			send_response(g, page.status, page.content_type, page.body,
-				      page.body_len, NULL, keep);
+			send_response(g, page.status, page.content_type, page.body_len,
+				      page.body, NULL, keep);
 			free(page.body);
 			return;
 		}
@@ -1043,7 +1043,7 @@ dispatch(Gateway *g)
 		return;
 	}
 	ct = header_get(r, "content-type");
-	req_enc = ct != NULL ? encoding_of(ct, strlen(ct)) : CT_NONE;
+	req_enc = ct != NULL ? encoding_of(strlen(ct), ct) : CT_NONE;
 	if (req_enc == CT_NONE) {
 		send_error(g, PROTOBUF_C_ERROR_INVALID_ARGUMENT, 415,
 			   "Content-Type must be application/json or application/x-protobuf", keep,
@@ -1121,7 +1121,7 @@ dispatch(Gateway *g)
 			text = "{}";
 			len = 2;
 		}
-		input = protobuf_c_json_parser_feed_document(jp, text, len, NULL);
+		input = protobuf_c_json_parser_feed_document(jp, len, text, NULL);
 		if (input == NULL) {
 			char why[256];
 
@@ -1268,7 +1268,7 @@ protobuf_c_grpc__gateway_free(Gateway *g)
 }
 
 int
-protobuf_c_grpc__gateway_read(Gateway *g, const uint8_t *bytes, size_t len)
+protobuf_c_grpc__gateway_read(Gateway *g, size_t len, const uint8_t *bytes)
 {
 	if (len == 0)
 		return 0;
@@ -1287,7 +1287,7 @@ protobuf_c_grpc__gateway_read(Gateway *g, const uint8_t *bytes, size_t len)
 }
 
 ssize_t
-protobuf_c_grpc__gateway_write(Gateway *g, uint8_t *buf, size_t len)
+protobuf_c_grpc__gateway_write(Gateway *g, size_t len, uint8_t *buf)
 {
 	size_t n;
 

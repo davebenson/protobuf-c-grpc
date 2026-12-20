@@ -41,16 +41,16 @@ typedef struct Watcher {
 } Watcher;
 
 struct Entry {
-	uint8_t *key;				/* the serialized key */
 	size_t key_len;
+	uint8_t *key;				/* the serialized key */
 	uint32_t hash;
 	int exists;				/* the key has an entry: a value, or a tombstone */
 	int deleted;				/* ... a tombstone */
 	uint64_t version;
 	uint64_t stored_time_us;		/* by this node's clock */
 	ProtobufCMessage *value;		/* NULL if there is none (a tombstone, or no entry) */
-	uint8_t *value_bytes;			/* the value, serialized: what orders entries of the same version */
 	size_t value_len;
+	uint8_t *value_bytes;			/* the value, serialized: what orders entries of the same version */
 	int loaded;				/* the file has been read (always, with no directory) */
 	LoadStatus status;			/* what it held, once loaded */
 	Entry *next;				/* in its bucket */
@@ -73,8 +73,8 @@ struct Config {
 	void *now_data;
 	uint64_t max_skew_us;
 	unsigned tmp_counter;
-	Entry **table;
 	size_t table_size;			/* a power of two */
+	Entry **table;
 	size_t n_entries;			/* in the table, with an entry or not */
 	size_t n_keys;				/* those with a value */
 	size_t n_watchers;			/* open, not counting the cancelled */
@@ -157,7 +157,7 @@ pack_message(const ProtobufCMessage *message, size_t *len)
 }
 
 static uint32_t
-hash_bytes(const uint8_t *p, size_t n)		/* FNV-1a */
+hash_bytes(size_t n, const uint8_t *p)		/* FNV-1a */
 {
 	uint32_t h = 2166136261u;
 
@@ -235,7 +235,7 @@ reply_write(Config *c, const ProtobufCAsyncInvokeData *data, const Entry *now, c
 /* ---- the names of files ---- */
 
 static char *
-base64url(const uint8_t *p, size_t n)
+base64url(size_t n, const uint8_t *p)
 {
 	static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 	char *s = malloc((n + 2) / 3 * 4 + 1), *out = s;
@@ -270,7 +270,7 @@ config_service_default_key_to_filename(const ProtobufCMessage *key, void *data)
 	(void) data;
 	if (bytes == NULL)
 		return NULL;
-	name = base64url(bytes, len);
+	name = base64url(len, bytes);
 	free(bytes);
 	if (name != NULL && name[0] == 0) {	/* the empty key: a name that is not empty, and not a key of any size */
 		free(name);
@@ -409,7 +409,7 @@ file_read(Config *c, const char *path, Entry *out, char *text, size_t tsize)
 
 /* Make the file `path` hold `bytes`, all at once: a temporary file is written and synced, and renamed. */
 static int
-file_write(Config *c, const char *path, const uint8_t *bytes, size_t len, char *text, size_t tsize)
+file_write(Config *c, const char *path, size_t len, const uint8_t *bytes, char *text, size_t tsize)
 {
 	size_t tmp_size = strlen(c->dir) + 64;
 	char *tmp = malloc(tmp_size);
@@ -480,9 +480,9 @@ table_grow(Config *c)
 }
 
 static Entry *
-find_entry(Config *c, const uint8_t *key, size_t key_len, int create)
+find_entry(Config *c, size_t key_len, const uint8_t *key, int create)
 {
-	uint32_t hash = hash_bytes(key, key_len);
+	uint32_t hash = hash_bytes(key_len, key);
 	Entry *e;
 
 	for (e = c->table[hash & (c->table_size - 1)]; e != NULL; e = e->next)
@@ -647,7 +647,7 @@ do_get(Config *c, const ProtobufCAsyncInvokeData *data)
 		fail_call(data, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		return;
 	}
-	e = find_entry(c, key, len, c->dir != NULL);	/* with a directory, the file may have it */
+	e = find_entry(c, len, key, c->dir != NULL);	/* with a directory, the file may have it */
 	free(key);
 	if (e != NULL && entry_load(c, e, data->input, &code, text, sizeof text) != 0) {
 		entry_drop_if_empty(c, e);
@@ -684,7 +684,7 @@ do_get_meta(Config *c, const ProtobufCAsyncInvokeData *data)
 		fail_call(data, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		return;
 	}
-	e = find_entry(c, key, len, c->dir != NULL);
+	e = find_entry(c, len, key, c->dir != NULL);
 	free(key);
 	if (e != NULL && entry_load(c, e, data->input, &code, text, sizeof text) != 0) {
 		entry_drop_if_empty(c, e);
@@ -742,7 +742,7 @@ do_write(Config *c, const ProtobufCAsyncInvokeData *data, const ProtobufCMessage
 			goto oom;
 		}
 	}
-	e = find_entry(c, key_bytes, key_len, 1);
+	e = find_entry(c, key_len, key_bytes, 1);
 	free(key_bytes);
 	if (e == NULL) {
 		free(value_bytes);
@@ -815,7 +815,7 @@ do_write(Config *c, const ProtobufCAsyncInvokeData *data, const ProtobufCMessage
 		int bad = bytes == NULL ? (code = PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, snprintf(text, sizeof text, "out of memory"), 1)
 					: key_path(c, key, &path, &code, text, sizeof text) != 0;
 
-		if (!bad && file_write(c, path, bytes, len, text, sizeof text) != 0) {
+		if (!bad && file_write(c, path, len, bytes, text, sizeof text) != 0) {
 			bad = 1;
 			code = PROTOBUF_C_ERROR_INTERNAL;
 		}
@@ -898,7 +898,7 @@ do_watch(Config *c, const ProtobufCAsyncInvokeData *data)
 {
 	size_t len;
 	uint8_t *key = pack_message(data->input, &len);
-	Entry *e = key != NULL ? find_entry(c, key, len, 1) : NULL;
+	Entry *e = key != NULL ? find_entry(c, len, key, 1) : NULL;
 	Watcher *w;
 	ProtobufCErrorCode code;
 	char text[300];

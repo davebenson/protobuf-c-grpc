@@ -77,7 +77,7 @@ static char seen_user_agent[160];
 
 static void
 check_user_agent(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
-		 const ProtobufCGrpcHeader *headers, size_t n_headers,
+		 size_t n_headers, const ProtobufCGrpcHeader *headers,
 		 ProtobufCGrpcAuthDone done, void *done_data)
 {
 	size_t i;
@@ -91,7 +91,7 @@ check_user_agent(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo 
 
 static const char *const wanted_headers[] = { "user-agent" };
 static ProtobufCGrpcServerAuth user_agent_auth = {
-	wanted_headers, 1, check_user_agent, NULL, NULL
+	1, wanted_headers, check_user_agent, NULL, NULL
 };
 
 static void
@@ -428,12 +428,12 @@ check_describe_error(ProtobufCGrpcIoSystem *io)
 	memset(&f, 0, sizeof f);
 	f.struct_size = sizeof f;
 	io->describe_error(io, strcmp(name, "uv") == 0 ? -ECONNRESET : ECONNRESET, &f,
-			   buf, sizeof buf);
+			   sizeof buf, buf);
 	test_assert(f.adapter != NULL && f.operation == 0);
 	test_assert(f.os_errno == ECONNRESET && f.message[0] != '\0');
 	memset(&f, 0, sizeof f);
 	f.struct_size = sizeof f;
-	io->describe_error(io, resolver, &f, buf, sizeof buf);
+	io->describe_error(io, resolver, &f, sizeof buf, buf);
 	test_assert(f.operation == PROTOBUF_C_GRPC_IO_RESOLVE && f.os_errno == 0);
 	test_assert(f.message[0] != '\0' && f.code == resolver);
 }

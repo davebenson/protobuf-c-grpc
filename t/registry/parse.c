@@ -243,8 +243,8 @@ same_enum_descriptor(const ProtobufCEnumDescriptor *g, const ProtobufCEnumDescri
 /* The parsed descriptors of `text` against those of generated code: the
  * registry `gen` has the generated ones. */
 static void
-compare_with_generated(ProtobufCRegistry *gen, ProtobufCRegistry *dyn, const char *text,
-		       size_t len, size_t n_messages, size_t n_enums)
+compare_with_generated(ProtobufCRegistry *gen, ProtobufCRegistry *dyn, size_t len,
+		       const char *text, size_t n_messages, size_t n_enums)
 {
 	ProtobufCRegistryResult r;
 	size_t i;
@@ -381,8 +381,8 @@ values_equal(const ProtobufCMessage *g, const ProtobufCMessage *d)
 /* Whatever JSON text says, the bytes of the message as the generated
  * descriptor reads it. */
 typedef struct {
-	uint8_t *bytes;
 	size_t len;
+	uint8_t *bytes;
 } Packed;
 
 static protobuf_c_boolean
@@ -399,7 +399,7 @@ keep_packed(const ProtobufCMessage *m, void *data)
 static Packed
 packed_from_json(const ProtobufCMessageDescriptor *desc, const char *json)
 {
-	Packed p = { NULL, 0 };
+	Packed p = { 0, NULL };
 	ProtobufCJsonParserOptions o = PROTOBUF_C_JSON_PARSER_OPTIONS_INIT;
 	ProtobufCJsonParser *r;
 
@@ -407,7 +407,7 @@ packed_from_json(const ProtobufCMessageDescriptor *desc, const char *json)
 	o.on_message = keep_packed;
 	o.user_data = &p;
 	r = protobuf_c_json_parser_new(&o);
-	test_assert(protobuf_c_json_parser_feed(r, json, strlen(json)) &&
+	test_assert(protobuf_c_json_parser_feed(r, strlen(json), json) &&
 	       protobuf_c_json_parser_finish(r));
 	protobuf_c_json_parser_free(r);
 	test_assert(p.bytes != NULL);
@@ -503,7 +503,7 @@ test_proto3_like_generated(void)
 
 	test_assert(protobuf_c_registry_add_message_deep(gen, &json_test__all__descriptor));
 	test_assert(protobuf_c_registry_add_message_deep(gen, &json_test__secret__descriptor));
-	compare_with_generated(gen, dyn, text, len, 6, 1);
+	compare_with_generated(gen, dyn, len, text, 6, 1);
 	dall = protobuf_c_registry_find_message(dyn, "json_test.All");
 	test_assert(dall != NULL);
 
@@ -512,7 +512,7 @@ test_proto3_like_generated(void)
 	free(p.bytes);
 	/* nothing at all */
 	{
-		Packed empty = { (uint8_t *) "", 0 };
+		Packed empty = { 0, (uint8_t *) "" };
 
 		same_message_both_ways(&json_test__all__descriptor, dall, &empty);
 	}
@@ -548,7 +548,7 @@ test_proto2_like_generated(void)
 
 	test_assert(protobuf_c_registry_add_message_deep(gen, &pt2__shapes__descriptor));
 	test_assert(protobuf_c_registry_add_message_deep(gen, &pt2__defaults__descriptor));
-	compare_with_generated(gen, dyn, text, len, 6, 2);
+	compare_with_generated(gen, dyn, len, text, 6, 2);
 	dshapes = protobuf_c_registry_find_message(dyn, "pt2.Shapes");
 	ddefaults = protobuf_c_registry_find_message(dyn, "pt2.Defaults");
 	test_assert(dshapes != NULL && ddefaults != NULL);
@@ -557,7 +557,7 @@ test_proto2_like_generated(void)
 	same_message_both_ways(&pt2__shapes__descriptor, dshapes, &p);
 	free(p.bytes);
 	{
-		Packed empty = { (uint8_t *) "", 0 };
+		Packed empty = { 0, (uint8_t *) "" };
 
 		/* a required field is missing: unpack refuses it the same way */
 		test_assert(protobuf_c_message_unpack(&pt2__shapes__descriptor, NULL, 0, empty.bytes) == NULL);

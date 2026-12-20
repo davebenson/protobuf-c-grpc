@@ -184,7 +184,7 @@ set_default(Parser *P, const File *file, Field *f, const char *text)
 				c->sval = pstrdup(P, text);
 			} else {
 				c->kind = C_FLOAT;
-				c->fval = text_to_double(text, strlen(text));
+				c->fval = text_to_double(strlen(text), text);
 			}
 		} else {
 			char *end;
@@ -225,7 +225,7 @@ scalar_type(int type)
 }
 
 static void
-read_field(Parser *P, Message *m, Oneof **oneofs, size_t n_oneofs,
+read_field(Parser *P, Message *m, size_t n_oneofs, Oneof **oneofs,
 	   const Google__Protobuf__FieldDescriptorProto *d)
 {
 	const File *file = m->file;
@@ -401,7 +401,7 @@ read_message(Parser *P, File *file, Message *parent,
 			fail(P, ERR_SEMANTIC, no_pos,
 			     "%s: a field of \"%s\" is in a oneof that is not there",
 			     file->name, m->name);
-		read_field(P, m, oneofs, d->n_oneof_decl, fd);
+		read_field(P, m, d->n_oneof_decl, oneofs, fd);
 	}
 	for (i = 0; i < d->n_enum_type; i++)
 		read_enum(P, file, m, &m->features, d->enum_type[i]);

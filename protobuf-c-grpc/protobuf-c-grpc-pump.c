@@ -67,8 +67,8 @@ pump_tls_failed(ConnPump *p)
 		uint8_t buf[IO_CHUNK];
 		ssize_t n;
 
-		while ((n = p->tls->vtable->read_ciphertext(p->tls, buf, sizeof buf)) > 0)
-			if (p->io->stream_write(p->io, p->stream, buf, (size_t) n) != 0)
+		while ((n = p->tls->vtable->read_ciphertext(p->tls, sizeof buf, buf)) > 0)
+			if (p->io->stream_write(p->io, p->stream, (size_t) n, buf) != 0)
 				break;
 	}
 	protobuf_c_grpc__pump_close(p);
@@ -106,7 +106,7 @@ pump_tls_ready(ConnPump *p)
  * HTTP/2's preface is "PRI * HTTP/2.0", and no HTTP/1.1 method is PRI. Returns 1 when
  * it is known (and `p->gw` is set if it is HTTP/1.1), 0 for more bytes, -1 to close. */
 static int
-pump_decide(ConnPump *p, const uint8_t **bytes, size_t *len)
+pump_decide(ConnPump *p, size_t *len, const uint8_t **bytes)
 {
 	static const uint8_t pri[3] = { 'P', 'R', 'I' };
 
@@ -131,41 +131,41 @@ pump_decide(ConnPump *p, const uint8_t **bytes, size_t *len)
 }
 
 static int
-pump_conn_read(ConnPump *p, const uint8_t *bytes, size_t len)
+pump_conn_read(ConnPump *p, size_t len, const uint8_t *bytes)
 {
 	if (len > 0)
 		p->established = true;
 	if (p->http1 && !p->decided) {
-		int d = pump_decide(p, &bytes, &len);
+		int d = pump_decide(p, &len, &bytes);
 
 		if (d <= 0)
 			return d;
 		if (p->gw != NULL) {
-			if (protobuf_c_grpc__gateway_read(p->gw, p->sniff, p->n_sniff) < 0)
+			if (protobuf_c_grpc__gateway_read(p->gw, p->n_sniff, p->sniff) < 0)
 				return -1;
-		} else if (protobuf_c_grpc_conn_read(p->conn, p->sniff, p->n_sniff) < 0) {
+		} else if (protobuf_c_grpc_conn_read(p->conn, p->n_sniff, p->sniff) < 0) {
 			return -1;
 		}
 	}
 	if (p->gw != NULL)
-		return protobuf_c_grpc__gateway_read(p->gw, bytes, len);
-	return protobuf_c_grpc_conn_read(p->conn, bytes, len);
+		return protobuf_c_grpc__gateway_read(p->gw, len, bytes);
+	return protobuf_c_grpc_conn_read(p->conn, len, bytes);
 }
 
 /* What there is to send to the peer: the connection's, or the gateway's. */
 static ssize_t
-pump_produce(ConnPump *p, uint8_t *buf, size_t len)
+pump_produce(ConnPump *p, size_t len, uint8_t *buf)
 {
 	/* the server's HTTP/2 SETTINGS wait until it is known that the peer speaks HTTP/2 */
 	if (p->http1 && !p->decided)
 		return 0;
 	if (p->gw != NULL)
-		return protobuf_c_grpc__gateway_write(p->gw, buf, len);
-	return protobuf_c_grpc_conn_write(p->conn, buf, len);
+		return protobuf_c_grpc__gateway_write(p->gw, len, buf);
+	return protobuf_c_grpc_conn_write(p->conn, len, buf);
 }
 
 static void
-pump_received(void *data, const uint8_t *bytes, size_t len)
+pump_received(void *data, size_t len, const uint8_t *bytes)
 {
 	ConnPump *p = data;
 	uint8_t buf[IO_CHUNK];
@@ -175,25 +175,25 @@ pump_received(void *data, const uint8_t *bytes, size_t len)
 	/* data may have answers to send: ours, or the TLS handshake's */
 	protobuf_c_grpc__pump_mark(p);
 	if (p->tls == NULL) {
-		if (pump_conn_read(p, bytes, len) < 0)
+		if (pump_conn_read(p, len, bytes) < 0)
 			protobuf_c_grpc__pump_close(p);
 		return;
 	}
-	if (p->tls->vtable->feed_ciphertext(p->tls, bytes, len) < 0) {
+	if (p->tls->vtable->feed_ciphertext(p->tls, len, bytes) < 0) {
 		pump_tls_failed(p);
 		return;
 	}
 	if (!pump_tls_ready(p))
 		return;
 	for (;;) {
-		ssize_t n = p->tls->vtable->read_plaintext(p->tls, buf, sizeof buf);
+		ssize_t n = p->tls->vtable->read_plaintext(p->tls, sizeof buf, buf);
 		if (n < 0) {
 			pump_tls_failed(p);
 			return;
 		}
 		if (n == 0)
 			return;
-		if (pump_conn_read(p, buf, (size_t) n) < 0 || p->closing) {
+		if (pump_conn_read(p, (size_t) n, buf) < 0 || p->closing) {
 			protobuf_c_grpc__pump_close(p);
 			return;
 		}
@@ -237,8 +237,8 @@ protobuf_c_grpc__pump_flush(ConnPump *p)
 	if (p->closing)
 		return;
 	if (p->tls == NULL) {
-		while ((n = pump_produce(p, buf, sizeof buf)) > 0)
-			if (io->stream_write(io, p->stream, buf, (size_t) n) != 0) {
+		while ((n = pump_produce(p, sizeof buf, buf)) > 0)
+			if (io->stream_write(io, p->stream, (size_t) n, buf) != 0) {
 				protobuf_c_grpc__pump_close(p);
 				return;
 			}
@@ -248,9 +248,9 @@ protobuf_c_grpc__pump_flush(ConnPump *p)
 		}
 	} else {
 		if (pump_tls_ready(p)) {
-			while ((n = pump_produce(p, buf, sizeof buf)) > 0)
-				if (p->tls->vtable->write_plaintext(p->tls, buf,
-								    (size_t) n) < 0) {
+			while ((n = pump_produce(p, sizeof buf, buf)) > 0)
+				if (p->tls->vtable->write_plaintext(p->tls, (size_t) n,
+								    buf) < 0) {
 					pump_tls_failed(p);
 					return;
 				}
@@ -261,9 +261,9 @@ protobuf_c_grpc__pump_flush(ConnPump *p)
 		}
 		if (p->closing)
 			return;
-		while ((n = p->tls->vtable->read_ciphertext(p->tls, buf,
-							    sizeof buf)) > 0)
-			if (io->stream_write(io, p->stream, buf, (size_t) n) != 0) {
+		while ((n = p->tls->vtable->read_ciphertext(p->tls, sizeof buf,
+							    buf)) > 0)
+			if (io->stream_write(io, p->stream, (size_t) n, buf) != 0) {
 				protobuf_c_grpc__pump_close(p);
 				return;
 			}

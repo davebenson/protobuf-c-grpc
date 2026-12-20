@@ -24,7 +24,7 @@
 /* small helpers */
 
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -36,7 +36,7 @@ static void
 free_secret(char *s)
 {
 	if (s != NULL) {
-		wipe(s, strlen(s));
+		wipe(strlen(s), s);
 		free(s);
 	}
 }
@@ -51,7 +51,7 @@ mono_ms(void)
 }
 
 static void
-set_error(char *error, size_t size, const char *fmt, ...)
+set_error(size_t size, char *error, const char *fmt, ...)
 {
 	va_list ap;
 
@@ -121,7 +121,7 @@ json_string(const char *s)
 
 /* base64url without padding (RFC 7515), appended to `out`; returns the end. */
 static char *
-base64url(char *out, const unsigned char *in, size_t n)
+base64url(char *out, size_t n, const unsigned char *in)
 {
 	static const char t[] =
 		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -220,8 +220,8 @@ key_message(const ProtobufCMessage *m, void *data)
 }
 
 ProtobufCGrpcGcpKey *
-protobuf_c_grpc_gcp_key_from_json(const char *json, size_t len, char *error,
-				   size_t error_size)
+protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json, size_t error_size,
+				   char *error)
 {
 	ProtobufCJsonParserOptions ro;
 	ProtobufCJsonParser *r;
@@ -241,14 +241,14 @@ protobuf_c_grpc_gcp_key_from_json(const char *json, size_t len, char *error,
 		   PROTOBUF_C_JSON_PARSER_SINGLE_VALUE;
 	r = protobuf_c_json_parser_new(&ro);
 	if (r == NULL) {
-		set_error(error, error_size, "out of memory");
+		set_error(error_size, error, "out of memory");
 		return NULL;
 	}
-	ok = protobuf_c_json_parser_feed(r, json, len) &&
+	ok = protobuf_c_json_parser_feed(r, len, json) &&
 	     protobuf_c_json_parser_finish(r);
 	if (!ok) {
 		/* the parser's message does not quote the input */
-		set_error(error, error_size, "the key file is not valid JSON: %s",
+		set_error(error_size, error, "the key file is not valid JSON: %s",
 			  protobuf_c_json_parser_error(r)->message);
 		protobuf_c_json_parser_free(r);
 		key_fields_clear(&f);
@@ -256,18 +256,18 @@ protobuf_c_grpc_gcp_key_from_json(const char *json, size_t len, char *error,
 	}
 	protobuf_c_json_parser_free(r);
 	if (f.type != NULL && strcmp(f.type, "service_account") != 0) {
-		set_error(error, error_size,
+		set_error(error_size, error,
 			  "not a service account key (its type is \"%.40s\")", f.type);
 		goto out;
 	}
 	if (f.private_key == NULL || f.client_email == NULL) {
-		set_error(error, error_size,
+		set_error(error_size, error,
 			  "the key file has no private_key or client_email");
 		goto out;
 	}
 	k = calloc(1, sizeof *k);
 	if (k == NULL) {
-		set_error(error, error_size, "out of memory");
+		set_error(error_size, error, "out of memory");
 		goto out;
 	}
 	k->refs = 1;
@@ -281,7 +281,7 @@ protobuf_c_grpc_gcp_key_from_json(const char *json, size_t len, char *error,
 		BIO_free(bio);
 	}
 	if (k->pkey == NULL || EVP_PKEY_base_id(k->pkey) != EVP_PKEY_RSA) {
-		set_error(error, error_size, "the private key is not a PEM RSA key");
+		set_error(error_size, error, "the private key is not a PEM RSA key");
 		protobuf_c_grpc_gcp_key_free(k);
 		k = NULL;
 	}
@@ -291,7 +291,7 @@ out:
 }
 
 ProtobufCGrpcGcpKey *
-protobuf_c_grpc_gcp_key_from_file(const char *path, char *error, size_t error_size)
+protobuf_c_grpc_gcp_key_from_file(const char *path, size_t error_size, char *error)
 {
 	FILE *fp = path != NULL ? fopen(path, "rb") : NULL;
 	char *buf;
@@ -299,40 +299,40 @@ protobuf_c_grpc_gcp_key_from_file(const char *path, char *error, size_t error_si
 	ProtobufCGrpcGcpKey *k;
 
 	if (fp == NULL) {
-		set_error(error, error_size, "cannot open the key file");
+		set_error(error_size, error, "cannot open the key file");
 		return NULL;
 	}
 	buf = malloc(MAX_KEY_FILE + 1);
 	if (buf == NULL) {
 		fclose(fp);
-		set_error(error, error_size, "out of memory");
+		set_error(error_size, error, "out of memory");
 		return NULL;
 	}
 	n = fread(buf, 1, MAX_KEY_FILE + 1, fp);
 	fclose(fp);
 	if (n > MAX_KEY_FILE) {
-		wipe(buf, MAX_KEY_FILE + 1);
+		wipe(MAX_KEY_FILE + 1, buf);
 		free(buf);
-		set_error(error, error_size, "the key file is too large");
+		set_error(error_size, error, "the key file is too large");
 		return NULL;
 	}
-	k = protobuf_c_grpc_gcp_key_from_json(buf, n, error, error_size);
-	wipe(buf, MAX_KEY_FILE + 1);
+	k = protobuf_c_grpc_gcp_key_from_json(n, buf, error_size, error);
+	wipe(MAX_KEY_FILE + 1, buf);
 	free(buf);
 	return k;
 }
 
 ProtobufCGrpcGcpKey *
-protobuf_c_grpc_gcp_key_from_environment(char *error, size_t error_size)
+protobuf_c_grpc_gcp_key_from_environment(size_t error_size, char *error)
 {
 	const char *path = getenv("GOOGLE_APPLICATION_CREDENTIALS");
 
 	if (path == NULL || path[0] == '\0') {
-		set_error(error, error_size,
+		set_error(error_size, error,
 			  "GOOGLE_APPLICATION_CREDENTIALS is not set");
 		return NULL;
 	}
-	return protobuf_c_grpc_gcp_key_from_file(path, error, error_size);
+	return protobuf_c_grpc_gcp_key_from_file(path, error_size, error);
 }
 
 /* ------------------------------------------------------------------ */
@@ -369,10 +369,10 @@ jwt_sign(const ProtobufCGrpcGcpKey *k, const char *claims)
 		return NULL;
 	}
 	hdr64 = signing_input;
-	q = base64url(hdr64, (const unsigned char *) header_json, hl);
+	q = base64url(hdr64, hl, (const unsigned char *) header_json);
 	*q++ = '.';
 	clm64 = q;
-	q = base64url(clm64, (const unsigned char *) claims, cl);
+	q = base64url(clm64, cl, (const unsigned char *) claims);
 	*q = '\0';
 	free(header_json);
 
@@ -388,7 +388,7 @@ jwt_sign(const ProtobufCGrpcGcpKey *k, const char *claims)
 	if (out == NULL)
 		goto done;
 	q = out + sprintf(out, "%s.", signing_input);
-	q = base64url(q, sig, sig_len);
+	q = base64url(q, sig_len, sig);
 	*q = '\0';
 done:
 	EVP_MD_CTX_free(ctx);
@@ -524,7 +524,7 @@ gcp_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 		free_secret(jwt);
 		if (value == NULL) {
 			done(done_data, PROTOBUF_C_ERROR_INTERNAL,
-			     "gcp: the JWT could not be signed", NULL, 0);
+			     "gcp: the JWT could not be signed", 0, NULL);
 			return;
 		}
 		free_secret(g->header_value);
@@ -533,7 +533,7 @@ gcp_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 	}
 	h.name = "authorization";
 	h.value = g->header_value;
-	done(done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+	done(done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 }
 
 ProtobufCGrpcCallCredentials *

@@ -89,8 +89,8 @@ stream_read(uv_stream_t *h, ssize_t nread, const uv_buf_t *buf)
 		uv_read_stop(h);
 		s->handler.eof(s->handler.data, nread == UV_EOF ? 0 : (int) nread);
 	} else if (nread > 0) {
-		s->handler.received(s->handler.data, (const uint8_t *) buf->base,
-				    (size_t) nread);
+		s->handler.received(s->handler.data, (size_t) nread,
+				    (const uint8_t *) buf->base);
 	}
 }
 
@@ -116,8 +116,8 @@ write_done(uv_write_t *req, int status)
 }
 
 static int
-uv_stream_write_(ProtobufCGrpcIoSystem *io, void *stream, const uint8_t *data,
-		 size_t len)
+uv_stream_write_(ProtobufCGrpcIoSystem *io, void *stream, size_t len,
+		 const uint8_t *data)
 {
 	UvStream *s = stream;
 	uv_write_t *req = malloc(sizeof(*req) + len);
@@ -623,7 +623,7 @@ uv_destroy_(ProtobufCGrpcIoSystem *io)
 
 static void
 uv_describe_error_(ProtobufCGrpcIoSystem *io, int error,
-		   ProtobufCGrpcIoFailure *out, char *buf, size_t size)
+		   ProtobufCGrpcIoFailure *out, size_t size, char *buf)
 {
 	(void) io;
 	out->adapter = "uv";

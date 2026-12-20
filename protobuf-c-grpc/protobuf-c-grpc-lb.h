@@ -5,7 +5,7 @@
  * that does the rounding) uses protobuf_c_grpc_client_new() and none of this.
  *
  *     ProtobufCGrpcLbAddress addrs[] = { { "10.0.0.1", 50051 }, { "10.0.0.2", 50051 } };
- *     ProtobufCGrpcLbResolver *r = protobuf_c_grpc_lb_resolver_static_new(addrs, 2);
+ *     ProtobufCGrpcLbResolver *r = protobuf_c_grpc_lb_resolver_static_new(2, addrs);
  *
  *     ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
  *     co.host = "greeter.example.com";                  // what the client calls itself: see below
@@ -61,7 +61,7 @@ typedef struct ProtobufCGrpcLbWatcher ProtobufCGrpcLbWatcher;
  * (UNAVAILABLE) until there are some. Copies the list. Only on the loop thread.
  */
 void protobuf_c_grpc_lb_watcher_update(ProtobufCGrpcLbWatcher *watcher,
-				       const ProtobufCGrpcLbAddress *addresses, size_t n);
+				       size_t n, const ProtobufCGrpcLbAddress *addresses);
 
 /** The resolver could not find out. The addresses that there were stay in use. (Kept for the
  *  failure messages of calls that have no address.) */
@@ -88,7 +88,7 @@ struct ProtobufCGrpcLbResolver {
 
 /** The addresses of a list that does not change by itself (copied); NULL if out of memory. The client frees it:
  *  do not use it after the client is freed. */
-ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_new(const ProtobufCGrpcLbAddress *addresses, size_t n);
+ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_new(size_t n, const ProtobufCGrpcLbAddress *addresses);
 
 typedef struct ProtobufCGrpcLbResolverDnsOptions {
 	/** sizeof(ProtobufCGrpcLbResolverDnsOptions). */
@@ -128,7 +128,7 @@ ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpc
  *  registry's callbacks, say) does; on the loop thread, once the resolver is in use. 0, or -1 if out of memory
  *  (the old list stays). */
 int protobuf_c_grpc_lb_resolver_static_set(ProtobufCGrpcLbResolver *resolver,
-					   const ProtobufCGrpcLbAddress *addresses, size_t n);
+					   size_t n, const ProtobufCGrpcLbAddress *addresses);
 
 /* ------------------------------------------------------------------ */
 /* Policies */
@@ -157,7 +157,7 @@ struct ProtobufCGrpcLbPolicy {
 	const char *name;
 	/** The subchannels that there are now, in the order that the resolver gave them (the array stays valid
 	 *  until the next call of this). Those that were there before are the same objects. */
-	void (*update)(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *const *subchannels, size_t n);
+	void (*update)(ProtobufCGrpcLbPolicy *self, size_t n, ProtobufCGrpcLbSubchannel *const *subchannels);
 	/** The subchannel for a new call, or NULL if there is none now (the call fails). A subchannel that is
 	 *  idle is connected by being picked; a call given to one that is connecting waits for it. */
 	ProtobufCGrpcLbSubchannel *(*pick)(ProtobufCGrpcLbPolicy *self);

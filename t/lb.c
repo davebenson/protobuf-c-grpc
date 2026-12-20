@@ -130,7 +130,7 @@ counting_start(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io, Protobu
 	Counting *c = (Counting *) self;
 
 	(void) io;
-	protobuf_c_grpc_lb_watcher_update(w, &c->addr, 1);
+	protobuf_c_grpc_lb_watcher_update(w, 1, &c->addr);
 	return 0;
 }
 
@@ -232,7 +232,7 @@ main(void)
 	memset(ab, 0, sizeof ab);
 	ab[0].host = "127.0.0.1"; ab[0].port = pa;
 	ab[1].host = "127.0.0.1"; ab[1].port = pb;
-	res = protobuf_c_grpc_lb_resolver_static_new(ab, 2);
+	res = protobuf_c_grpc_lb_resolver_static_new(2, ab);
 	test_assert(res != NULL);
 	co.host = "greeter.test";
 	co.server_name = NULL;
@@ -285,7 +285,7 @@ main(void)
 	/* the same addresses in the other order: nothing is reconnected, and the one in use is still used */
 	list[0] = ab[1];
 	list[1] = ab[0];
-	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 2) == 0);
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, 2, list) == 0);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 2);
 	test_assert(protobuf_c_grpc_lb_client_subchannel(client, 1) == a_sub);
 	r = call(client, loop);
@@ -294,20 +294,20 @@ main(void)
 	/* a duplicate, and an address written another way, are the same address */
 	list[0] = ab[0];
 	list[1] = ab[0];
-	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 2) == 0);
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, 2, list) == 0);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 1);
 	test_assert(protobuf_c_grpc_lb_client_subchannel(client, 0) == a_sub);
 	test_assert(seen.n_lists == 3 && seen.last_addresses == 1 && seen.last_added == 0 && seen.last_removed == 1);
 
 	/* A leaves the list: its connection goes (nothing is on it), and B takes the calls */
 	list[0] = ab[1];
-	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 1) == 0);
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, 1, list) == 0);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 1);
 	r = call(client, loop);
 	test_assert(r.code == 0 && strcmp(r.who, "B") == 0);
 
 	/* nothing to call */
-	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 0) == 0);
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, 0, list) == 0);
 	test_assert(protobuf_c_grpc_lb_client_n_subchannels(client) == 0);
 	r = call(client, loop);
 	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE);
@@ -315,7 +315,7 @@ main(void)
 
 	/* and A is back, with a new connection */
 	list[0] = ab[0];
-	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 1) == 0);
+	test_assert(protobuf_c_grpc_lb_resolver_static_set(res, 1, list) == 0);
 	r = call(client, loop);
 	test_assert(r.code == 0 && strcmp(r.who, "A") == 0);
 
@@ -327,7 +327,7 @@ main(void)
 		char seq[8];
 		int i;
 
-		res = protobuf_c_grpc_lb_resolver_static_new(ab, 2);
+		res = protobuf_c_grpc_lb_resolver_static_new(2, ab);
 		test_assert(res != NULL);
 		lo.resolver = res;
 		lo.policy = protobuf_c_grpc_lb_policy_round_robin_new();
@@ -346,7 +346,7 @@ main(void)
 		test_assert(protobuf_c_grpc_lb_subchannel_state(protobuf_c_grpc_lb_client_subchannel(rr, 1))
 			    == PROTOBUF_C_GRPC_LB_READY);
 		list[0] = ab[1];
-		test_assert(protobuf_c_grpc_lb_resolver_static_set(res, list, 1) == 0);
+		test_assert(protobuf_c_grpc_lb_resolver_static_set(res, 1, list) == 0);
 		for (i = 0; i < 3; i++) {
 			r = call(rr, loop);
 			test_assert(r.code == 0 && strcmp(r.who, "B") == 0);

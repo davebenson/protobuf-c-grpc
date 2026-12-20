@@ -30,8 +30,8 @@ typedef struct Job Job;
 struct Job {
 	Job *next;
 	int kind;			/* 0 hello, 1 many, 2 sum */
-	char name[48];
 	int count;
+	char name[48];
 	Example__HelloReply_AsyncSvcClosure cl;
 	void *d;
 	ProtobufCPushStream *responses;	/* of kind 1 */
@@ -102,18 +102,18 @@ worker(void *arg)
 				snprintf(echo, sizeof echo, "%s!", j->who);
 				t[0].name = "x-echo";
 				t[0].value = echo;
-				if (protobuf_c_grpc_server_call_set_trailers(j->call, t, 1) == 0)
+				if (protobuf_c_grpc_server_call_set_trailers(j->call, 1, t) == 0)
 					atomic_fetch_add(&n_trailers_ok, 1);
 				else
 					atomic_fetch_add(&n_trailers_bad, 1);
 				/* once for a call */
-				if (protobuf_c_grpc_server_call_set_trailers(j->call, t, 1) == 0)
+				if (protobuf_c_grpc_server_call_set_trailers(j->call, 1, t) == 0)
 					atomic_fetch_add(&n_trailers_bad, 1);
 			}
 			j->cl(&reply, NULL, j->d);
 			if (j->call != NULL) {
 				/* answered: the status is decided, no more trailers */
-				if (protobuf_c_grpc_server_call_set_trailers(j->call, NULL, 0) == 0)
+				if (protobuf_c_grpc_server_call_set_trailers(j->call, 0, NULL) == 0)
 					atomic_fetch_add(&n_trailers_bad, 1);
 				protobuf_c_grpc_server_call_unref(j->call);
 			}

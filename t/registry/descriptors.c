@@ -50,7 +50,7 @@ show(const ProtobufCRegistryResult *res)
 }
 
 static void
-test_against_generated(const uint8_t *data, size_t len)
+test_against_generated(size_t len, const uint8_t *data)
 {
 	ProtobufCRegistry *gen = generated();
 	ProtobufCRegistry *dyn = protobuf_c_registry_new(NULL);
@@ -115,7 +115,7 @@ test_against_generated(const uint8_t *data, size_t len)
 
 /* What the parser makes of svc.proto is what protoc says of it. */
 static void
-test_parser_services(const uint8_t *data, size_t len)
+test_parser_services(size_t len, const uint8_t *data)
 {
 	ProtobufCRegistry *r = protobuf_c_registry_new(NULL);
 	ProtobufCRegistryResult res;
@@ -142,7 +142,7 @@ test_parser_services(const uint8_t *data, size_t len)
 }
 
 static void
-test_conflict(const uint8_t *data, size_t len)
+test_conflict(size_t len, const uint8_t *data)
 {
 	ProtobufCRegistry *r = generated();
 	Google__Protobuf__FileDescriptorSet *set =
@@ -177,7 +177,7 @@ field(const ProtobufCMessageDescriptor *d, const char *name)
 }
 
 static void
-test_editions(const uint8_t *data, size_t len)
+test_editions(size_t len, const uint8_t *data)
 {
 	ProtobufCRegistry *r = protobuf_c_registry_new(NULL);
 	ProtobufCRegistryResult res;
@@ -213,7 +213,7 @@ test_editions(const uint8_t *data, size_t len)
 }
 
 static void
-test_group(const uint8_t *data, size_t len)
+test_group(size_t len, const uint8_t *data)
 {
 	ProtobufCRegistry *r = protobuf_c_registry_new(NULL);
 	ProtobufCRegistryResult res;
@@ -228,7 +228,7 @@ test_group(const uint8_t *data, size_t len)
 
 /* A server may send anything: damaged sets must be refused, not crash. */
 static void
-test_damaged(const uint8_t *data, size_t len)
+test_damaged(size_t len, const uint8_t *data)
 {
 	uint8_t *copy = malloc(len);
 	unsigned seed = 1, i, k, accepted = 0;
@@ -259,13 +259,13 @@ main(int argc, char **argv)
 	data = read_all(argv[1], &len);
 	ed = read_all(argv[2], &elen);
 	grp = read_all(argv[3], &glen);
-	test_against_generated(data, len);
-	test_parser_services(data, len);
-	test_conflict(data, len);
-	test_editions(ed, elen);
-	test_group(grp, glen);
-	test_damaged(data, len);
-	test_damaged(ed, elen);
+	test_against_generated(len, data);
+	test_parser_services(len, data);
+	test_conflict(len, data);
+	test_editions(elen, ed);
+	test_group(glen, grp);
+	test_damaged(len, data);
+	test_damaged(elen, ed);
 	free(data);
 	free(ed);
 	free(grp);

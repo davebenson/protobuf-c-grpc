@@ -448,8 +448,8 @@ char* FastHexToBuffer(int i, char* buffer)
   return buffer;
 }
 
-static int CEscapeInternal(const char* src, int src_len, char* dest,
-                           int dest_len, bool use_hex) {
+static int CEscapeInternal(int src_len, const char* src, int dest_len,
+                           char* dest, bool use_hex) {
   const char* src_end = src + src_len;
   int used = 0;
   bool last_hex_escape = false; // true if last output char was \xNN
@@ -494,8 +494,8 @@ static int CEscapeInternal(const char* src, int src_len, char* dest,
 std::string CEscape(compat::StringView src) {
   const int dest_length = src.size() * 4 + 1; // Maximum possible expansion
   std::unique_ptr<char[]> dest(new char[dest_length]);
-  const int len = CEscapeInternal(src.data(), src.size(),
-                                  dest.get(), dest_length, false);
+  const int len = CEscapeInternal(src.size(), src.data(),
+                                  dest_length, dest.get(), false);
   GOOGLE_DCHECK_GE(len, 0);
   return std::string(dest.get(), len);
 }

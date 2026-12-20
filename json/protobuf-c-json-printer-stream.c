@@ -166,7 +166,7 @@ stream_print(JsonPrinter *w, const ProtobufCMessage *message, ProtobufCBuffer *b
 		out_put(&o, '\n');
 	json_out_flush(&o);
 	if (w->options.flags & PROTOBUF_C_JSON_PRINT_SECURE)
-		json_print_wipe(o.buf, sizeof o.buf);
+		json_print_wipe(sizeof o.buf, o.buf);
 	return ok;
 }
 

@@ -143,7 +143,7 @@ check_cred(const char *scheme, const char *userpass)
 
 	encode(userpass, enc);
 	snprintf(value, sizeof value, "%s%s", scheme, enc);
-	auth->check(auth, &info, &h, 1, verdict, NULL);
+	auth->check(auth, &info, 1, &h, verdict, NULL);
 }
 
 static void
@@ -151,7 +151,7 @@ check_raw(const char *value)
 {
 	ProtobufCGrpcHeader h = { "authorization", value };
 
-	auth->check(auth, &info, &h, 1, verdict, NULL);
+	auth->check(auth, &info, 1, &h, verdict, NULL);
 }
 
 #define expect(s, m) expect_at(__LINE__, s, m)
@@ -248,7 +248,7 @@ main(void)
 	expect(PROTOBUF_C_ERROR_UNAUTHENTICATED, NULL);
 	check_raw("Basicxyz");
 	expect(PROTOBUF_C_ERROR_UNAUTHENTICATED, NULL);
-	auth->check(auth, &info, NULL, 0, verdict, NULL);
+	auth->check(auth, &info, 0, NULL, verdict, NULL);
 	expect(PROTOBUF_C_ERROR_UNAUTHENTICATED, NULL);
 	test_assert(n_checks == 0);
 	/* an embedded NUL is refused rather than truncating the password */

@@ -195,7 +195,7 @@ get_contiguous_message_size(const ProtobufCMessage *message)
 
 /* Take the next piece of the block: `len` bytes, copied from `data`. */
 static void *
-contiguous_append(uint8_t *output_buffer, size_t *used, const void *data, size_t len)
+contiguous_append(uint8_t *output_buffer, size_t *used, size_t len, const void *data)
 {
 	void *rv;
 
@@ -221,7 +221,7 @@ pack_contiguous(const ProtobufCMessage *message, uint8_t *output_buffer)
 	unsigned f, i;
 
 	/* everything that is not a pointer is right already */
-	contiguous_append(output_buffer, &used, message, desc->sizeof_message);
+	contiguous_append(output_buffer, &used, desc->sizeof_message, message);
 
 	for (f = 0; f < desc->n_fields; f++) {
 		const ProtobufCFieldDescriptor *field = desc->fields + f;
@@ -240,8 +240,8 @@ pack_contiguous(const ProtobufCMessage *message, uint8_t *output_buffer)
 				*(void **) member = NULL;
 				continue;
 			}
-			arr = contiguous_append(output_buffer, &used, arr,
-						n * sizeof_elt_in_repeated_array(type));
+			arr = contiguous_append(output_buffer, &used, n * sizeof_elt_in_repeated_array(type),
+						arr);
 			*(void **) member = arr;
 			for (i = 0; i < n; i++) {
 				if (type == PROTOBUF_C_TYPE_STRING) {
@@ -249,12 +249,12 @@ pack_contiguous(const ProtobufCMessage *message, uint8_t *output_buffer)
 
 					if (string_is_owned(*s, NULL))
 						*s = contiguous_append(output_buffer, &used,
-								       *s, strlen(*s) + 1);
+								       strlen(*s) + 1, *s);
 				} else if (type == PROTOBUF_C_TYPE_BYTES) {
 					ProtobufCBinaryData *bd = (ProtobufCBinaryData *) arr + i;
 
 					bd->data = contiguous_append(output_buffer, &used,
-								     bd->data, bd->len);
+								     bd->len, bd->data);
 				} else if (type == PROTOBUF_C_TYPE_MESSAGE) {
 					ProtobufCMessage **sub = (ProtobufCMessage **) arr + i;
 
@@ -270,12 +270,12 @@ pack_contiguous(const ProtobufCMessage *message, uint8_t *output_buffer)
 			char **s = member;
 
 			if (string_is_owned(*s, field->default_value))
-				*s = contiguous_append(output_buffer, &used, *s, strlen(*s) + 1);
+				*s = contiguous_append(output_buffer, &used, strlen(*s) + 1, *s);
 		} else if (type == PROTOBUF_C_TYPE_BYTES) {
 			ProtobufCBinaryData *bd = member;
 
 			if (bytes_are_owned(bd, field->default_value))
-				bd->data = contiguous_append(output_buffer, &used, bd->data, bd->len);
+				bd->data = contiguous_append(output_buffer, &used, bd->len, bd->data);
 		} else if (type == PROTOBUF_C_TYPE_MESSAGE) {
 			ProtobufCMessage **sub = member;
 
@@ -288,12 +288,12 @@ pack_contiguous(const ProtobufCMessage *message, uint8_t *output_buffer)
 		}
 	}
 
-	copy->unknown_fields = contiguous_append(output_buffer, &used, message->unknown_fields,
-		message->n_unknown_fields * sizeof(ProtobufCMessageUnknownField));
+	copy->unknown_fields = contiguous_append(output_buffer, &used, message->n_unknown_fields * sizeof(ProtobufCMessageUnknownField),
+		message->unknown_fields);
 	for (i = 0; i < copy->n_unknown_fields; i++)
 		copy->unknown_fields[i].data =
-			contiguous_append(output_buffer, &used, copy->unknown_fields[i].data,
-					  copy->unknown_fields[i].len);
+			contiguous_append(output_buffer, &used, copy->unknown_fields[i].len,
+					  copy->unknown_fields[i].data);
 	return used;
 }
 

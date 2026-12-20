@@ -116,7 +116,7 @@ int proto_wait_go(int fd);			/* 0 after "go\n"; -1 */
 void proto_result(int fd, const Result *r);	/* write the result line */
 /* The driver's side: read a line (without its newline), 0, or -1 at end of
  * file or error; parse a result line. */
-int proto_read_line(int fd, char *buf, size_t size);
+int proto_read_line(int fd, size_t size, char *buf);
 int proto_parse_result(const char *line, Result *r);
 
 /* ---- the implementations ---- */

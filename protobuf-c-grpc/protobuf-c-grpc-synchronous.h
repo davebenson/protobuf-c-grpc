@@ -64,8 +64,8 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	ProtobufCGrpcCallCredentials *credentials;
 	bool allow_insecure_credentials;
 	/** Observers of events and statistics: as for ProtobufCGrpcClientOptions. */
-	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	ProtobufCGrpcObserver *const *observers;
 	uint64_t keepalive_time_ms;
 	uint64_t keepalive_timeout_ms;
 	bool keepalive_without_calls;
@@ -80,8 +80,8 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	/** As ProtobufCGrpcClientOptions::user_agent. */
 	const char *user_agent;
 	/** As the same-named members of ProtobufCGrpcClientOptions. */
-	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 	/** As ProtobufCGrpcClientOptions::status_registry. */
@@ -177,8 +177,8 @@ typedef struct ProtobufCGrpcSyncCaller {
 	/** As the same-named members of ProtobufCGrpcClientCaller, which says what
 	 *  they mean. `headers` runs with the loop, on whichever thread is running
 	 *  it, and must neither make calls that wait nor wait, like `status`. */
-	const ProtobufCGrpcHeader *request_headers;
 	size_t n_request_headers;
+	const ProtobufCGrpcHeader *request_headers;
 	ProtobufCGrpcHeadersFn headers;
 	/** As ProtobufCGrpcClientCaller::compression. */
 	ProtobufCGrpcCompressionMode compression;

@@ -43,13 +43,13 @@ pump(Sess *c, Sess *s)
 		ssize_t n;
 		int moved = 0;
 
-		while ((n = c->vtable->read_ciphertext(c, buf, sizeof buf)) > 0) {
+		while ((n = c->vtable->read_ciphertext(c, sizeof buf, buf)) > 0) {
 			moved = 1;
-			s->vtable->feed_ciphertext(s, buf, (size_t) n);
+			s->vtable->feed_ciphertext(s, (size_t) n, buf);
 		}
-		while ((n = s->vtable->read_ciphertext(s, buf, sizeof buf)) > 0) {
+		while ((n = s->vtable->read_ciphertext(s, sizeof buf, buf)) > 0) {
 			moved = 1;
-			c->vtable->feed_ciphertext(c, buf, (size_t) n);
+			c->vtable->feed_ciphertext(c, (size_t) n, buf);
 		}
 		if (!moved)
 			return;
@@ -66,12 +66,12 @@ transfer(Sess *from, Sess *to, size_t len, Sess *c, Sess *s)
 
 	for (i = 0; i < len; i++)
 		data[i] = (uint8_t) (i * 31 + len);
-	test_assert(from->vtable->write_plaintext(from, data, len) == (ssize_t) len);
+	test_assert(from->vtable->write_plaintext(from, len, data) == (ssize_t) len);
 	while (have < len) {
 		ssize_t n;
 
 		pump(c, s);
-		n = to->vtable->read_plaintext(to, got + have, len - have);
+		n = to->vtable->read_plaintext(to, len - have, got + have);
 		test_assert(n >= 0);
 		have += (size_t) n;
 		if (n == 0 && have < len)
@@ -126,7 +126,7 @@ pair(const char *what,
 	pump(c, s);
 	test_assert(c->vtable->handshake_state(c) == -1);
 	test_assert(s->vtable->handshake_state(s) != 1 ||
-	       s->vtable->read_plaintext(s, (uint8_t[1]) { 0 }, 1) < 0);
+	       s->vtable->read_plaintext(s, 1, (uint8_t[1]) { 0 }) < 0);
 	c->vtable->destroy(c);
 	s->vtable->destroy(s);
 

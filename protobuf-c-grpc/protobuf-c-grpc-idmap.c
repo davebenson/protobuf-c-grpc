@@ -18,7 +18,7 @@ home_slot(int64_t id, size_t n_slots)
 /* The slot holding `id`, or the empty one where it belongs. There is always
  * an empty slot, so this ends. */
 static size_t
-find_slot(const ProtobufCGrpc__IdSlot *slots, size_t n_slots, int64_t id)
+find_slot(size_t n_slots, const ProtobufCGrpc__IdSlot *slots, int64_t id)
 {
 	size_t i = home_slot(id, n_slots);
 
@@ -41,7 +41,7 @@ grow(ProtobufCGrpc__IdMap *map)
 		return -1;
 	for (i = 0; i < map->n_slots; i++)
 		if (map->slots[i].id != 0)
-			slots[find_slot(slots, n, map->slots[i].id)] =
+			slots[find_slot(n, slots, map->slots[i].id)] =
 				map->slots[i];
 	free(map->slots);
 	map->slots = slots;
@@ -58,7 +58,7 @@ protobuf_c_grpc__idmap_insert(ProtobufCGrpc__IdMap *map, int64_t id,
 	/* at most 3/4 full */
 	if ((map->n_used + 1) * 4 > map->n_slots * 3 && grow(map) != 0)
 		return -1;
-	i = find_slot(map->slots, map->n_slots, id);
+	i = find_slot(map->n_slots, map->slots, id);
 	map->slots[i].id = id;
 	map->slots[i].value = value;
 	map->n_used++;
@@ -72,7 +72,7 @@ protobuf_c_grpc__idmap_get(const ProtobufCGrpc__IdMap *map, int64_t id)
 
 	if (id <= 0 || map->n_slots == 0)
 		return NULL;
-	i = find_slot(map->slots, map->n_slots, id);
+	i = find_slot(map->n_slots, map->slots, id);
 	return map->slots[i].id == id ? map->slots[i].value : NULL;
 }
 
@@ -84,7 +84,7 @@ protobuf_c_grpc__idmap_remove(ProtobufCGrpc__IdMap *map, int64_t id)
 
 	if (id <= 0 || map->n_slots == 0)
 		return NULL;
-	i = find_slot(map->slots, map->n_slots, id);
+	i = find_slot(map->n_slots, map->slots, id);
 	if (map->slots[i].id != id)
 		return NULL;
 	value = map->slots[i].value;

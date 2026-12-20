@@ -8,13 +8,13 @@
 typedef struct {
 	ProtobufCGrpcLbResolver base;		/* first */
 	ProtobufCGrpcLbWatcher *watcher;
-	ProtobufCGrpcLbAddress *addrs;		/* deep copies */
 	size_t n;
+	ProtobufCGrpcLbAddress *addrs;		/* deep copies */
 	char *target;
 } Static;
 
 static void
-list_free(ProtobufCGrpcLbAddress *a, size_t n)
+list_free(size_t n, ProtobufCGrpcLbAddress *a)
 {
 	size_t i;
 
@@ -26,7 +26,7 @@ list_free(ProtobufCGrpcLbAddress *a, size_t n)
 }
 
 static ProtobufCGrpcLbAddress *
-list_copy(const ProtobufCGrpcLbAddress *a, size_t n)
+list_copy(size_t n, const ProtobufCGrpcLbAddress *a)
 {
 	ProtobufCGrpcLbAddress *c = calloc(n ? n : 1, sizeof *c);
 	size_t i;
@@ -38,7 +38,7 @@ list_copy(const ProtobufCGrpcLbAddress *a, size_t n)
 		c[i].host = a[i].host != NULL ? strdup(a[i].host) : NULL;
 		c[i].server_name = a[i].server_name != NULL ? strdup(a[i].server_name) : NULL;
 		if ((a[i].host != NULL && c[i].host == NULL) || (a[i].server_name != NULL && c[i].server_name == NULL)) {
-			list_free(c, i + 1);
+			list_free(i + 1, c);
 			return NULL;
 		}
 	}
@@ -52,7 +52,7 @@ static_start(ProtobufCGrpcLbResolver *self, ProtobufCGrpcIoSystem *io, ProtobufC
 
 	(void) io;
 	s->watcher = watcher;
-	protobuf_c_grpc_lb_watcher_update(watcher, s->addrs, s->n);
+	protobuf_c_grpc_lb_watcher_update(watcher, s->n, s->addrs);
 	return 0;
 }
 
@@ -61,7 +61,7 @@ static_destroy(ProtobufCGrpcLbResolver *self)
 {
 	Static *s = (Static *) self;
 
-	list_free(s->addrs, s->n);
+	list_free(s->n, s->addrs);
 	free(s->target);
 	free(s);
 }
@@ -89,13 +89,13 @@ make_target(Static *s)
 }
 
 ProtobufCGrpcLbResolver *
-protobuf_c_grpc_lb_resolver_static_new(const ProtobufCGrpcLbAddress *addresses, size_t n)
+protobuf_c_grpc_lb_resolver_static_new(size_t n, const ProtobufCGrpcLbAddress *addresses)
 {
 	Static *s = calloc(1, sizeof *s);
 
 	if (s == NULL)
 		return NULL;
-	s->addrs = list_copy(addresses, n);
+	s->addrs = list_copy(n, addresses);
 	if (s->addrs == NULL) {
 		free(s);
 		return NULL;
@@ -108,17 +108,17 @@ protobuf_c_grpc_lb_resolver_static_new(const ProtobufCGrpcLbAddress *addresses, 
 }
 
 int
-protobuf_c_grpc_lb_resolver_static_set(ProtobufCGrpcLbResolver *resolver, const ProtobufCGrpcLbAddress *addresses, size_t n)
+protobuf_c_grpc_lb_resolver_static_set(ProtobufCGrpcLbResolver *resolver, size_t n, const ProtobufCGrpcLbAddress *addresses)
 {
 	Static *s = (Static *) resolver;
-	ProtobufCGrpcLbAddress *copy = list_copy(addresses, n);
+	ProtobufCGrpcLbAddress *copy = list_copy(n, addresses);
 
 	if (copy == NULL)
 		return -1;
-	list_free(s->addrs, s->n);
+	list_free(s->n, s->addrs);
 	s->addrs = copy;
 	s->n = n;
 	if (s->watcher != NULL)
-		protobuf_c_grpc_lb_watcher_update(s->watcher, s->addrs, s->n);
+		protobuf_c_grpc_lb_watcher_update(s->watcher, s->n, s->addrs);
 	return 0;
 }

@@ -678,7 +678,7 @@ remove_dir(const char *dir)
 
 /* what is in the file, or -1 */
 static ssize_t
-slurp(const char *path, uint8_t *buf, size_t size)
+slurp(const char *path, size_t size, uint8_t *buf)
 {
 	int fd = open(path, O_RDONLY);
 	ssize_t n;
@@ -746,7 +746,7 @@ static Cfgtest__SettingsEntry *
 read_entry_file(const char *path)
 {
 	uint8_t buf[512];
-	ssize_t n = slurp(path, buf, sizeof buf);
+	ssize_t n = slurp(path, sizeof buf, buf);
 
 	if (n < 0)
 		return NULL;

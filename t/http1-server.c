@@ -134,8 +134,8 @@ on_grpc_reply(const Example__HelloReply *reply, const ProtobufCError *error, voi
 typedef struct {
 	int status;
 	char head[2048];
-	uint8_t body[2048];
 	size_t body_len;
+	uint8_t body[2048];
 	bool closed;			/* the server closed the connection */
 } Resp;
 
@@ -163,7 +163,7 @@ dial(unsigned port)
 }
 
 static void
-send_all(int fd, const char *s, size_t n)
+send_all(int fd, size_t n, const char *s)
 {
 	while (n > 0) {
 		ssize_t w = write(fd, s, n);
@@ -236,21 +236,21 @@ read_response(int fd, Resp *r)
 
 /* a request with a Content-Length body */
 static void
-post(int fd, const char *path, const char *headers, const char *body, size_t len, Resp *r)
+post(int fd, const char *path, const char *headers, size_t len, const char *body, Resp *r)
 {
 	char head[1024];
 	int n = snprintf(head, sizeof head, "POST %s HTTP/1.1\r\nHost: t\r\nContent-Length: %zu\r\n%s\r\n",
 			 path, len, headers);
 
-	send_all(fd, head, (size_t) n);
-	send_all(fd, body, len);
+	send_all(fd, (size_t) n, head);
+	send_all(fd, len, body);
 	read_response(fd, r);
 }
 
 #define JSON "Content-Type: application/json\r\n"
 #define PROTO "Content-Type: application/x-protobuf\r\n"
 #define SAY "/example.Greeter/SayHello"
-#define S(x) (x), strlen(x)
+#define S(x) strlen(x), (x)
 
 static unsigned port, port2;
 static volatile int client_done;
@@ -266,78 +266,78 @@ client_thread(void *unused)
 	(void) unused;
 	/* JSON in, JSON out; and the connection stays open for the next ones */
 	fd = dial(port);
-	post(fd, SAY, JSON, "{\"name\":\"ann\"}", 14, &r);
+	post(fd, SAY, JSON, 14, "{\"name\":\"ann\"}", &r);
 	if (r.status != 200)
 		fprintf(stderr, "%s%.*s\n", r.head, (int) r.body_len, (char *) r.body);
 	test_assert(r.status == 200);
 	test_assert(find_ci(r.head, "content-type: application/json\r\n") != NULL);
 	test_assert(BODY_IS(&r, "{\"message\":\"ann\"}"));
 	/* a charset parameter, and the empty body as the empty message */
-	post(fd, SAY, "Content-Type: application/json; charset=utf-8\r\n", "", 0, &r);
+	post(fd, SAY, "Content-Type: application/json; charset=utf-8\r\n", 0, "", &r);
 	test_assert(r.status == 200 && BODY_IS(&r, "{}"));
 	/* protobuf in, protobuf out: field 1 is the name */
-	post(fd, SAY, PROTO, "\x0a\x03" "bob", 5, &r);
+	post(fd, SAY, PROTO, 5, "\x0a\x03" "bob", &r);
 	if (r.status != 200)
 		fprintf(stderr, "%s%.*s\n", r.head, (int) r.body_len, (char *) r.body);
 	test_assert(r.status == 200);
 	test_assert(find_ci(r.head, "content-type: application/x-protobuf\r\n") != NULL);
 	test_assert(r.body_len == 5 && memcmp(r.body, "\x0a\x03" "bob", 5) == 0);
 	/* JSON in, protobuf out, by Accept */
-	post(fd, SAY, JSON "Accept: application/x-protobuf\r\n", "{\"name\":\"cy\"}", 13, &r);
+	post(fd, SAY, JSON "Accept: application/x-protobuf\r\n", 13, "{\"name\":\"cy\"}", &r);
 	test_assert(r.status == 200 && r.body_len == 4 && memcmp(r.body, "\x0a\x02" "cy", 4) == 0);
 	/* the highest q wins; a wildcard is the request's type */
 	post(fd, SAY, PROTO "Accept: application/json;q=0.5, application/x-protobuf;q=0.9\r\n",
-	     "\x0a\x01" "d", 3, &r);
+	     3, "\x0a\x01" "d", &r);
 	test_assert(r.status == 200 && r.body_len == 3);
-	post(fd, SAY, PROTO "Accept: */*\r\n", "\x0a\x01" "e", 3, &r);
+	post(fd, SAY, PROTO "Accept: */*\r\n", 3, "\x0a\x01" "e", &r);
 	test_assert(r.status == 200 && r.body_len == 3 && r.body[0] == 0x0a);
 	/* an Accept with nothing we write */
-	post(fd, SAY, JSON "Accept: text/html\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "Accept: text/html\r\n", 2, "{}", &r);
 	test_assert(r.status == 406);
 	test_assert(find_ci((char *) r.body, "\"code\":\"invalid_argument\"") != NULL);
 	/* the other names of the protobuf type */
-	post(fd, SAY, "Content-Type: application/vnd.google.protobuf\r\n", "\x0a\x01" "f", 3, &r);
+	post(fd, SAY, "Content-Type: application/vnd.google.protobuf\r\n", 3, "\x0a\x01" "f", &r);
 	test_assert(r.status == 200);
 
 	/* the errors */
-	post(fd, SAY, "Content-Type: text/plain\r\n", "x", 1, &r);
+	post(fd, SAY, "Content-Type: text/plain\r\n", 1, "x", &r);
 	test_assert(r.status == 415 && find_ci(r.head, "accept-post:") != NULL);
-	post(fd, SAY, "", "x", 1, &r);
+	post(fd, SAY, "", 1, "x", &r);
 	test_assert(r.status == 415);
-	post(fd, SAY, JSON "Content-Encoding: gzip\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "Content-Encoding: gzip\r\n", 2, "{}", &r);
 	test_assert(r.status == 415);
-	post(fd, SAY, JSON, "{\"name\":", 8, &r);
+	post(fd, SAY, JSON, 8, "{\"name\":", &r);
 	test_assert(r.status == 400 && find_ci((char *) r.body, "invalid_argument") != NULL);
-	post(fd, SAY, JSON, "{\"nome\":\"x\"}", 12, &r);	/* a field it has not */
+	post(fd, SAY, JSON, 12, "{\"nome\":\"x\"}", &r);	/* a field it has not */
 	test_assert(r.status == 400);
-	post(fd, SAY, PROTO, "\x0a\x09" "x", 3, &r);		/* a length that is not there */
+	post(fd, SAY, PROTO, 3, "\x0a\x09" "x", &r);		/* a length that is not there */
 	test_assert(r.status == 400);
-	post(fd, "/example.Greeter/Nope", JSON, "{}", 2, &r);
+	post(fd, "/example.Greeter/Nope", JSON, 2, "{}", &r);
 	test_assert(r.status == 404 && find_ci((char *) r.body, "\"code\":\"unimplemented\"") != NULL);
-	post(fd, "/example.Nobody/SayHello", JSON, "{}", 2, &r);
+	post(fd, "/example.Nobody/SayHello", JSON, 2, "{}", &r);
 	test_assert(r.status == 404);
-	post(fd, "/SayHello", JSON, "{}", 2, &r);
+	post(fd, "/SayHello", JSON, 2, "{}", &r);
 	test_assert(r.status == 404);
-	post(fd, "/example.Greeter/SayHello?x=1", JSON, "{\"name\":\"q\"}", 12, &r);	/* the query is ignored */
+	post(fd, "/example.Greeter/SayHello?x=1", JSON, 12, "{\"name\":\"q\"}", &r);	/* the query is ignored */
 	test_assert(r.status == 200);
-	post(fd, "/example.Greeter/SayHelloMany", JSON, "{}", 2, &r);
+	post(fd, "/example.Greeter/SayHelloMany", JSON, 2, "{}", &r);
 	test_assert(r.status == 501 && find_ci((char *) r.body, "streaming") != NULL);
-	post(fd, "/example.Greeter/Collect", JSON, "{}", 2, &r);
+	post(fd, "/example.Greeter/Collect", JSON, 2, "{}", &r);
 	test_assert(r.status == 501);
 	/* a validator refuses it */
-	post(fd, SAY, JSON, "{\"name\":\"bad\"}", 14, &r);
+	post(fd, SAY, JSON, 14, "{\"name\":\"bad\"}", &r);
 	test_assert(r.status == 400 && find_ci((char *) r.body, "name is bad") != NULL);
 	/* the timeout headers */
-	post(fd, SAY, JSON "grpc-timeout: 5S\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "grpc-timeout: 5S\r\n", 2, "{}", &r);
 	test_assert(r.status == 200);
-	post(fd, SAY, JSON "grpc-timeout: soon\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "grpc-timeout: soon\r\n", 2, "{}", &r);
 	test_assert(r.status == 400);
-	post(fd, SAY, JSON "connect-timeout-ms: 5000\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "connect-timeout-ms: 5000\r\n", 2, "{}", &r);
 	test_assert(r.status == 200);
-	post(fd, SAY, JSON "connect-timeout-ms: x\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "connect-timeout-ms: x\r\n", 2, "{}", &r);
 	test_assert(r.status == 400);
 	/* the headers are the call's metadata, and the peer is the real one */
-	post(fd, SAY, JSON "X-Who: zed\r\n", "{\"name\":\"who\"}", 14, &r);
+	post(fd, SAY, JSON "X-Who: zed\r\n", 14, "{\"name\":\"who\"}", &r);
 	test_assert(r.status == 200 && BODY_IS(&r, "{\"message\":\"zed|peer\"}"));
 	/* only POST calls a method */
 	send_all(fd, S("GET /example.Greeter/SayHello HTTP/1.1\r\nHost: t\r\n\r\n"));
@@ -350,7 +350,7 @@ client_thread(void *unused)
 			"POST " SAY " HTTP/1.1\r\nHost: t\r\n" JSON "Content-Length: 13\r\n\r\n{\"name\":\"p1\"}"
 			"POST " SAY " HTTP/1.1\r\nHost: t\r\n" JSON "Content-Length: 13\r\n\r\n{\"name\":\"p2\"}";
 
-		send_all(fd, two, sizeof two - 1);
+		send_all(fd, sizeof two - 1, two);
 		read_response(fd, &r);
 		test_assert(r.status == 200 && BODY_IS(&r, "{\"message\":\"p1\"}"));
 		read_response(fd, &r);
@@ -363,7 +363,7 @@ client_thread(void *unused)
 		char cont[64];
 		ssize_t n;
 
-		send_all(fd, head, sizeof head - 1);
+		send_all(fd, sizeof head - 1, head);
 		n = read(fd, cont, sizeof cont - 1);
 		test_assert(n == 25 && memcmp(cont, "HTTP/1.1 100 Continue\r\n\r\n", 25) == 0);
 		send_all(fd, S("6\r\n{\"name\r\n"));
@@ -374,7 +374,7 @@ client_thread(void *unused)
 	}
 	STAGE();
 	/* Connection: close is honoured */
-	post(fd, SAY, JSON "Connection: close\r\n", "{}", 2, &r);
+	post(fd, SAY, JSON "Connection: close\r\n", 2, "{}", &r);
 	test_assert(r.status == 200 && find_ci(r.head, "connection: close") != NULL);
 	{
 		char c;
@@ -496,7 +496,7 @@ client_thread(void *unused)
 	}
 	fd = dial(port);
 	rgot = 0;
-	post(fd, SAY, JSON, "{\"name\":\"still\"}", 16, &r);
+	post(fd, SAY, JSON, 16, "{\"name\":\"still\"}", &r);
 	test_assert(r.status == 200 && BODY_IS(&r, "{\"message\":\"still\"}"));
 	close(fd);
 	STAGE();
@@ -513,11 +513,11 @@ client_thread(void *unused)
 	/* a service under a path of its own, on the second server */
 	fd = dial(port2);
 	rgot = 0;
-	post(fd, "/api/v1/greeter/SayHello", JSON, "{\"name\":\"pa\"}", 13, &r);
+	post(fd, "/api/v1/greeter/SayHello", JSON, 13, "{\"name\":\"pa\"}", &r);
 	test_assert(r.status == 200 && BODY_IS(&r, "{\"message\":\"pa\"}"));
-	post(fd, SAY, JSON, "{}", 2, &r);
+	post(fd, SAY, JSON, 2, "{}", &r);
 	test_assert(r.status == 404);
-	post(fd, "/api/v1/greeter", JSON, "{}", 2, &r);
+	post(fd, "/api/v1/greeter", JSON, 2, "{}", &r);
 	test_assert(r.status == 404);
 	close(fd);
 

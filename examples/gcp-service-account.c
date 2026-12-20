@@ -37,7 +37,7 @@ static char url[512];
 static int failed = 1;
 
 static void
-on_buckets(void *data, int status, const char *body, size_t len)
+on_buckets(void *data, int status, size_t len, const char *body)
 {
 	(void) data; (void) len;
 	printf("GET %s\n  -> HTTP %d\n%s\n", url, status, body);
@@ -48,7 +48,7 @@ on_buckets(void *data, int status, const char *body, size_t len)
 /* The credentials' answer: the headers a call would carry. */
 static void
 on_headers(void *data, ProtobufCErrorCode status, const char *message,
-	   const ProtobufCGrpcHeader *h, size_t n)
+	   size_t n, const ProtobufCGrpcHeader *h)
 {
 	ProtobufCGrpcHttp1Request r = { sizeof r };
 
@@ -82,8 +82,8 @@ main(int argc, char **argv)
 	SSL_CTX *ctx;
 	char err[200];
 
-	key = argc > 1 ? protobuf_c_grpc_gcp_key_from_file(argv[1], err, sizeof err)
-		       : protobuf_c_grpc_gcp_key_from_environment(err, sizeof err);
+	key = argc > 1 ? protobuf_c_grpc_gcp_key_from_file(argv[1], sizeof err, err)
+		       : protobuf_c_grpc_gcp_key_from_environment(sizeof err, err);
 	if (key == NULL) {
 		fprintf(stderr, "key: %s\n", err);
 		return 2;

@@ -15,6 +15,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	conn = protobuf_c_grpc_conn_server_new(fuzz_server(), &o);
 	if (conn == NULL)
 		abort();
-	fuzz_feed(conn, data, size, (const uint8_t *) FUZZ_PREFACE, FUZZ_PREFACE_LEN);
+	fuzz_feed(conn, size, data, FUZZ_PREFACE_LEN, (const uint8_t *) FUZZ_PREFACE);
 	return 0;
 }

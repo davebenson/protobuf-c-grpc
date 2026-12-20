@@ -449,7 +449,7 @@ tick_cb(void *unused)
 		/* the credentials arrive after all: nothing must come of it */
 		ProtobufCGrpcHeader h = { "authorization", "Bearer x" };
 
-		held_done(held_done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+		held_done(held_done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 		finish();
 	} else {
 		timer_io->timer_start(timer_io, tick_timer, 10);

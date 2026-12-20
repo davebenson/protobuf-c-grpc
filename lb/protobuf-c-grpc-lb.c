@@ -38,8 +38,8 @@ typedef struct Lb {
 	ProtobufCGrpcLbResolver *resolver;	/* NULL once stopped */
 	ProtobufCGrpcLbPolicy *policy;
 	LbSub *all;				/* listed and retired */
-	LbSub **order;				/* the listed ones, in the resolver's order */
 	size_t n_order;
+	LbSub **order;				/* the listed ones, in the resolver's order */
 	bool shut_down;
 	ProtobufCErrorCode error_code;		/* what the resolver last failed of */
 	char *error_message;			/* the resolver's last failure, until a list comes */
@@ -152,7 +152,7 @@ sweep(Lb *lb)
 }
 
 static void
-lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
+lb_update(Lb *lb, size_t n, const ProtobufCGrpcLbAddress *addrs)
 {
 	LbSub **order = NULL, *s;
 	char **keys = NULL;
@@ -230,7 +230,7 @@ lb_update(Lb *lb, const ProtobufCGrpcLbAddress *addrs, size_t n)
 	lb->error_message = NULL;
 	order = NULL;
 	if (lb->policy != NULL)
-		lb->policy->update(lb->policy, (ProtobufCGrpcLbSubchannel *const *) lb->order, lb->n_order);
+		lb->policy->update(lb->policy, lb->n_order, (ProtobufCGrpcLbSubchannel *const *) lb->order);
 	sweep(lb);
 	goto done;
 oom:
@@ -249,9 +249,9 @@ done:
 }
 
 void
-protobuf_c_grpc_lb_watcher_update(ProtobufCGrpcLbWatcher *watcher, const ProtobufCGrpcLbAddress *addresses, size_t n)
+protobuf_c_grpc_lb_watcher_update(ProtobufCGrpcLbWatcher *watcher, size_t n, const ProtobufCGrpcLbAddress *addresses)
 {
-	lb_update(LB_OF_WATCHER(watcher), addresses, n);
+	lb_update(LB_OF_WATCHER(watcher), n, addresses);
 }
 
 void
@@ -500,13 +500,13 @@ protobuf_c_grpc_lb_subchannel_address(const ProtobufCGrpcLbSubchannel *sc)
 
 typedef struct {
 	ProtobufCGrpcLbPolicy base;		/* first */
-	ProtobufCGrpcLbSubchannel *const *subs;
 	size_t n;
+	ProtobufCGrpcLbSubchannel *const *subs;
 	const ProtobufCGrpcLbSubchannel *current;
 } PickFirst;
 
 static void
-pf_update(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *const *subs, size_t n)
+pf_update(ProtobufCGrpcLbPolicy *self, size_t n, ProtobufCGrpcLbSubchannel *const *subs)
 {
 	PickFirst *p = (PickFirst *) self;
 	size_t i;
@@ -568,13 +568,13 @@ protobuf_c_grpc_lb_subchannel_connect(ProtobufCGrpcLbSubchannel *sc)
 
 typedef struct {
 	ProtobufCGrpcLbPolicy base;		/* first */
-	ProtobufCGrpcLbSubchannel *const *subs;
 	size_t n;
+	ProtobufCGrpcLbSubchannel *const *subs;
 	size_t next;				/* where the next search begins */
 } RoundRobin;
 
 static void
-rr_update(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *const *subs, size_t n)
+rr_update(ProtobufCGrpcLbPolicy *self, size_t n, ProtobufCGrpcLbSubchannel *const *subs)
 {
 	RoundRobin *p = (RoundRobin *) self;
 

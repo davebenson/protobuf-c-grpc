@@ -199,7 +199,7 @@ test_defaults(void)
 /* ---- packed fields ---- */
 
 static ProtobufCMessage *
-unpack_bytes(const ProtobufCMessageDescriptor *d, const ProtobufCUnpackOptions *o, const uint8_t *data, size_t len,
+unpack_bytes(const ProtobufCMessageDescriptor *d, const ProtobufCUnpackOptions *o, size_t len, const uint8_t *data,
 	     ProtobufCError *error)
 {
 	return protobuf_c_message_unpack_with_options(d, o, len, data, error);
@@ -218,8 +218,8 @@ test_packed_ok(void)
 		0x62, 0x08, 1, 0, 0, 0, 0, 0, 0, 0,
 		0x72, 0x08, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f
 	};
-	Unpacktest__Packed *m = (Unpacktest__Packed *) unpack_bytes(&unpacktest__packed__descriptor, NULL, data,
-								    sizeof data, NULL);
+	Unpacktest__Packed *m = (Unpacktest__Packed *) unpack_bytes(&unpacktest__packed__descriptor, NULL, sizeof data,
+								    data, NULL);
 
 	test_assert(m != NULL);
 	test_assert(m->n_i32 == 3 && m->i32[0] == 1 && m->i32[1] == 300 && m->i32[2] == -1);
@@ -289,7 +289,7 @@ test_malformed(void)
 
 	for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
 		ProtobufCError error;
-		ProtobufCMessage *m = unpack_bytes(bad[i].d, NULL, bad[i].data, bad[i].len, &error);
+		ProtobufCMessage *m = unpack_bytes(bad[i].d, NULL, bad[i].len, bad[i].data, &error);
 
 		if (m != NULL) {
 			fprintf(stderr, "malformed input unpacked: %s\n", bad[i].what);
@@ -298,7 +298,7 @@ test_malformed(void)
 		test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT && error.message != NULL);
 		protobuf_c_error_clear(&error);
 		/* with no `error`, it is the same failure */
-		test_assert(unpack_bytes(bad[i].d, NULL, bad[i].data, bad[i].len, NULL) == NULL);
+		test_assert(unpack_bytes(bad[i].d, NULL, bad[i].len, bad[i].data, NULL) == NULL);
 	}
 }
 

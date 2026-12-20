@@ -47,8 +47,8 @@ typedef struct {
 } Entry;
 
 typedef struct {
-	Entry *entries;
 	size_t n, cap;
+	Entry *entries;
 } Table;
 
 struct ProtobufCRegistryNamespace {
@@ -71,8 +71,8 @@ struct ProtobufCRegistry {
 	ProtobufCAllocator *allocator;
 	ProtobufCRegistryNamespace *root;
 	Adopted *adopted;
-	char **files;			/* names of the .proto files parsed (by import name) */
 	size_t n_files;
+	char **files;			/* names of the .proto files parsed (by import name) */
 	char error[256];
 };
 
@@ -134,7 +134,7 @@ key_compare(const char *key, const char *name, size_t n)
 
 /* The index of the entry, or where it would go; *found says which. */
 static size_t
-table_search(const Table *t, const char *name, size_t n, int *found)
+table_search(const Table *t, size_t n, const char *name, int *found)
 {
 	size_t lo = 0, hi = t->n;
 
@@ -156,10 +156,10 @@ table_search(const Table *t, const char *name, size_t n, int *found)
 }
 
 static void *
-table_find(const Table *t, const char *name, size_t n)
+table_find(const Table *t, size_t n, const char *name)
 {
 	int found;
-	size_t i = table_search(t, name, n, &found);
+	size_t i = table_search(t, n, name, &found);
 
 	return found ? t->entries[i].item : NULL;
 }
@@ -191,7 +191,7 @@ table_insert(ProtobufCRegistry *r, Table *t, size_t at, const char *key, void *i
 /* ---- namespaces ---- */
 
 static char *
-r_strndup(ProtobufCRegistry *r, const char *s, size_t n)
+r_strndup(ProtobufCRegistry *r, size_t n, const char *s)
 {
 	char *p = r_alloc(r, n + 1);
 
@@ -229,8 +229,8 @@ protobuf_c_registry_new(ProtobufCAllocator *allocator)
 	r->root = r_alloc(r, sizeof *r->root);
 	if (r->root != NULL) {
 		r->root->registry = r;
-		r->root->name = r_strndup(r, "", 0);
-		r->root->full_name = r_strndup(r, "", 0);
+		r->root->name = r_strndup(r, 0, "");
+		r->root->full_name = r_strndup(r, 0, "");
 	}
 	if (r->root == NULL || r->root->name == NULL || r->root->full_name == NULL) {
 		protobuf_c_registry_free(r);
@@ -326,10 +326,10 @@ protobuf_c_registry__adopt(ProtobufCRegistry *r, void *data, void (*destroy)(voi
 /* The child namespace `name` of `parent`, made if need be. */
 static ProtobufCRegistryNamespace *
 namespace_child(ProtobufCRegistry *r, ProtobufCRegistryNamespace *parent,
-		const char *name, size_t n, int create)
+		size_t n, const char *name, int create)
 {
 	int found;
-	size_t at = table_search(&parent->namespaces, name, n, &found);
+	size_t at = table_search(&parent->namespaces, n, name, &found);
 	ProtobufCRegistryNamespace *ns;
 	size_t plen;
 
@@ -344,7 +344,7 @@ namespace_child(ProtobufCRegistry *r, ProtobufCRegistryNamespace *parent,
 	}
 	ns->registry = r;
 	ns->parent = parent;
-	ns->name = r_strndup(r, name, n);
+	ns->name = r_strndup(r, n, name);
 	plen = strlen(parent->full_name);
 	ns->full_name = r_alloc(r, plen + 1 + n + 1);
 	if (ns->name == NULL || ns->full_name == NULL) {
@@ -368,7 +368,7 @@ namespace_child(ProtobufCRegistry *r, ProtobufCRegistryNamespace *parent,
 
 /* The namespace of the dotted `path` of `len` bytes ("" is the root). */
 static ProtobufCRegistryNamespace *
-namespace_walk(ProtobufCRegistry *r, const char *path, size_t len, int create)
+namespace_walk(ProtobufCRegistry *r, size_t len, const char *path, int create)
 {
 	ProtobufCRegistryNamespace *ns = r->root;
 	size_t i = 0;
@@ -378,7 +378,7 @@ namespace_walk(ProtobufCRegistry *r, const char *path, size_t len, int create)
 
 		while (j < len && path[j] != '.')
 			j++;
-		ns = namespace_child(r, ns, path + i, j - i, create);
+		ns = namespace_child(r, ns, j - i, path + i, create);
 		if (ns == NULL)
 			return NULL;
 		i = j + 1;
@@ -437,13 +437,13 @@ add_item(ProtobufCRegistry *r, Kind kind, const char *name, void *item)
 	klen = strlen(key);
 	/* a name is used once per namespace, by a message, an enum or a service:
 	 * look for it before making anything */
-	ns = namespace_walk(r, name, ns_len, 0);
+	ns = namespace_walk(r, ns_len, name, 0);
 	if (ns != NULL) {
 		tables[K_MESSAGE] = &ns->messages;
 		tables[K_ENUM] = &ns->enums;
 		tables[K_SERVICE] = &ns->services;
 		for (i = 0; i < 3; i++) {
-			size_t j = table_search(tables[i], key, klen, &found);
+			size_t j = table_search(tables[i], klen, key, &found);
 
 			if (!found)
 				continue;
@@ -458,7 +458,7 @@ add_item(ProtobufCRegistry *r, Kind kind, const char *name, void *item)
 			return 0;
 		}
 	} else {
-		ns = namespace_walk(r, name, ns_len, 1);
+		ns = namespace_walk(r, ns_len, name, 1);
 		if (ns == NULL)
 			return 0;
 	}
@@ -466,7 +466,7 @@ add_item(ProtobufCRegistry *r, Kind kind, const char *name, void *item)
 		Table *mine = kind == K_MESSAGE ? &ns->messages
 			      : kind == K_ENUM ? &ns->enums : &ns->services;
 
-		at = table_search(mine, key, klen, &found);
+		at = table_search(mine, klen, key, &found);
 		return table_insert(r, mine, at, key, item);
 	}
 }
@@ -727,14 +727,14 @@ find_qualified(const ProtobufCRegistry *r, const char *name, Kind kind)
 	if (name[0] == '.')
 		name++;
 	dot = strrchr(name, '.');
-	ns = namespace_walk((ProtobufCRegistry *) r, name,
-			    dot != NULL ? (size_t) (dot - name) : 0, 0);
+	ns = namespace_walk((ProtobufCRegistry *) r, dot != NULL ? (size_t) (dot - name) : 0,
+			    name, 0);
 	if (ns == NULL)
 		return NULL;
 	t = kind == K_MESSAGE ? &ns->messages : kind == K_ENUM ? &ns->enums
 								: &ns->services;
 	name = dot != NULL ? dot + 1 : name;
-	return table_find(t, name, strlen(name));
+	return table_find(t, strlen(name), name);
 }
 
 const ProtobufCMessageDescriptor *
@@ -769,7 +769,7 @@ protobuf_c_registry_find_namespace(const ProtobufCRegistry *r, const char *name)
 		return NULL;
 	if (name[0] == '.')
 		name++;
-	return namespace_walk((ProtobufCRegistry *) r, name, strlen(name), 0);
+	return namespace_walk((ProtobufCRegistry *) r, strlen(name), name, 0);
 }
 
 ProtobufCRegistryNamespace *
@@ -850,28 +850,28 @@ ProtobufCRegistryNamespace *
 protobuf_c_registry_namespace_find_namespace(const ProtobufCRegistryNamespace *ns,
 					     const char *name)
 {
-	return name != NULL ? table_find(&ns->namespaces, name, strlen(name)) : NULL;
+	return name != NULL ? table_find(&ns->namespaces, strlen(name), name) : NULL;
 }
 
 const ProtobufCMessageDescriptor *
 protobuf_c_registry_namespace_find_message(const ProtobufCRegistryNamespace *ns,
 					   const char *name)
 {
-	return name != NULL ? table_find(&ns->messages, name, strlen(name)) : NULL;
+	return name != NULL ? table_find(&ns->messages, strlen(name), name) : NULL;
 }
 
 const ProtobufCEnumDescriptor *
 protobuf_c_registry_namespace_find_enum(const ProtobufCRegistryNamespace *ns,
 					const char *name)
 {
-	return name != NULL ? table_find(&ns->enums, name, strlen(name)) : NULL;
+	return name != NULL ? table_find(&ns->enums, strlen(name), name) : NULL;
 }
 
 const ProtobufCSvcDescriptor *
 protobuf_c_registry_namespace_find_service(const ProtobufCRegistryNamespace *ns,
 					   const char *name)
 {
-	return name != NULL ? table_find(&ns->services, name, strlen(name)) : NULL;
+	return name != NULL ? table_find(&ns->services, strlen(name), name) : NULL;
 }
 
 /* ---- iterating ---- */

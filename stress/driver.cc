@@ -119,7 +119,7 @@ static int parent_fds[1024];
 static int n_parent_fds;
 
 static const char *
-num_str(char *buf, size_t size, unsigned long v)
+num_str(size_t size, char *buf, unsigned long v)
 {
 	snprintf(buf, size, "%lu", v);
 	return buf;
@@ -137,18 +137,18 @@ exec_impl(const char *prog, int server)
 	argv[n++] = prog;
 	argv[n++] = server ? "server" : "client";
 	argv[n++] = "--port";
-	argv[n++] = num_str(port, sizeof port, cfg.port);
+	argv[n++] = num_str(sizeof port, port, cfg.port);
 	if (!server) {
 		argv[n++] = "--method";
 		argv[n++] = method_names[cfg.method];
 		argv[n++] = "--pending";
-		argv[n++] = num_str(pending, sizeof pending, (unsigned long) cfg.pending);
+		argv[n++] = num_str(sizeof pending, pending, (unsigned long) cfg.pending);
 		argv[n++] = "--requests";
-		argv[n++] = num_str(requests, sizeof requests, (unsigned long) cfg.requests);
+		argv[n++] = num_str(sizeof requests, requests, (unsigned long) cfg.requests);
 		argv[n++] = "--duration-ms";
-		argv[n++] = num_str(dur, sizeof dur, (unsigned long) cfg.duration_ms);
+		argv[n++] = num_str(sizeof dur, dur, (unsigned long) cfg.duration_ms);
 		argv[n++] = "--echo-count";
-		argv[n++] = num_str(echo, sizeof echo, (unsigned long) cfg.echo_count);
+		argv[n++] = num_str(sizeof echo, echo, (unsigned long) cfg.echo_count);
 	}
 	if (cfg.book_path != NULL) {
 		argv[n++] = "--book";
@@ -306,7 +306,7 @@ main(int argc, char **argv)
 	if (server_fd < 0)
 		return 1;
 	children[0] = server_pid;
-	if (proto_read_line(server_fd, line, sizeof line) != 0 ||
+	if (proto_read_line(server_fd, sizeof line, line) != 0 ||
 	    strcmp(line, "ready") != 0) {
 		fprintf(stderr, "stress: the server did not start\n");
 		kill(server_pid, SIGKILL);
@@ -324,7 +324,7 @@ main(int argc, char **argv)
 		}
 	}
 	for (i = 0; i < cfg.n_clients && !failed; i++)
-		if (proto_read_line(client_fd[i], line, sizeof line) != 0 ||
+		if (proto_read_line(client_fd[i], sizeof line, line) != 0 ||
 		    strcmp(line, "ready") != 0) {
 			fprintf(stderr, "stress: client %d did not get ready\n", i);
 			failed = 1;
@@ -341,7 +341,7 @@ main(int argc, char **argv)
 	if (results == NULL)
 		return 1;
 	for (i = 0; i < cfg.n_clients && !failed; i++) {
-		if (proto_read_line(client_fd[i], line, sizeof line) != 0 ||
+		if (proto_read_line(client_fd[i], sizeof line, line) != 0 ||
 		    proto_parse_result(line, &r) != 0) {
 			fprintf(stderr, "stress: client %d gave no result\n", i);
 			failed = 1;

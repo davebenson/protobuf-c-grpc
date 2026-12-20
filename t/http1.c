@@ -35,8 +35,8 @@ static size_t n_seen;
 typedef struct SConn {
 	ProtobufCGrpcSecureTransport *tls;
 	void *stream;
-	char req[1024];
 	size_t len;
+	char req[1024];
 	bool answered;
 } SConn;
 
@@ -49,12 +49,12 @@ sconn_flush(SConn *s)
 	ssize_t n;
 
 	while (s->tls != NULL &&
-	       (n = s->tls->vtable->read_ciphertext(s->tls, buf, sizeof buf)) > 0)
-		test_assert(io->stream_write(io, s->stream, buf, (size_t) n) == 0);
+	       (n = s->tls->vtable->read_ciphertext(s->tls, sizeof buf, buf)) > 0)
+		test_assert(io->stream_write(io, s->stream, (size_t) n, buf) == 0);
 }
 
 static bool
-request_complete(const char *r, size_t len)
+request_complete(size_t len, const char *r)
 {
 	const char *e = strstr(r, "\r\n\r\n");
 	const char *cl = strcasestr(r, "content-length:");
@@ -65,14 +65,14 @@ request_complete(const char *r, size_t len)
 }
 
 static void
-sconn_data(SConn *s, const uint8_t *b, size_t n)
+sconn_data(SConn *s, size_t n, const uint8_t *b)
 {
 	if (s->answered || s->len + n >= sizeof s->req)
 		return;
 	memcpy(s->req + s->len, b, n);
 	s->len += n;
 	s->req[s->len] = '\0';
-	if (!request_complete(s->req, s->len))
+	if (!request_complete(s->len, s->req))
 		return;
 	s->answered = true;
 	{
@@ -84,11 +84,11 @@ sconn_data(SConn *s, const uint8_t *b, size_t n)
 			return;
 		if (s->tls != NULL) {
 			test_assert(s->tls->vtable->write_plaintext(s->tls,
-				(const uint8_t *) sc->reply, strlen(sc->reply)) > 0);
+				strlen(sc->reply), (const uint8_t *) sc->reply) > 0);
 			sconn_flush(s);
 		} else {
 			test_assert(io->stream_write(io, s->stream,
-				(const uint8_t *) sc->reply, strlen(sc->reply)) == 0);
+				strlen(sc->reply), (const uint8_t *) sc->reply) == 0);
 		}
 		if (sc->close_after)
 			io->stream_close(io, s->stream);
@@ -96,22 +96,22 @@ sconn_data(SConn *s, const uint8_t *b, size_t n)
 }
 
 static void
-sconn_received(void *data, const uint8_t *b, size_t n)
+sconn_received(void *data, size_t n, const uint8_t *b)
 {
 	SConn *s = data;
 
 	if (s->tls == NULL) {
-		sconn_data(s, b, n);
+		sconn_data(s, n, b);
 		return;
 	}
-	if (s->tls->vtable->feed_ciphertext(s->tls, b, n) < 0)
+	if (s->tls->vtable->feed_ciphertext(s->tls, n, b) < 0)
 		return;
 	if (s->tls->vtable->handshake_state(s->tls) == 1) {
 		uint8_t buf[1024];
 		ssize_t r;
 
-		while ((r = s->tls->vtable->read_plaintext(s->tls, buf, sizeof buf)) > 0)
-			sconn_data(s, buf, (size_t) r);
+		while ((r = s->tls->vtable->read_plaintext(s->tls, sizeof buf, buf)) > 0)
+			sconn_data(s, (size_t) r, buf);
 	}
 	sconn_flush(s);
 }
@@ -149,7 +149,7 @@ accepted(void *arg, void *stream)
 }
 
 static unsigned
-serve(const Script *sc, size_t n, ProtobufCGrpcSecureTransportSystem *sts,
+serve(size_t n, const Script *sc, ProtobufCGrpcSecureTransportSystem *sts,
       void **listener)
 {
 	unsigned port = test_free_port();
@@ -168,12 +168,12 @@ serve(const Script *sc, size_t n, ProtobufCGrpcSecureTransportSystem *sts,
 typedef struct {
 	int calls;
 	int status;
-	char body[8192];
 	size_t len;
+	char body[8192];
 } Got;
 
 static void
-got_done(void *data, int status, const char *body, size_t len)
+got_done(void *data, int status, size_t len, const char *body)
 {
 	Got *g = data;
 
@@ -249,7 +249,7 @@ test_plain(void)
 		memset(big + n, 'x', 1200);
 		big[n + 1200] = '\0';
 	}
-	port = serve(sc, sizeof sc / sizeof sc[0], NULL, &listener);
+	port = serve(sizeof sc / sizeof sc[0], sc, NULL, &listener);
 	o.io = io;
 	o.max_response_bytes = 1000;
 	o.timeout_ms = 300;
@@ -343,7 +343,7 @@ test_tls(void)
 	char url[100];
 	Got g;
 
-	port = serve(sc, 2, ssts, &listener);
+	port = serve(2, sc, ssts, &listener);
 	o.io = io;
 	o.timeout_ms = 2000;
 	o.secure_transport = test_tls_new_client(1);	/* trusts the server */
@@ -376,7 +376,7 @@ test_tls(void)
 
 static void
 cred_done(void *data, ProtobufCErrorCode status, const char *message,
-	  const ProtobufCGrpcHeader *h, size_t n)
+	  size_t n, const ProtobufCGrpcHeader *h)
 {
 	char *out = data;
 
@@ -400,7 +400,7 @@ test_oauth(void)
 	ProtobufCGrpcHeader flavor = { "Metadata-Flavor", "Google" };
 	ProtobufCGrpcCallCredentials *c;
 	void *listener;
-	unsigned port = serve(sc, 2, NULL, &listener);
+	unsigned port = serve(2, sc, NULL, &listener);
 	char url[100], out[200];
 
 	ho.io = io;

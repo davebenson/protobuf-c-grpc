@@ -85,8 +85,8 @@ typedef struct ProtobufCGrpcTokenRequest {
 	 *  "POST" (as in transports written before this member). */
 	const char *method;
 	/** More headers to send, `n_headers` of them. */
-	const ProtobufCGrpcHeader *headers;
 	size_t n_headers;
+	const ProtobufCGrpcHeader *headers;
 } ProtobufCGrpcTokenRequest;
 
 /**
@@ -96,7 +96,7 @@ typedef struct ProtobufCGrpcTokenRequest {
  * the body is a NUL terminated description of the problem.
  */
 typedef void (*ProtobufCGrpcTokenResponseFn)(void *done_data, int http_status,
-					      const char *body, size_t body_len);
+					      size_t body_len, const char *body);
 
 typedef struct ProtobufCGrpcTokenTransport ProtobufCGrpcTokenTransport;
 struct ProtobufCGrpcTokenTransport {
@@ -200,8 +200,8 @@ typedef struct ProtobufCGrpcOAuthOptions {
 	const char *scope;
 	/** More form parameters, such as "audience" or "resource", which servers
 	 *  differ in. Names and values are encoded for you. */
-	const ProtobufCGrpcHeader *extra_params;
 	size_t n_extra_params;
+	const ProtobufCGrpcHeader *extra_params;
 
 	/** REFRESH_TOKEN: the refresh token to start with (required). */
 	const char *refresh_token;
@@ -235,8 +235,8 @@ typedef struct ProtobufCGrpcOAuthOptions {
 	bool allow_insecure_http;
 	/** METADATA_SERVER: headers to send with the GET, such as Google Cloud's
 	 *  "Metadata-Flavor: Google". Names and values are copied. */
-	const ProtobufCGrpcHeader *request_headers;
 	size_t n_request_headers;
+	const ProtobufCGrpcHeader *request_headers;
 } ProtobufCGrpcOAuthOptions;
 
 #define PROTOBUF_C_GRPC_OAUTH_OPTIONS_INIT { sizeof(ProtobufCGrpcOAuthOptions) }

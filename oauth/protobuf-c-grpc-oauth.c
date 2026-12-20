@@ -30,7 +30,7 @@
 
 /* Not optimised away, unlike memset() before free(). */
 static void
-wipe(void *p, size_t n)
+wipe(size_t n, void *p)
 {
 	volatile unsigned char *v = p;
 
@@ -42,7 +42,7 @@ static void
 free_secret(char *s)
 {
 	if (s != NULL) {
-		wipe(s, strlen(s));
+		wipe(strlen(s), s);
 		free(s);
 	}
 }
@@ -58,13 +58,13 @@ now_ms(void)
 
 /* A growing string. */
 typedef struct {
-	char *s;
 	size_t len, cap;
+	char *s;
 	bool failed;
 } Buf;
 
 static void
-buf_add(Buf *b, const char *p, size_t n)
+buf_add(Buf *b, size_t n, const char *p)
 {
 	if (b->failed)
 		return;
@@ -90,7 +90,7 @@ buf_add(Buf *b, const char *p, size_t n)
 static void
 buf_str(Buf *b, const char *s)
 {
-	buf_add(b, s, strlen(s));
+	buf_add(b, strlen(s), s);
 }
 
 /* Percent-encoding of everything but the unreserved characters, which is what
@@ -107,11 +107,11 @@ buf_urlencoded(Buf *b, const char *s)
 		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
 		    (c >= '0' && c <= '9') || c == '-' || c == '.' ||
 		    c == '_' || c == '~') {
-			buf_add(b, (const char *) &c, 1);
+			buf_add(b, 1, (const char *) &c);
 		} else {
 			char e[3] = { '%', hex[c >> 4], hex[c & 15] };
 
-			buf_add(b, e, 3);
+			buf_add(b, 3, e);
 		}
 	}
 }
@@ -120,23 +120,23 @@ static void
 buf_param(Buf *b, const char *name, const char *value)
 {
 	if (b->len > 0)
-		buf_add(b, "&", 1);
+		buf_add(b, 1, "&");
 	buf_urlencoded(b, name);
-	buf_add(b, "=", 1);
+	buf_add(b, 1, "=");
 	buf_urlencoded(b, value);
 }
 
 /* Base64 of a secret: in pieces of a multiple of 3 bytes, so that only the
  * last one has padding; the pieces are wiped. */
 static void
-buf_base64(Buf *b, const unsigned char *in, size_t n)
+buf_base64(Buf *b, size_t n, const unsigned char *in)
 {
 	char t[PROTOBUF_C_TEXT_BASE64_SIZE(192)];
 
 	while (n > 0) {
 		size_t take = n < 192 ? n : 192;
 
-		buf_add(b, t, protobuf_c_text_print_base64(t, in, take));
+		buf_add(b, protobuf_c_text_print_base64(t, take, in), t);
 		in += take;
 		n -= take;
 	}
@@ -197,7 +197,7 @@ token_message(const ProtobufCMessage *m, void *data)
 /* Read one JSON object; other members are ignored. False if it is not one
  * (f->why says what is wrong, without quoting the answer). */
 static bool
-parse_token_json(const char *body, size_t len, TokenFields *f)
+parse_token_json(size_t len, const char *body, TokenFields *f)
 {
 	ProtobufCJsonParserOptions ro;
 	ProtobufCJsonParser *r;
@@ -217,7 +217,7 @@ parse_token_json(const char *body, size_t len, TokenFields *f)
 		snprintf(f->why, sizeof f->why, "out of memory");
 		return false;
 	}
-	ok = protobuf_c_json_parser_feed(r, body, len) &&
+	ok = protobuf_c_json_parser_feed(r, len, body) &&
 	     protobuf_c_json_parser_finish(r);
 	if (!ok) {
 		snprintf(f->why, sizeof f->why, "%s",
@@ -249,10 +249,10 @@ typedef struct {
 	char *client_id, *client_secret;
 	ProtobufCGrpcOAuthClientAuth client_auth;
 	char *scope;
-	ProtobufCGrpcHeader *extra;
 	size_t n_extra;
-	ProtobufCGrpcHeader *req_headers;	/* METADATA_SERVER */
+	ProtobufCGrpcHeader *extra;
 	size_t n_req_headers;
+	ProtobufCGrpcHeader *req_headers;	/* METADATA_SERVER */
 	char *refresh_token;
 	void (*on_refresh_token)(void *, const char *);
 	void *user_data;
@@ -330,13 +330,13 @@ answer(OAuth *o, ProtobufCGrpcCredentialsDone done, void *done_data,
 	if (token_unexpired(o, now)) {
 		ProtobufCGrpcHeader h = { "authorization", o->header_value };
 
-		done(done_data, PROTOBUF_C_ERROR_OK, NULL, &h, 1);
+		done(done_data, PROTOBUF_C_ERROR_OK, NULL, 1, &h);
 	} else {
 		done(done_data, o->fail_status != 0 ? o->fail_status :
 				PROTOBUF_C_ERROR_UNAVAILABLE,
 		     o->fail_message != NULL ? o->fail_message :
 					       "oauth: no access token",
-		     NULL, 0);
+		     0, NULL);
 	}
 }
 
@@ -425,7 +425,7 @@ is_bearer_type(const char *t)
 }
 
 static void
-fetch_done(void *data, int http_status, const char *body, size_t body_len)
+fetch_done(void *data, int http_status, size_t body_len, const char *body)
 {
 	OAuth *o = data;
 	TokenFields f;
@@ -438,7 +438,7 @@ fetch_done(void *data, int http_status, const char *body, size_t body_len)
 			    now);
 		goto done;
 	}
-	if (!parse_token_json(body, body_len, &f)) {
+	if (!parse_token_json(body_len, body, &f)) {
 		if (http_status >= 200 && http_status < 300) {
 			set_failure(o, PROTOBUF_C_ERROR_UNAVAILABLE,
 				    "the token endpoint's answer cannot be read",
@@ -561,11 +561,11 @@ start_fetch(OAuth *o)
 		Buf cred = { 0 };
 
 		buf_urlencoded(&cred, o->client_id);
-		buf_add(&cred, ":", 1);
+		buf_add(&cred, 1, ":");
 		buf_urlencoded(&cred, o->client_secret);
 		buf_str(&auth, "Basic ");
 		if (!cred.failed && cred.s != NULL)
-			buf_base64(&auth, (const unsigned char *) cred.s, cred.len);
+			buf_base64(&auth, cred.len, (const unsigned char *) cred.s);
 		free_secret(cred.s);
 		break;
 	}
@@ -588,7 +588,7 @@ start_fetch(OAuth *o)
 			    NULL, NULL, now_ms());
 		free_secret(body.s);
 		free_secret(auth.s);
-		fetch_done(o, 0, "out of memory", 13);
+		fetch_done(o, 0, 13, "out of memory");
 		return;
 	}
 	memset(&req, 0, sizeof req);
@@ -636,7 +636,7 @@ oauth_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 	w = malloc(sizeof *w);
 	if (w == NULL) {
 		done(done_data, PROTOBUF_C_ERROR_UNAVAILABLE, "out of memory",
-		     NULL, 0);
+		     0, NULL);
 		return;
 	}
 	w->next = NULL;
@@ -786,13 +786,13 @@ struct CurlJob {
 	CurlPool *pool;
 	char *url, *authorization, *body;
 	bool get;
-	char **header_lines;		/* "Name: value", n_header_lines of them */
 	size_t n_header_lines;
+	char **header_lines;		/* "Name: value", n_header_lines of them */
 	ProtobufCGrpcTokenResponseFn done;
 	void *done_data;
 	int http_status;
-	char *answer;			/* the response body, or an error text */
 	size_t answer_len;
+	char *answer;			/* the response body, or an error text */
 };
 
 struct CurlPool {
@@ -823,7 +823,7 @@ curl_write(char *p, size_t size, size_t n, void *arg)
 
 	if (b->len + bytes > MAX_RESPONSE)
 		return 0;			/* too much: aborts the transfer */
-	buf_add(b, p, bytes);
+	buf_add(b, bytes, p);
 	return b->failed ? 0 : bytes;
 }
 
@@ -919,9 +919,9 @@ curl_job_answer(void *output, void *arg)
 
 	(void) output;
 	if (job->answer == NULL)
-		done(done_data, 0, oom, sizeof oom - 1);
+		done(done_data, 0, sizeof oom - 1, oom);
 	else
-		done(done_data, job->http_status, job->answer, job->answer_len);
+		done(done_data, job->http_status, job->answer_len, job->answer);
 	curl_job_free(job);
 }
 
@@ -994,7 +994,7 @@ curl_transport_post(ProtobufCGrpcTokenTransport *self,
 		}
 	}
 	if (job == NULL) {
-		done(done_data, 0, oom, sizeof oom - 1);
+		done(done_data, 0, sizeof oom - 1, oom);
 		return;
 	}
 	job->done = done;
@@ -1003,7 +1003,7 @@ curl_transport_post(ProtobufCGrpcTokenTransport *self,
 						  job, curl_job_answer,
 						  job) != 0) {
 		curl_job_free(job);
-		done(done_data, 0, cannot, sizeof cannot - 1);
+		done(done_data, 0, sizeof cannot - 1, cannot);
 	}
 }
 
@@ -1045,7 +1045,7 @@ http1_transport_post(ProtobufCGrpcTokenTransport *self,
 	if (request->n_headers > 8) {
 		more = calloc(3 + request->n_headers, sizeof(*more));
 		if (more == NULL) {
-			done(done_data, 0, fail, sizeof fail - 1);
+			done(done_data, 0, sizeof fail - 1, fail);
 			return;
 		}
 		h = more;
@@ -1074,7 +1074,7 @@ http1_transport_post(ProtobufCGrpcTokenTransport *self,
 	rc = protobuf_c_grpc_http1_request(&t->options, &r, done, done_data);
 	free(more);
 	if (rc != 0)
-		done(done_data, 0, fail, sizeof fail - 1);
+		done(done_data, 0, sizeof fail - 1, fail);
 }
 
 static void

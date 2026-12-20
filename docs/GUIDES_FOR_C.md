@@ -748,17 +748,17 @@ The same call sets what the response carries:
     static const ProtobufCGrpcHeader initial[] = { { "x-server", "greeter-3" } };
     ProtobufCGrpcHeader trailer[1] = { { "x-served-for", req->name } };
 
-    protobuf_c_grpc_server_call_set_headers(call, initial, 1);
-    protobuf_c_grpc_server_call_set_trailers(call, trailer, 1);
+    protobuf_c_grpc_server_call_set_headers(call, 1, initial);
+    protobuf_c_grpc_server_call_set_trailers(call, 1, trailer);
     closure(&reply, NULL, data);        /* ends the call: the trailers go with it */
 
-* **`set_headers(call, headers, n)`** sets the initial headers, all at once.
+* **`set_headers(call, n, headers)`** sets the initial headers, all at once.
   They are sent with the first message (the library sends the response's HEADERS
   frame late, not when it accepts the call, so there is time to set them), or when
   you call **`send_headers(call)`**, for a client that should have them before
   there is a first message (a long wait, or a stream that talks back
   only after the client has). With no message at all, they go with the trailers.
-* **`set_trailers(call, headers, n)`** sets the trailers, sent after the last
+* **`set_trailers(call, n, headers)`** sets the trailers, sent after the last
   message with the status, whatever it is, so a failing call can carry them too.
   Set them before the closure is called (a method with one response), or before
   the stream of responses is ended.
@@ -774,7 +774,7 @@ The same call sets what the response carries:
                 protobuf_c_grpc_current_call(&req->base));
         ... hand `call` and the closure to the worker ...
         /* on the worker: */
-        protobuf_c_grpc_server_call_set_trailers(call, trailers, 1);
+        protobuf_c_grpc_server_call_set_trailers(call, 1, trailers);
         closure(&reply, NULL, data);
         protobuf_c_grpc_server_call_unref(call);
 

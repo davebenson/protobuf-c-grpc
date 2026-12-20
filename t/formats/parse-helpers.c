@@ -31,7 +31,7 @@ check(const char *s)
 		memcpy(&d2, &got2, 8);
 		test_assert(c == d2);
 	}
-	if (!protobuf_c_text_parse_double_fast(s, strlen(s), &got))
+	if (!protobuf_c_text_parse_double_fast(strlen(s), s, &got))
 		return;
 	n_fast++;
 	memcpy(&a, &want, 8);

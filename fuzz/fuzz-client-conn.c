@@ -20,6 +20,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	if (svc == NULL)
 		abort();
 	fuzz_issue_calls(svc, "fuzz");
-	fuzz_feed(conn, data, size, NULL, 0);
+	fuzz_feed(conn, size, data, 0, NULL);
 	return 0;
 }

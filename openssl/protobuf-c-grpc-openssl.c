@@ -105,7 +105,7 @@ advance(OsslSession *s)
 }
 
 static int
-sess_feed(ProtobufCGrpcSecureTransport *t, const uint8_t *data, size_t len)
+sess_feed(ProtobufCGrpcSecureTransport *t, size_t len, const uint8_t *data)
 {
 	OsslSession *s = (OsslSession *) t;
 
@@ -120,7 +120,7 @@ sess_feed(ProtobufCGrpcSecureTransport *t, const uint8_t *data, size_t len)
 }
 
 static ssize_t
-sess_read_plaintext(ProtobufCGrpcSecureTransport *t, uint8_t *buf, size_t len)
+sess_read_plaintext(ProtobufCGrpcSecureTransport *t, size_t len, uint8_t *buf)
 {
 	OsslSession *s = (OsslSession *) t;
 	int n, err;
@@ -143,8 +143,8 @@ sess_read_plaintext(ProtobufCGrpcSecureTransport *t, uint8_t *buf, size_t len)
 }
 
 static ssize_t
-sess_write_plaintext(ProtobufCGrpcSecureTransport *t, const uint8_t *data,
-		     size_t len)
+sess_write_plaintext(ProtobufCGrpcSecureTransport *t, size_t len,
+		     const uint8_t *data)
 {
 	OsslSession *s = (OsslSession *) t;
 	size_t off = 0;
@@ -165,7 +165,7 @@ sess_write_plaintext(ProtobufCGrpcSecureTransport *t, const uint8_t *data,
 }
 
 static ssize_t
-sess_read_ciphertext(ProtobufCGrpcSecureTransport *t, uint8_t *buf, size_t len)
+sess_read_ciphertext(ProtobufCGrpcSecureTransport *t, size_t len, uint8_t *buf)
 {
 	OsslSession *s = (OsslSession *) t;
 	int n = BIO_read(s->wbio, buf, (int) len);

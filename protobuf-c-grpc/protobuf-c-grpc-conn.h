@@ -93,8 +93,8 @@ typedef struct ProtobufCGrpcConnOptions {
 	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
 	 * that compression would not make smaller.
 	 */
-	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 
@@ -111,8 +111,8 @@ typedef struct ProtobufCGrpcConnOptions {
 	 * connection made here (a server's connections have the server's). The array
 	 * is copied; the observers stay yours, to free after the connection.
 	 */
-	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	ProtobufCGrpcObserver *const *observers;
 
 	/** Client: as ProtobufCGrpcClientOptions::status_registry. */
 	const struct ProtobufCRegistry *status_registry;
@@ -145,7 +145,7 @@ void protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn);
  * handlers run from inside this call. Returns 0, or a negative value when
  * the connection is broken and must be closed.
  */
-int protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, const uint8_t *data, size_t len);
+int protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, size_t len, const uint8_t *data);
 
 /**
  * Produce bytes to send to the peer, at most `len` (16384 is a good size).
@@ -153,7 +153,7 @@ int protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, const uint8_t *data, size
  * call it repeatedly until it returns 0) or a negative value when the
  * connection must be closed.
  */
-ssize_t protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, uint8_t *buf, size_t len);
+ssize_t protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, size_t len, uint8_t *buf);
 
 /**
  * Absolute time (CLOCK_MONOTONIC ns) at which

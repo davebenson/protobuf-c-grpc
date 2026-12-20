@@ -65,8 +65,8 @@ struct ProtobufCGrpcCompressor {
 	 * Otherwise return PROTOBUF_C_GRPC_COMPRESS_ERROR: the library then
 	 * sends the message as it is.
 	 */
-	int (*compress)(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
-			uint8_t **out, size_t *out_len);
+	int (*compress)(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in,
+			size_t *out_len, uint8_t **out);
 	/**
 	 * Decompress `in`. On success return 0 and set `*out` (malloc()ed, freed
 	 * by the library) and `*out_len`. The result must not be longer than
@@ -75,8 +75,8 @@ struct ProtobufCGrpcCompressor {
 	 * gigabytes: this is the guard against that.) Corrupt input is
 	 * PROTOBUF_C_GRPC_COMPRESS_ERROR.
 	 */
-	int (*decompress)(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
-			  size_t max_out_len, uint8_t **out, size_t *out_len);
+	int (*decompress)(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in,
+			  size_t max_out_len, size_t *out_len, uint8_t **out);
 	/** Optional: free the compressor, when its server or client is freed. */
 	void (*destroy)(ProtobufCGrpcCompressor *self);
 };

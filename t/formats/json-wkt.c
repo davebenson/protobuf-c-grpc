@@ -79,8 +79,8 @@ read_as(const ProtobufCMessageDescriptor *desc, const char *text, size_t chunk,
 	if (chunk == 0)
 		chunk = len ? len : 1;
 	for (i = 0; ok && i < len; i += chunk)
-		ok = protobuf_c_json_parser_feed(r, text + i,
-						 len - i < chunk ? len - i : chunk);
+		ok = protobuf_c_json_parser_feed(r, len - i < chunk ? len - i : chunk,
+						 text + i);
 	if (ok)
 		ok = protobuf_c_json_parser_finish(r);
 	code = protobuf_c_json_parser_error(r)->code;
@@ -477,7 +477,7 @@ test_any(void)
 		o.on_message = got_cb;
 		o.user_data = &t;
 		r = protobuf_c_json_parser_new(&o);
-		test_assert(!protobuf_c_json_parser_feed(r, s, strlen(s)));
+		test_assert(!protobuf_c_json_parser_feed(r, strlen(s), s));
 		test_assert(protobuf_c_json_parser_error(r)->code ==
 		       PROTOBUF_C_JSON_ERROR_UNSUPPORTED);
 		protobuf_c_json_parser_free(r);

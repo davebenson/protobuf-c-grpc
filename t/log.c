@@ -220,7 +220,7 @@ static char text_log[1 << 17], json_log[1 << 17];
 static size_t text_n, json_n;
 
 static void
-text_write(void *data, const char *line, size_t len)
+text_write(void *data, size_t len, const char *line)
 {
 	(void) data;
 	test_assert(text_n + len < sizeof text_log);
@@ -230,7 +230,7 @@ text_write(void *data, const char *line, size_t len)
 }
 
 static void
-json_write(void *data, const char *line, size_t len)
+json_write(void *data, size_t len, const char *line)
 {
 	(void) data;
 	test_assert(json_n + len < sizeof json_log);
@@ -539,7 +539,7 @@ test_protocol_error(void)
 	test_assert(reg != NULL);
 	conn = protobuf_c_grpc_conn_server_new(reg, NULL);
 	test_assert(conn != NULL);
-	test_assert(protobuf_c_grpc_conn_read(conn, (const uint8_t *) garbage, sizeof garbage - 1) < 0);
+	test_assert(protobuf_c_grpc_conn_read(conn, sizeof garbage - 1, (const uint8_t *) garbage) < 0);
 	test_assert(count(PROTOBUF_C_GRPC_EVENT_PROTOCOL_ERROR, 1) == before + 1);
 	r = nth(PROTOBUF_C_GRPC_EVENT_PROTOCOL_ERROR, 1, before);
 	test_assert(r->level == PROTOBUF_C_GRPC_LOG_ERROR && r->message[0] != 0);
@@ -608,14 +608,14 @@ test_limits_and_format(void)
 		protobuf_c_grpc_stats_observer_free(cl_obs);
 	}
 	/* formatting: the length that it needs, as snprintf; JSON escapes */
-	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
+	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, sizeof big, big);
 	test_assert(need > 0 && need < sizeof big && big[need - 1] == '\n');
 	HAS(big, "\"event\":\"call_ended\"");
 	HAS(big, "\"message\":\"a \\\"quoted\\\"\\nmessage\"");
 	HAS(big, "\"conn\":7");
-	test_assert(protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, small, sizeof small) == need);
+	test_assert(protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, sizeof small, small) == need);
 	test_assert(strlen(small) == sizeof small - 1);
-	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, big, sizeof big);
+	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, sizeof big, big);
 	HAS(big, " INFO call_ended side=server conn=7 stream=3 status=OK");
 	HAS(big, "msg=\"a \\\"quoted\\\"\\nmessage\"");
 	/* a refused message: what was refused, the validator's status and words */
@@ -624,13 +624,13 @@ test_limits_and_format(void)
 	ev.status = PROTOBUF_C_ERROR_INVALID_ARGUMENT;
 	ev.message = "name: too short (string.min_len)";
 	ev.response = 0;
-	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, big, sizeof big);
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, sizeof big, big);
 	HAS(big, " WARN validation_failed side=server");
 	HAS(big, "status=INVALID_ARGUMENT of=request");
 	HAS(big, "msg=\"name: too short (string.min_len)\"");
 	ev.response = 1;
 	ev.level = PROTOBUF_C_GRPC_LOG_ERROR;
-	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, sizeof big, big);
 	HAS(big, "\"event\":\"validation_failed\"");
 	HAS(big, "\"of\":\"response\"");
 	HAS(big, "\"status\":\"INVALID_ARGUMENT\"");
@@ -645,7 +645,7 @@ test_limits_and_format(void)
 	ev.subchannel_state = PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF;
 	ev.subchannel_old_state = PROTOBUF_C_GRPC_SUBCHANNEL_CONNECTING;
 	ev.message = "connection refused";
-	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, big, sizeof big);
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, sizeof big, big);
 	HAS(big, " WARN subchannel_state side=client conn=4 address=10.0.0.7:50051 state=backoff was=connecting");
 	HAS(big, "msg=\"connection refused\"");
 	memset(&ev, 0, sizeof ev);
@@ -655,7 +655,7 @@ test_limits_and_format(void)
 	ev.level = PROTOBUF_C_GRPC_LOG_INFO;
 	ev.n_addresses = 3;
 	ev.n_added = 1;
-	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, big, sizeof big);
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, sizeof big, big);
 	HAS(big, "\"event\":\"lb_addresses\"");
 	HAS(big, "\"addresses\":3");
 	HAS(big, "\"added\":1");

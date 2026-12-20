@@ -93,8 +93,8 @@ arena_free(Arena *a)
 /* ---- a growing list of pointers, while the data points of a metric come ---- */
 
 typedef struct {
-	void **p;
 	size_t n, cap;
+	void **p;
 } Vec;
 
 static int
@@ -138,10 +138,10 @@ struct ProtobufCGrpcOtlpExporter {
 	uint64_t interval_ms, timeout_ms;
 	char *service_name;
 	char *service_namespace, *service_instance_id, *service_version;	/* or NULL */
-	ProtobufCGrpcOtlpAttribute *attrs;	/* deep copies */
 	size_t n_attrs;
-	ProtobufCGrpcHeader *headers;
+	ProtobufCGrpcOtlpAttribute *attrs;	/* deep copies */
 	size_t n_headers;
+	ProtobufCGrpcHeader *headers;
 	ProtobufCGrpcOtlpResultFn on_export;
 	void *data;
 	Call *call;			/* the export that is going on */
@@ -186,7 +186,7 @@ make_kv(Arena *a, const char *key, const char *value)
 }
 
 static int
-make_attributes(Arena *a, const ProtobufCGrpcMetricLabel *labels, size_t n,
+make_attributes(Arena *a, size_t n, const ProtobufCGrpcMetricLabel *labels,
 		size_t *n_out, KeyValue ***out)
 {
 	KeyValue **kvs = aalloc(a, (n ? n : 1) * sizeof(*kvs));
@@ -283,7 +283,7 @@ build_begin(void *data, const char *name, const char *unit, const char *help, in
 }
 
 static void
-build_counter(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n, uint64_t value)
+build_counter(void *data, size_t n, const ProtobufCGrpcMetricLabel *labels, uint64_t value)
 {
 	Build *b = data;
 	NumberPoint *pt;
@@ -300,13 +300,13 @@ build_counter(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n, uint
 	pt->time_unix_nano = b->now_ns;
 	pt->value_case = OPENTELEMETRY__PROTO__METRICS__V1__NUMBER_DATA_POINT__VALUE_AS_INT;
 	pt->as_int = (int64_t) value;
-	if (make_attributes(b->a, labels, n, &pt->n_attributes, &pt->attributes) != 0)
+	if (make_attributes(b->a, n, labels, &pt->n_attributes, &pt->attributes) != 0)
 		b->err = 1;
 }
 
 static void
-build_histogram(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n,
-		const double *bounds, size_t n_bounds, const uint64_t *counts,
+build_histogram(void *data, size_t n, const ProtobufCGrpcMetricLabel *labels,
+		size_t n_bounds, const double *bounds, const uint64_t *counts,
 		uint64_t count, double sum)
 {
 	Build *b = data;
@@ -330,7 +330,7 @@ build_histogram(void *data, const ProtobufCGrpcMetricLabel *labels, size_t n,
 	pt->n_explicit_bounds = n_bounds;
 	pt->explicit_bounds = aalloc(b->a, (n_bounds ? n_bounds : 1) * sizeof(double));
 	if (pt->bucket_counts == NULL || pt->explicit_bounds == NULL ||
-	    make_attributes(b->a, labels, n, &pt->n_attributes, &pt->attributes) != 0) {
+	    make_attributes(b->a, n, labels, &pt->n_attributes, &pt->attributes) != 0) {
 		b->err = 1;
 		return;
 	}

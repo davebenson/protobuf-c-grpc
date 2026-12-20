@@ -44,7 +44,7 @@ static void
 check_base64(const char *in, const char *want)
 {
 	char t[PROTOBUF_C_TEXT_BASE64_SIZE(16)];
-	size_t n = protobuf_c_text_print_base64(t, (const uint8_t *) in, strlen(in));
+	size_t n = protobuf_c_text_print_base64(t, strlen(in), (const uint8_t *) in);
 
 	test_assert(n == strlen(want) && strcmp(t, want) == 0);
 	test_assert(sizeof t > n);
@@ -203,7 +203,7 @@ main(void)
 	{	/* the basic auth example of RFC 7617 */
 		char b[PROTOBUF_C_TEXT_BASE64_SIZE(21)];
 
-		protobuf_c_text_print_base64(b, (const uint8_t *) "Aladdin:open sesame", 19);
+		protobuf_c_text_print_base64(b, 19, (const uint8_t *) "Aladdin:open sesame");
 		test_assert(strcmp(b, "QWxhZGRpbjpvcGVuIHNlc2FtZQ==") == 0);
 	}
 	puts("ok");

@@ -100,7 +100,7 @@ typedef struct {
 
 static void
 got_done(void *data, ProtobufCErrorCode status, const char *message,
-	 const ProtobufCGrpcHeader *h, size_t n)
+	 size_t n, const ProtobufCGrpcHeader *h)
 {
 	Got *g = data;
 

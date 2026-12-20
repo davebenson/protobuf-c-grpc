@@ -55,7 +55,7 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 
 static void
 check(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
-      const ProtobufCGrpcHeader *headers, size_t n,
+      size_t n, const ProtobufCGrpcHeader *headers,
       ProtobufCGrpcAuthDone done, void *done_data)
 {
 	(void) self; (void) headers; (void) n;
@@ -66,7 +66,7 @@ check(ProtobufCGrpcServerAuth *self, const ProtobufCGrpcAuthCallInfo *info,
 		done(done_data, PROTOBUF_C_ERROR_OK, NULL, info->peer);
 }
 
-static ProtobufCGrpcServerAuth peer_auth = { NULL, 0, check, NULL, NULL };
+static ProtobufCGrpcServerAuth peer_auth = { 0, NULL, check, NULL, NULL };
 
 /* ---- the cases ---- */
 

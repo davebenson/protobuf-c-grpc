@@ -57,7 +57,7 @@ slurp(const char *path, uint8_t *out, size_t max)
 }
 
 static void
-spit(const char *path, const void *data, size_t len)
+spit(const char *path, size_t len, const void *data)
 {
 	FILE *f = fopen(path, "wb");
 
@@ -176,7 +176,7 @@ test_format(ProtobufCGrpcFileFormat f, const char *name)
 	/* cut off inside the last record: never a quiet end */
 	write_file(path, &o, 3);
 	len = slurp(path, bytes, sizeof bytes);
-	spit(path, bytes, len - 3);
+	spit(path, len - 3, bytes);
 	n = read_file(path, &o, &code);
 	test_assert(n == 2 && code == PROTOBUF_C_ERROR_DATA_LOSS);
 
@@ -220,7 +220,7 @@ test_format(ProtobufCGrpcFileFormat f, const char *name)
 
 /* CRC-32C bit by bit, to check the library's against */
 static uint32_t
-crc32c(const uint8_t *p, size_t n)
+crc32c(size_t n, const uint8_t *p)
 {
 	uint32_t c = 0xffffffffu;
 	size_t i;
@@ -256,7 +256,7 @@ test_layouts(void)
 	ProtobufCErrorCode code;
 	size_t len, size;
 
-	test_assert(crc32c((const uint8_t *) "123456789", 9) == 0xe3069283u);
+	test_assert(crc32c(9, (const uint8_t *) "123456789") == 0xe3069283u);
 
 	/* delimited: a varint, then the message */
 	o = format(PROTOBUF_C_GRPC_FILE_DELIMITED);
@@ -270,20 +270,20 @@ test_layouts(void)
 	write_file(path, &o, 2);
 	len = slurp(path, b, sizeof b);
 	test_assert(le32(b) == 0 && le32(b + 4) == 0);
-	test_assert(le32(b + 8) == mask(crc32c(b, 8)));
-	test_assert(le32(b + 12) == mask(crc32c(b, 0)));
+	test_assert(le32(b + 8) == mask(crc32c(8, b)));
+	test_assert(le32(b + 12) == mask(crc32c(0, b)));
 	size = le32(b + 16);
 	test_assert(len == 16 + 12 + size + 4);
-	test_assert(le32(b + 24) == mask(crc32c(b + 16, 8)));
-	test_assert(le32(b + 28 + size) == mask(crc32c(b + 28, size)));
+	test_assert(le32(b + 24) == mask(crc32c(8, b + 16)));
+	test_assert(le32(b + 28 + size) == mask(crc32c(size, b + 28)));
 	/* any damage is seen: in the data, and in the length */
 	b[30] ^= 1;
-	spit(path, b, len);
+	spit(path, len, b);
 	test_assert(read_file(path, &o, &code) == 1 &&
 		    code == PROTOBUF_C_ERROR_DATA_LOSS);
 	b[30] ^= 1;
 	b[16] ^= 1;
-	spit(path, b, len);
+	spit(path, len, b);
 	test_assert(read_file(path, &o, &code) == 1 &&
 		    code == PROTOBUF_C_ERROR_DATA_LOSS);
 
@@ -305,13 +305,13 @@ test_layouts(void)
 		static const char by_hand[] =
 			"{\"n\": 0}\n\n{\"n\":1,\"text\":\"x\"}";
 
-		spit(path, by_hand, sizeof by_hand - 1);
+		spit(path, sizeof by_hand - 1, by_hand);
 	}
 	test_assert(read_file(path, &o, &code) == 2 && code == 0);
 	{
 		static const char bad[] = "{\"n\":0}\n{oops}\n";
 
-		spit(path, bad, sizeof bad - 1);
+		spit(path, sizeof bad - 1, bad);
 	}
 	test_assert(read_file(path, &o, &code) == 1 &&
 		    code == PROTOBUF_C_ERROR_DATA_LOSS);
@@ -413,14 +413,14 @@ move(ProtobufCGrpcConn *a, ProtobufCGrpcConn *b)
 		ssize_t n;
 
 		moved = 0;
-		while ((n = protobuf_c_grpc_conn_write(a, buf, sizeof buf)) > 0) {
-			test_assert(protobuf_c_grpc_conn_read(b, buf,
-							       (size_t) n) == 0);
+		while ((n = protobuf_c_grpc_conn_write(a, sizeof buf, buf)) > 0) {
+			test_assert(protobuf_c_grpc_conn_read(b, (size_t) n,
+							       buf) == 0);
 			moved = 1;
 		}
-		while ((n = protobuf_c_grpc_conn_write(b, buf, sizeof buf)) > 0) {
-			test_assert(protobuf_c_grpc_conn_read(a, buf,
-							       (size_t) n) == 0);
+		while ((n = protobuf_c_grpc_conn_write(b, sizeof buf, buf)) > 0) {
+			test_assert(protobuf_c_grpc_conn_read(a, (size_t) n,
+							       buf) == 0);
 			moved = 1;
 		}
 	} while (moved);

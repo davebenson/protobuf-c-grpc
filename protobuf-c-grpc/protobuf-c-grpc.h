@@ -96,8 +96,8 @@ typedef struct ProtobufCGrpcServerOptions ProtobufCGrpcServerOptions;
 typedef struct ProtobufCGrpcPage {
 	int status;			/* preset to 200 */
 	const char *content_type;	/* a constant string; preset to "text/plain; charset=utf-8" */
-	char *body;			/* from malloc(); the library frees it */
 	size_t body_len;
+	char *body;			/* from malloc(); the library frees it */
 } ProtobufCGrpcPage;
 
 /**
@@ -195,8 +195,8 @@ struct ProtobufCGrpcServerOptions {
 	size_t struct_size;
 	/** The services to serve, looked up by full name; the array is copied
 	 *  but the services are not and must outlive the server. */
-	ProtobufCAsyncSvc *const *services;
 	size_t n_services;
+	ProtobufCAsyncSvc *const *services;
 	/**
 	 * The event loop (see protobuf-c-grpc-io.h). Ownership passes to the
 	 * server on success, which calls its `destroy` at the end. Without it
@@ -322,8 +322,8 @@ struct ProtobufCGrpcServerOptions {
 	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
 	 * that compression would not make smaller.
 	 */
-	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 
@@ -342,8 +342,8 @@ struct ProtobufCGrpcServerOptions {
 	 * is copied and the observers stay yours: they must outlive the server, and you free
 	 * them after it.
 	 */
-	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	ProtobufCGrpcObserver *const *observers;
 	/**
 	 * Tracing: asked once for every call, after the request's headers are in
 	 * (before authentication), whether to trace it. The answer is the observer that
@@ -548,14 +548,14 @@ typedef struct ProtobufCGrpcClientOptions {
 	 * `compression_min_size` (0: 64 bytes) are sent as they are, as are those
 	 * that compression would not make smaller.
 	 */
-	ProtobufCGrpcCompressor *const *compressors;
 	size_t n_compressors;
+	ProtobufCGrpcCompressor *const *compressors;
 	ProtobufCGrpcCompressionMode compression;
 	size_t compression_min_size;
 	/** As for the server's: observers of events, and, if one of them keeps statistics,
 	 *  what protobuf_c_grpc_client_get_stats() answers from. */
-	ProtobufCGrpcObserver *const *observers;
 	size_t n_observers;
+	ProtobufCGrpcObserver *const *observers;
 	/**
 	 * The types of the details of the status that a server sends with an error
 	 * (`grpc-status-details-bin`, protobuf-c-grpc-status.h): a registry
@@ -731,8 +731,8 @@ typedef struct ProtobufCGrpcHeadersInfo {
 	 *  which the library reads (the first two are the call's status). Names
 	 *  that end in "-bin" hold base64 (see protobuf_c_grpc_header_is_binary()).
 	 *  Valid only during the callback. */
-	const ProtobufCGrpcHeader *headers;
 	size_t n_headers;
+	const ProtobufCGrpcHeader *headers;
 } ProtobufCGrpcHeadersInfo;
 
 /**
@@ -804,8 +804,8 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * after those of the client's call credentials. Binary values: see
 	 * protobuf_c_grpc_header_is_binary().
 	 */
-	const ProtobufCGrpcHeader *request_headers;
 	size_t n_request_headers;
+	const ProtobufCGrpcHeader *request_headers;
 	/**
 	 * Optional: told of the headers of the response, as each part of it
 	 * arrives, with `data` (see ProtobufCGrpcHeadersInfo for what it gets):
@@ -948,8 +948,8 @@ const ProtobufCGrpcHeader *protobuf_c_grpc_server_call_request_headers(
  * INVALID_ARGUMENT (a header is not allowed), RESOURCE_EXHAUSTED.
  */
 ProtobufCErrorCode protobuf_c_grpc_server_call_set_headers(
-	ProtobufCGrpcServerCall *call, const ProtobufCGrpcHeader *headers,
-	size_t n_headers);
+	ProtobufCGrpcServerCall *call, size_t n_headers,
+	const ProtobufCGrpcHeader *headers);
 
 /**
  * Send the initial headers of the response now (without a message), so that
@@ -969,8 +969,8 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_send_headers(
  * ended. Any thread. Returns as protobuf_c_grpc_server_call_set_headers() does.
  */
 ProtobufCErrorCode protobuf_c_grpc_server_call_set_trailers(
-	ProtobufCGrpcServerCall *call, const ProtobufCGrpcHeader *headers,
-	size_t n_headers);
+	ProtobufCGrpcServerCall *call, size_t n_headers,
+	const ProtobufCGrpcHeader *headers);
 
 /**
  * The time the call has left, in milliseconds (0 once it is up): the client's

@@ -127,7 +127,7 @@ arena_clear(Arena *a)
 }
 
 static char *
-arena_strndup(Arena *a, const char *s, size_t n)
+arena_strndup(Arena *a, size_t n, const char *s)
 {
 	char *rv = arena_alloc(a, n + 1);
 
@@ -139,7 +139,7 @@ arena_strndup(Arena *a, const char *s, size_t n)
 static char *
 arena_strdup(Arena *a, const char *s)
 {
-	return arena_strndup(a, s, strlen(s));
+	return arena_strndup(a, strlen(s), s);
 }
 
 static char *
@@ -365,8 +365,8 @@ types_nest(Types *t)
 		if (strchr(rel, '.') == NULL)
 			continue;
 		dot = strrchr(n->full_name, '.');
-		parent_name = arena_strndup(t->scratch, n->full_name,
-					    dot - n->full_name);
+		parent_name = arena_strndup(t->scratch, dot - n->full_name,
+					    n->full_name);
 		if (parent_name == NULL)
 			return;
 		p = types_find(t, parent_name);
@@ -567,7 +567,7 @@ default_json_name(Arena *a, const char *name)
 }
 
 static char *
-c_escape(Arena *a, const uint8_t *data, size_t len)
+c_escape(Arena *a, size_t len, const uint8_t *data)
 {
 	char *rv, *out;
 	size_t i;
@@ -668,7 +668,7 @@ format_default(Arena *a, const ProtobufCFieldDescriptor *f)
 	case PROTOBUF_C_TYPE_BYTES: {
 		const ProtobufCBinaryData *bd = v;
 
-		return c_escape(a, bd->data, bd->len);
+		return c_escape(a, bd->len, bd->data);
 	}
 	case PROTOBUF_C_TYPE_ENUM: {
 		const ProtobufCEnumDescriptor *e = f->descriptor;
@@ -1204,7 +1204,7 @@ subtree_evidence(const Node *n)
 /* Decide the syntax of every unit. Units that refer to each other must agree;
  * a unit that says nothing goes with the rest of its package. */
 static void
-choose_syntax(Unit *units, size_t n_units, const Graph *ug, Arena *a)
+choose_syntax(size_t n_units, Unit *units, const Graph *ug, Arena *a)
 {
 	Syntax *of_comp = arena_alloc(a, (ug->n_comps + 1) * sizeof *of_comp);
 	size_t i, j;
@@ -1250,7 +1250,7 @@ file_name(Arena *a, const File *f, size_t index)
 
 static Google__Protobuf__FileDescriptorProto *
 make_file(Arena *a, const File *files, size_t file, const Graph *fg,
-	  const Unit *units, size_t n_units)
+	  size_t n_units, const Unit *units)
 {
 	const File *f = &files[file];
 	Google__Protobuf__FileDescriptorProto *p = arena_alloc(a, sizeof *p);
@@ -1305,7 +1305,7 @@ make_file(Arena *a, const File *files, size_t file, const Graph *fg,
 /* Assign the units to files, and write the files into the set, dependencies
  * first. `a` holds the result, `s` the work. */
 static void
-build_files(Arena *a, Arena *s, const Types *t, Unit *units, size_t n_units,
+build_files(Arena *a, Arena *s, const Types *t, size_t n_units, Unit *units,
 	    Google__Protobuf__FileDescriptorSet *set)
 {
 	size_t alloc = n_units ? n_units : 1;
@@ -1319,7 +1319,7 @@ build_files(Arena *a, Arena *s, const Types *t, Unit *units, size_t n_units,
 	for (i = 0; i < n_units; i++)
 		add_unit_edges(&ug, s, t, i, units[i].node);
 	graph_components(&ug);
-	choose_syntax(units, n_units, &ug, s);
+	choose_syntax(n_units, units, &ug, s);
 
 	/* a group for every package and syntax */
 	groups = arena_alloc(s, alloc * sizeof *groups);
@@ -1393,7 +1393,7 @@ build_files(Arena *a, Arena *s, const Types *t, Unit *units, size_t n_units,
 		order[fg.comp[i]] = i;
 	for (i = 0; i < fg.n_comps; i++) {
 		set->file[set->n_file] = make_file(a, files, order[i], &fg,
-						   units, n_units);
+						   n_units, units);
 		if (set->file[set->n_file] == NULL)
 			return;
 		set->n_file++;
@@ -1443,7 +1443,7 @@ protobuf_c_file_descriptor_set_new(
 	for (n = t->first; n != NULL; n = n->next)
 		if (n->parent == NULL)
 			units[n->unit].node = n;
-	build_files(&a, &s, t, units, n_units, set);
+	build_files(&a, &s, t, n_units, units, set);
 
 done:
 	if (s.failed)

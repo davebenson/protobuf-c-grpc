@@ -40,22 +40,22 @@ typedef struct Algo {
 } Algo;
 
 static int
-count_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, uint8_t **out, size_t *out_len)
+count_compress(ProtobufCGrpcCompressor *self, size_t n, const uint8_t *in, size_t *out_len, uint8_t **out)
 {
 	Algo *a = (Algo *) self;
 
 	a->compressed++;
-	return a->real->compress(a->real, in, n, out, out_len);
+	return a->real->compress(a->real, n, in, out_len, out);
 }
 
 static int
-count_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, size_t max,
-		 uint8_t **out, size_t *out_len)
+count_decompress(ProtobufCGrpcCompressor *self, size_t n, const uint8_t *in, size_t max,
+		 size_t *out_len, uint8_t **out)
 {
 	Algo *a = (Algo *) self;
 
 	a->decompressed++;
-	return a->real->decompress(a->real, in, n, max, out, out_len);
+	return a->real->decompress(a->real, n, in, max, out_len, out);
 }
 
 static void
@@ -174,8 +174,8 @@ static Example__Greeter_AsyncSvc greeter;
 #define MAX_CALLS 6
 
 typedef struct Side {
-	Algo algo[MAX_ALGOS];			/* in priority order: best first */
 	size_t n;
+	Algo algo[MAX_ALGOS];			/* in priority order: best first */
 	ProtobufCGrpcCompressor *list[MAX_ALGOS];
 	ProtobufCGrpcCompressionMode mode;	/* of the options */
 	size_t max_message_size;		/* of a server */
@@ -356,7 +356,7 @@ step_cb(void *d)
 }
 
 static void
-run_calls(Run *r, Side *cs, Side *ss, const Spec *specs, size_t n)
+run_calls(Run *r, Side *cs, Side *ss, size_t n, const Spec *specs)
 {
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	unsigned port = test_free_port();
@@ -397,13 +397,13 @@ run_calls(Run *r, Side *cs, Side *ss, const Spec *specs, size_t n)
 /* ---- the constructors: levels, windows, and what is refused ---- */
 
 static size_t
-packed_size(ProtobufCGrpcCompressor *c, const uint8_t *text, size_t n)
+packed_size(ProtobufCGrpcCompressor *c, size_t n, const uint8_t *text)
 {
 	uint8_t *z = NULL, *back = NULL;
 	size_t zlen = 0, backlen = 0;
 
-	test_assert(c->compress(c, text, n, &z, &zlen) == 0);
-	test_assert(c->decompress(c, z, zlen, n, &back, &backlen) == 0);
+	test_assert(c->compress(c, n, text, &zlen, &z) == 0);
+	test_assert(c->decompress(c, zlen, z, n, &backlen, &back) == 0);
 	test_assert(backlen == n && memcmp(back, text, n) == 0);
 	free(z);
 	free(back);
@@ -426,10 +426,10 @@ test_constructors(void)
 	best = protobuf_c_grpc_compressor_zlib_gzip_new(9);
 	test_assert(fast != NULL && best != NULL);
 	test_assert(strcmp(fast->name, "gzip") == 0 && fast->destroy != NULL);
-	test_assert(packed_size(best, text, sizeof text) <= packed_size(fast, text, sizeof text));
+	test_assert(packed_size(best, sizeof text, text) <= packed_size(fast, sizeof text, text));
 	/* level 0 stores: bigger than the text; -1 is the default one */
 	stored = protobuf_c_grpc_compressor_zlib_gzip_new(0);
-	test_assert(stored != NULL && packed_size(stored, text, sizeof text) > sizeof text);
+	test_assert(stored != NULL && packed_size(stored, sizeof text, text) > sizeof text);
 	/* a small window compresses less, and still reads back */
 	memset(&zo, 0, sizeof zo);
 	zo.struct_size = sizeof zo;
@@ -437,17 +437,17 @@ test_constructors(void)
 	zo.mem_level = 1;
 	small_window = protobuf_c_grpc_compressor_zlib_new(&zo);
 	test_assert(small_window != NULL);
-	test_assert(packed_size(small_window, text, sizeof text) >= packed_size(best, text, sizeof text));
+	test_assert(packed_size(small_window, sizeof text, text) >= packed_size(best, sizeof text, text));
 	/* gzip reads gzip and not the zlib format, and the other way round */
 	gz = protobuf_c_grpc_compressor_zlib_gzip_new(-1);
 	df = protobuf_c_grpc_compressor_zlib_deflate_new(6);
 	test_assert(gz != NULL && df != NULL && strcmp(df->name, "deflate") == 0);
-	test_assert(gz->compress(gz, text, 100, &z, &zlen) == 0);
-	test_assert(df->decompress(df, z, zlen, 100, &back, &backlen) != 0);
-	test_assert(gz->decompress(gz, z, zlen, 100, &back, &backlen) == 0 && backlen == 100);
+	test_assert(gz->compress(gz, 100, text, &zlen, &z) == 0);
+	test_assert(df->decompress(df, zlen, z, 100, &backlen, &back) != 0);
+	test_assert(gz->decompress(gz, zlen, z, 100, &backlen, &back) == 0 && backlen == 100);
 	free(z);
 	free(back);
-	packed_size(df, text, sizeof text);
+	packed_size(df, sizeof text, text);
 	/* what zlib does not have: refused */
 	test_assert(protobuf_c_grpc_compressor_zlib_gzip_new(10) == NULL);
 	test_assert(protobuf_c_grpc_compressor_zlib_gzip_new(-2) == NULL);
@@ -473,9 +473,9 @@ test_constructors(void)
 		ProtobufCGrpcCompressor *neg = protobuf_c_grpc_compressor_zstd_new(-5);
 
 		test_assert(z1 != NULL && z19 != NULL && neg != NULL);
-		packed_size(z19, text, sizeof text);
-		packed_size(z1, text, sizeof text);
-		packed_size(neg, text, sizeof text);
+		packed_size(z19, sizeof text, text);
+		packed_size(z1, sizeof text, text);
+		packed_size(neg, sizeof text, text);
 		test_assert(protobuf_c_grpc_compressor_zstd_new(1000) == NULL);
 		z1->destroy(z1);
 		z19->destroy(z19);
@@ -487,7 +487,7 @@ test_constructors(void)
 		ProtobufCGrpcCompressor *sn = protobuf_c_grpc_compressor_snappy_new();
 
 		test_assert(sn != NULL && strcmp(sn->name, "snappy") == 0);
-		packed_size(sn, text, sizeof text);
+		packed_size(sn, sizeof text, text);
 		sn->destroy(sn);
 	}
 #endif
@@ -502,15 +502,15 @@ typedef struct {
 } Owned;
 
 static int
-owned_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, uint8_t **out, size_t *len)
+owned_compress(ProtobufCGrpcCompressor *self, size_t n, const uint8_t *in, size_t *len, uint8_t **out)
 {
 	(void) self; (void) in; (void) n; (void) out; (void) len;
 	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
 }
 
 static int
-owned_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t n, size_t max,
-		 uint8_t **out, size_t *len)
+owned_decompress(ProtobufCGrpcCompressor *self, size_t n, const uint8_t *in, size_t max,
+		 size_t *len, uint8_t **out)
 {
 	(void) self; (void) in; (void) n; (void) max; (void) out; (void) len;
 	return PROTOBUF_C_GRPC_COMPRESS_ERROR;
@@ -673,23 +673,23 @@ main(void)
 		for (k = 0; k < sizeof all / sizeof all[0]; k++) {
 			ProtobufCGrpcCompressor *c = all[k];
 
-			test_assert(c->compress(c, text, sizeof text, &z, &zlen) == 0);
+			test_assert(c->compress(c, sizeof text, text, &zlen, &z) == 0);
 			test_assert(zlen < sizeof text / 4);	/* snappy is the weakest, at about 1/20 */
-			test_assert(c->decompress(c, z, zlen, sizeof text, &back, &backlen) == 0);
+			test_assert(c->decompress(c, zlen, z, sizeof text, &backlen, &back) == 0);
 			test_assert(backlen == sizeof text && memcmp(back, text, backlen) == 0);
 			free(back);
 			/* exactly the limit passes, one less does not */
-			test_assert(c->decompress(c, z, zlen, sizeof text - 1, &back, &backlen)
+			test_assert(c->decompress(c, zlen, z, sizeof text - 1, &backlen, &back)
 				    == PROTOBUF_C_GRPC_COMPRESS_TOO_LARGE);
-			test_assert(c->decompress(c, z, zlen - 3, sizeof text, &back, &backlen)
+			test_assert(c->decompress(c, zlen - 3, z, sizeof text, &backlen, &back)
 				    == PROTOBUF_C_GRPC_COMPRESS_ERROR);	/* cut short */
 			z[zlen / 2] ^= 0x55;
-			if (c->decompress(c, z, zlen, sizeof text, &back, &backlen) == 0)
+			if (c->decompress(c, zlen, z, sizeof text, &backlen, &back) == 0)
 				free(back);	/* a flipped byte may still be valid data */
 			free(z);
 			/* nothing at all */
-			test_assert(c->compress(c, text, 0, &z, &zlen) == 0);
-			test_assert(c->decompress(c, z, zlen, 10, &back, &backlen) == 0 && backlen == 0);
+			test_assert(c->compress(c, 0, text, &zlen, &z) == 0);
+			test_assert(c->decompress(c, zlen, z, 10, &backlen, &back) == 0 && backlen == 0);
 			free(z);
 			free(back);
 		}
@@ -703,7 +703,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_DEF);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 3);
+		run_calls(&r, &cs, &ss, 3, specs);
 		test_assert(r.snap[0].status == OK && r.snap[0].replied && r.snap[0].reply_len == 10008);
 		test_assert(DELTA(&r, 0, cc, 0) == 0 && DELTA(&r, 0, sd, 0) == 0);	/* request: not yet */
 		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 0) == 1);	/* response: gzip */
@@ -722,7 +722,7 @@ main(void)
 
 		side_init(&cs, 2, dg, M_DEF);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, cc, 1) == 0);	/* deflate */
 		test_assert(DELTA(&r, 1, sd, 1) == 1 && DELTA(&r, 1, sd, 0) == 0);
 		test_assert(DELTA(&r, 1, sc, 0) == 1 && DELTA(&r, 1, sc, 1) == 0);	/* gzip */
@@ -736,7 +736,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_DEF);
 		side_init(&ss, 1, only_d, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 1) == 1);	/* deflate back */
 		test_assert(DELTA(&r, 1, cc, 1) == 1 && DELTA(&r, 1, cc, 0) == 0);
 		test_assert(DELTA(&r, 1, sd, 0) == 1 && r.snap[1].status == OK);
@@ -749,7 +749,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_FORCE_FIRST);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 1);
+		run_calls(&r, &cs, &ss, 1, specs);
 		test_assert(r.snap[0].status == OK && r.snap[0].replied);
 		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 0, sd, 0) == 1);
 		test_assert(DELTA(&r, 0, sc, 0) == 1 && DELTA(&r, 0, cd, 0) == 1);
@@ -763,7 +763,7 @@ main(void)
 
 		side_init(&cs, 1, only_g, M_FORCE_FIRST);
 		side_init(&ss, 1, only_d, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED && !r.snap[0].replied);
 		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 0, sd, 0) == 0);
 		test_assert(r.snap[1].status == OK && r.snap[1].replied);
@@ -778,7 +778,7 @@ main(void)
 
 		side_init(&cs, 1, only_g, M_FORCE_FIRST);
 		side_init(&ss, 0, NULL, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
 		test_assert(r.snap[1].status == OK && DELTA(&r, 1, cc, 0) == 0);
 		puts("compress: a server without compressors ok");
@@ -790,7 +790,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_DEF);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 3);
+		run_calls(&r, &cs, &ss, 3, specs);
 		test_assert(r.snap[1].status == OK && r.snap[1].reply_len == 10008);
 		test_assert(DELTA(&r, 1, cc, 0) == 0 && DELTA(&r, 1, sd, 0) == 0);	/* as it is */
 		test_assert(DELTA(&r, 1, sc, 0) == 1 && DELTA(&r, 1, cd, 0) == 1);	/* the answer is not */
@@ -805,7 +805,7 @@ main(void)
 
 		side_init(&cs, 1, only_g, M_FORCE);
 		side_init(&ss, 1, only_d, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
 		test_assert(r.snap[1].status == PROTOBUF_C_ERROR_UNIMPLEMENTED);
 		test_assert(DELTA(&r, 0, cc, 0) == 1 && DELTA(&r, 1, cc, 0) == 1);
@@ -819,11 +819,11 @@ main(void)
 
 		side_init(&cs, 1, only_d, M_DEF);
 		side_init(&ss, 2, gd, M_FORCE);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(r.snap[0].status == OK && DELTA(&r, 0, sc, 0) + DELTA(&r, 0, sc, 1) == 0);
 		side_init(&cs, 2, gd, M_DEF);
 		side_init(&ss, 2, gd, M_FORCE);
-		run_calls(&r, &cs, &ss, specs, 1);
+		run_calls(&r, &cs, &ss, 1, specs);
 		test_assert(r.snap[0].status == OK && DELTA(&r, 0, sc, 0) == 1);
 	}
 
@@ -835,7 +835,7 @@ main(void)
 
 		side_init(&cs, 1, only_g, M_DEF);
 		side_init(&ss, 1, only_g, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 3);
+		run_calls(&r, &cs, &ss, 3, specs);
 		test_assert(r.snap[0].status == OK && r.snap[1].status == OK);
 		/* server stream: long, long as it is, short asked for, short: two compressed */
 		test_assert(DELTA(&r, 0, sc, 0) == 2 && DELTA(&r, 0, cd, 0) == 2);
@@ -852,7 +852,7 @@ main(void)
 
 		side_init(&cs, 1, only_g, M_DEF);
 		side_init(&ss, 1, only_g, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(r.snap[0].status == OK && r.snap[1].status == OK);
 		test_assert(DELTA(&r, 0, cc, 0) == 0);		/* nothing known yet */
 		test_assert(DELTA(&r, 1, cc, 0) == 1);
@@ -865,7 +865,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_NONE);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 3);
+		run_calls(&r, &cs, &ss, 3, specs);
 		test_assert(DELTA(&r, 0, cc, 0) == 0 && DELTA(&r, 0, cd, 0) == 1);	/* still reads them */
 		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, sd, 0) == 1);	/* this call does */
 		test_assert(DELTA(&r, 2, cc, 0) == 0);
@@ -876,7 +876,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_NONE);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 1);
+		run_calls(&r, &cs, &ss, 1, specs);
 		test_assert(DELTA(&r, 0, cc, 0) == 1 && r.snap[0].status == OK);	/* forced for the call */
 	}
 
@@ -886,7 +886,7 @@ main(void)
 
 		side_init(&cs, 2, gd, M_DEF);
 		side_init(&ss, 2, gd, M_NONE);
-		run_calls(&r, &cs, &ss, specs, 2);
+		run_calls(&r, &cs, &ss, 2, specs);
 		test_assert(DELTA(&r, 0, sc, 0) == 0 && DELTA(&r, 0, cd, 0) == 0);
 		test_assert(DELTA(&r, 1, cc, 0) == 1 && DELTA(&r, 1, sd, 0) == 1);	/* it reads them */
 		test_assert(DELTA(&r, 1, sc, 0) == 0);
@@ -898,7 +898,7 @@ main(void)
 		handler_set_rv = -1;
 		side_init(&cs, 2, gd, M_DEF);
 		side_init(&ss, 2, gd, M_DEF);
-		run_calls(&r, &cs, &ss, specs, 1);
+		run_calls(&r, &cs, &ss, 1, specs);
 		handler_set_none = 0;
 		test_assert(handler_set_rv == 0 && r.snap[0].status == OK);
 		test_assert(DELTA(&r, 0, sc, 0) == 0 && DELTA(&r, 0, cd, 0) == 0);	/* the handler said no */
@@ -913,7 +913,7 @@ main(void)
 		side_init(&cs, 1, only_g, M_FORCE);
 		side_init(&ss, 1, only_g, M_DEF);
 		ss.max_message_size = 64 * 1024;
-		run_calls(&r, &cs, &ss, specs, 1);
+		run_calls(&r, &cs, &ss, 1, specs);
 		test_assert(r.snap[0].status == PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED && !r.snap[0].replied);
 		test_assert(DELTA(&r, 0, sd, 0) == 1);
 		puts("compress: expansion past the limit is refused ok");
@@ -940,7 +940,7 @@ main(void)
 			only[0] = others[k];
 			side_init(&cs, 1, only, M_FORCE);
 			side_init(&ss, 1, only, M_DEF);
-			run_calls(&r, &cs, &ss, one, 1);
+			run_calls(&r, &cs, &ss, 1, one);
 			test_assert(r.snap[0].status == OK && DELTA(&r, 0, cc, 0) == 1 &&
 				    DELTA(&r, 0, sd, 0) == 1 && DELTA(&r, 0, sc, 0) == 1 &&
 				    DELTA(&r, 0, cd, 0) == 1);
@@ -948,7 +948,7 @@ main(void)
 			side_init(&cs, 1, only, M_FORCE);
 			side_init(&ss, 1, only, M_DEF);
 			ss.max_message_size = 64 * 1024;
-			run_calls(&r, &cs, &ss, big, 1);
+			run_calls(&r, &cs, &ss, 1, big);
 			test_assert(r.snap[0].status == PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED);
 			printf("compress: %s limit ok\n", others[k]->name);
 		}

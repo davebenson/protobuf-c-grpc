@@ -28,8 +28,8 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call(&req->base);
 
 	(void) s;
-	test_assert(protobuf_c_grpc_server_call_set_headers(call, &hello, 1) == PROTOBUF_C_ERROR_OK);
-	test_assert(protobuf_c_grpc_server_call_set_trailers(call, &bye, 1) == PROTOBUF_C_ERROR_OK);
+	test_assert(protobuf_c_grpc_server_call_set_headers(call, 1, &hello) == PROTOBUF_C_ERROR_OK);
+	test_assert(protobuf_c_grpc_server_call_set_trailers(call, 1, &bye) == PROTOBUF_C_ERROR_OK);
 	reply.message = (char *) req->name;
 	cl(&reply, NULL, d);
 }
@@ -76,7 +76,7 @@ static int n_recs;
 static int n_released[2];		/* by is_server */
 
 static void
-join_headers(char *out, size_t size, const ProtobufCGrpcHeader *h, size_t n)
+join_headers(size_t size, char *out, size_t n, const ProtobufCGrpcHeader *h)
 {
 	size_t i, at = 0;
 
@@ -101,7 +101,7 @@ record(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 	snprintf(r->message, sizeof r->message, "%s", ev->message != NULL ? ev->message : "");
 	if (ev->service != NULL)
 		snprintf(r->method, sizeof r->method, "%s", ev->service->methods[ev->method_index].name);
-	join_headers(r->headers, sizeof r->headers, ev->headers, ev->n_headers);
+	join_headers(sizeof r->headers, r->headers, ev->n_headers, ev->headers);
 	r->message_bytes = ev->message_bytes;
 }
 
@@ -136,7 +136,7 @@ static size_t json_n, text_n;
 static ProtobufCGrpcObserver *json_sink, *text_sink;
 
 static void
-json_write(void *d, const char *line, size_t len)
+json_write(void *d, size_t len, const char *line)
 {
 	(void) d;
 	test_assert(json_n + len < sizeof json_log);
@@ -146,7 +146,7 @@ json_write(void *d, const char *line, size_t len)
 }
 
 static void
-text_write(void *d, const char *line, size_t len)
+text_write(void *d, size_t len, const char *line)
 {
 	(void) d;
 	test_assert(text_n + len < sizeof text_log);
@@ -167,7 +167,7 @@ typedef struct {
 static Asked asked[2];			/* [1] server, [0] client */
 
 static const char *
-header_value(const ProtobufCGrpcHeader *h, size_t n, const char *name)
+header_value(size_t n, const ProtobufCGrpcHeader *h, const char *name)
 {
 	size_t i;
 
@@ -181,7 +181,7 @@ static ProtobufCGrpcObserver *
 get_tracer(void *data, const ProtobufCGrpcCallInfo *info)
 {
 	Asked *a = &asked[info->is_server ? 1 : 0];
-	const char *want = header_value(info->request_headers, info->n_request_headers, "x-trace");
+	const char *want = header_value(info->n_request_headers, info->request_headers, "x-trace");
 
 	test_assert(data == &asked[0] && info->struct_size == sizeof *info);
 	a->calls++;
@@ -189,8 +189,8 @@ get_tracer(void *data, const ProtobufCGrpcCallInfo *info)
 	a->last_n = (int) info->n_request_headers;
 	snprintf(a->last_method, sizeof a->last_method, "%s/%s", info->service->name,
 		 info->service->methods[info->method_index].name);
-	join_headers(a->last_headers, sizeof a->last_headers, info->request_headers,
-		     info->n_request_headers);
+	join_headers(sizeof a->last_headers, a->last_headers, info->n_request_headers,
+		     info->request_headers);
 	if (info->is_server)
 		a->saw_stream_id_ok += info->stream_id > 0 && info->conn_id >= 1;
 	else

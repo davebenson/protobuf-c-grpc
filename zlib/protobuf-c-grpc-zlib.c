@@ -22,8 +22,8 @@ typedef struct {
 } ZCompressor;
 
 static int
-compress_with(const Settings *st, const uint8_t *in, size_t in_len,
-	      uint8_t **out, size_t *out_len)
+compress_with(const Settings *st, size_t in_len, const uint8_t *in,
+	      size_t *out_len, uint8_t **out)
 {
 	z_stream zs;
 	uLong bound;
@@ -59,15 +59,15 @@ compress_with(const Settings *st, const uint8_t *in, size_t in_len,
 }
 
 static int
-zcompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
-	  uint8_t **out, size_t *out_len)
+zcompress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in,
+	  size_t *out_len, uint8_t **out)
 {
-	return compress_with(&((ZCompressor *) self)->settings, in, in_len, out, out_len);
+	return compress_with(&((ZCompressor *) self)->settings, in_len, in, out_len, out);
 }
 
 static int
-decompress_with(int wbits, const uint8_t *in, size_t in_len, size_t max_out_len,
-	    uint8_t **out, size_t *out_len)
+decompress_with(int wbits, size_t in_len, const uint8_t *in, size_t max_out_len,
+	    size_t *out_len, uint8_t **out)
 {
 	z_stream zs;
 	size_t cap, n = 0;
@@ -141,11 +141,11 @@ decompress_with(int wbits, const uint8_t *in, size_t in_len, size_t max_out_len,
 }
 
 static int
-zdecompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
-	    uint8_t **out, size_t *out_len)
+zdecompress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t max_out_len,
+	    size_t *out_len, uint8_t **out)
 {
-	return decompress_with(((ZCompressor *) self)->gzip ? WBITS_GZIP : WBITS_ZLIB, in, in_len,
-			       max_out_len, out, out_len);
+	return decompress_with(((ZCompressor *) self)->gzip ? WBITS_GZIP : WBITS_ZLIB, in_len, in,
+			       max_out_len, out_len, out);
 }
 
 /* ---- the static ones: the default settings, no state ---- */
@@ -154,35 +154,35 @@ static const Settings default_gzip = { Z_DEFAULT_COMPRESSION, WBITS_GZIP, 8, Z_D
 static const Settings default_deflate = { Z_DEFAULT_COMPRESSION, WBITS_ZLIB, 8, Z_DEFAULT_STRATEGY };
 
 static int
-gzip_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
-	      uint8_t **out, size_t *out_len)
+gzip_compress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in,
+	      size_t *out_len, uint8_t **out)
 {
 	(void) self;
-	return compress_with(&default_gzip, in, in_len, out, out_len);
+	return compress_with(&default_gzip, in_len, in, out_len, out);
 }
 
 static int
-deflate_compress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len,
-		 uint8_t **out, size_t *out_len)
+deflate_compress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in,
+		 size_t *out_len, uint8_t **out)
 {
 	(void) self;
-	return compress_with(&default_deflate, in, in_len, out, out_len);
+	return compress_with(&default_deflate, in_len, in, out_len, out);
 }
 
 static int
-gzip_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
-		uint8_t **out, size_t *out_len)
+gzip_decompress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t max_out_len,
+		size_t *out_len, uint8_t **out)
 {
 	(void) self;
-	return decompress_with(WBITS_GZIP, in, in_len, max_out_len, out, out_len);
+	return decompress_with(WBITS_GZIP, in_len, in, max_out_len, out_len, out);
 }
 
 static int
-deflate_decompress(ProtobufCGrpcCompressor *self, const uint8_t *in, size_t in_len, size_t max_out_len,
-		   uint8_t **out, size_t *out_len)
+deflate_decompress(ProtobufCGrpcCompressor *self, size_t in_len, const uint8_t *in, size_t max_out_len,
+		   size_t *out_len, uint8_t **out)
 {
 	(void) self;
-	return decompress_with(WBITS_ZLIB, in, in_len, max_out_len, out, out_len);
+	return decompress_with(WBITS_ZLIB, in_len, in, max_out_len, out_len, out);
 }
 
 ProtobufCGrpcCompressor protobuf_c_grpc_zlib_gzip = {

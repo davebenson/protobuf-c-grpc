@@ -23,8 +23,8 @@ static char ctx[200];
 /* ---- reading, to the bytes of the message ---- */
 
 typedef struct {
-	uint8_t *bytes;
 	size_t len;
+	uint8_t *bytes;
 	int calls;
 	int stop;
 } Packed;
@@ -62,7 +62,7 @@ read_with(const ProtobufCMessageDescriptor *desc, unsigned flags, const char *te
 	if (chunk == 0)
 		chunk = len ? len : 1;
 	for (i = 0; ok && i < len; i += chunk)
-		ok = protobuf_c_text_parser_feed(r, text + i, len - i < chunk ? len - i : chunk);
+		ok = protobuf_c_text_parser_feed(r, len - i < chunk ? len - i : chunk, text + i);
 	if (ok)
 		ok = protobuf_c_text_parser_finish(r);
 	if (err != NULL)
@@ -77,7 +77,7 @@ static Packed
 text_ok(const ProtobufCMessageDescriptor *desc, unsigned flags, const char *text)
 {
 	static const size_t chunks[] = { 0, 1, 3, 17 };
-	Packed first = { NULL, 0, 0, 0 };
+	Packed first = { 0, NULL, 0, 0 };
 	size_t k;
 
 	snprintf(ctx, sizeof ctx, "%.150s", text);
@@ -138,7 +138,7 @@ text_error(const ProtobufCMessageDescriptor *desc, unsigned flags, const char *t
 static Packed
 from_json(const ProtobufCMessageDescriptor *desc, const char *json)
 {
-	Packed p = { NULL, 0, 0, 0 };
+	Packed p = { 0, NULL, 0, 0 };
 	ProtobufCJsonParserOptions o = PROTOBUF_C_JSON_PARSER_OPTIONS_INIT;
 	ProtobufCJsonParser *r;
 
@@ -146,7 +146,7 @@ from_json(const ProtobufCMessageDescriptor *desc, const char *json)
 	o.on_message = (ProtobufCJsonMessageFn) keep_packed;
 	o.user_data = &p;
 	r = protobuf_c_json_parser_new(&o);
-	test_assert(protobuf_c_json_parser_feed(r, json, strlen(json)) && protobuf_c_json_parser_finish(r));
+	test_assert(protobuf_c_json_parser_feed(r, strlen(json), json) && protobuf_c_json_parser_finish(r));
 	protobuf_c_json_parser_free(r);
 	return p;
 }
@@ -567,8 +567,8 @@ test_limits_and_abort(void)
 	o.user_data = &p;
 	o.max_size = 20;
 	r = protobuf_c_text_parser_new(&o);
-	test_assert(protobuf_c_text_parser_feed(r, "i32: 1 ", 7));
-	test_assert(!protobuf_c_text_parser_feed(r, "str: \"0123456789abcdef\"", 23));
+	test_assert(protobuf_c_text_parser_feed(r, 7, "i32: 1 "));
+	test_assert(!protobuf_c_text_parser_feed(r, 23, "str: \"0123456789abcdef\""));
 	test_assert(protobuf_c_text_parser_error(r)->code == PROTOBUF_C_TEXT_ERROR_TOO_LARGE);
 	test_assert(!protobuf_c_text_parser_finish(r));
 	protobuf_c_text_parser_free(r);
@@ -586,7 +586,7 @@ test_limits_and_abort(void)
 		r = protobuf_c_text_parser_new(&o);
 		for (i = 0; i < 5; i++)
 			n += (size_t) snprintf(text + n, sizeof text - n, "zz { ");
-		test_assert(protobuf_c_text_parser_feed(r, text, n));
+		test_assert(protobuf_c_text_parser_feed(r, n, text));
 		test_assert(!protobuf_c_text_parser_finish(r));
 		test_assert(protobuf_c_text_parser_error(r)->code == PROTOBUF_C_TEXT_ERROR_TOO_DEEP);
 		protobuf_c_text_parser_free(r);
@@ -597,10 +597,10 @@ test_limits_and_abort(void)
 	o.max_depth = 0;
 	o.flags = 0;
 	r = protobuf_c_text_parser_new(&o);
-	test_assert(protobuf_c_text_parser_feed(r, "i32: 1", 6));
+	test_assert(protobuf_c_text_parser_feed(r, 6, "i32: 1"));
 	test_assert(!protobuf_c_text_parser_finish(r));
 	test_assert(protobuf_c_text_parser_error(r)->code == PROTOBUF_C_TEXT_ERROR_ABORTED && p.calls == 1);
-	test_assert(!protobuf_c_text_parser_feed(r, "x", 1));
+	test_assert(!protobuf_c_text_parser_feed(r, 1, "x"));
 	protobuf_c_text_parser_free(r);
 	o.on_message = NULL;
 	test_assert(protobuf_c_text_parser_new(&o) == NULL);
@@ -616,9 +616,9 @@ test_limits_and_abort(void)
 		o2.descriptor = ALL;
 		o2.on_message = keep_packed;
 		o2.user_data = &p;
-		test_assert(protobuf_c_text_parse(&o2, "i32: 5", 6, &err) && p.calls == 1 && err.code == 0);
-		test_assert(!protobuf_c_text_parse(&o2, "i32: x", 6, &err) && err.code == PROTOBUF_C_TEXT_ERROR_TYPE);
-		test_assert(!protobuf_c_text_parse(NULL, "", 0, &err));
+		test_assert(protobuf_c_text_parse(&o2, 6, "i32: 5", &err) && p.calls == 1 && err.code == 0);
+		test_assert(!protobuf_c_text_parse(&o2, 6, "i32: x", &err) && err.code == PROTOBUF_C_TEXT_ERROR_TYPE);
+		test_assert(!protobuf_c_text_parse(NULL, 0, "", &err));
 		free(p.bytes);
 	}
 }
@@ -838,7 +838,7 @@ run_secure(unsigned flags, size_t chunk, Checker *k)
 	r = protobuf_c_text_parser_new(&o);
 	test_assert(r != NULL);
 	for (i = 0; i < len; i += chunk)
-		test_assert(protobuf_c_text_parser_feed(r, text + i, len - i < chunk ? len - i : chunk));
+		test_assert(protobuf_c_text_parser_feed(r, len - i < chunk ? len - i : chunk, text + i));
 	test_assert(protobuf_c_text_parser_finish(r) && spy.seen == 1);
 	wiped = memcmp(spy.password, zero, 14) == 0 && memcmp(spy.key, zero, 13) == 0 &&
 		memcmp(spy.msg, zero, sizeof *spy.msg) == 0;
@@ -881,7 +881,7 @@ test_secure(void)
 		for (i = 0; i < 3000; i++)
 			q += snprintf(q, 40, "strs: \"password-%d\" ", i);
 		q += snprintf(q, 20, "i32: oops");
-		test_assert(protobuf_c_text_parser_feed(r, big, (size_t) (q - big)));
+		test_assert(protobuf_c_text_parser_feed(r, (size_t) (q - big), big));
 		test_assert(!protobuf_c_text_parser_finish(r));
 		protobuf_c_text_parser_free(r);
 		test_assert(k.live == 0 && k.freed_nonzero == 0);
