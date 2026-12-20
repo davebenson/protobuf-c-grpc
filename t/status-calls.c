@@ -347,7 +347,7 @@ main(void)
 	co.io = test_loop_new_io(loop);
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_get_service_or_die(client, &example__greeter__svc_descriptor);
 	/* a registry with ErrorInfo only */
 	narrow = protobuf_c_registry_new(NULL);
 	test_assert(narrow != NULL);
@@ -356,13 +356,13 @@ main(void)
 	co.status_registry = narrow;
 	client_narrow = protobuf_c_grpc_client_new(&co);
 	test_assert(client_narrow != NULL);
-	svc_narrow = protobuf_c_grpc_client_get_service(client_narrow, &example__greeter__svc_descriptor);
+	svc_narrow = protobuf_c_grpc_client_get_service_or_die(client_narrow, &example__greeter__svc_descriptor);
 	co.io = test_loop_new_io(loop);
 	co.status_registry = NULL;
 	co.port = port_b;
 	client_b = protobuf_c_grpc_client_new(&co);
 	test_assert(client_b != NULL);
-	svc_b = protobuf_c_grpc_client_get_service(client_b, &example__greeter__svc_descriptor);
+	svc_b = protobuf_c_grpc_client_get_service_or_die(client_b, &example__greeter__svc_descriptor);
 
 	tio = test_loop_new_io(loop);
 	tio->ref(tio);

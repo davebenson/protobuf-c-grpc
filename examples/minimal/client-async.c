@@ -35,7 +35,7 @@ int main(int argc, char **argv)
 	client = protobuf_c_grpc_client_new(&co);
 
 	protobuf_c_grpc_main_add_periodic(1000, send_note,
-		protobuf_c_grpc_client_get_service(client, &demo__echo__svc_descriptor));
+		protobuf_c_grpc_client_get_service_or_die(client, &demo__echo__svc_descriptor));
 	protobuf_c_grpc_main_run();
 	return 0;
 }

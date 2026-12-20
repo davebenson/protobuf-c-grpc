@@ -18,7 +18,7 @@ int main(int argc, char **argv)
 	co.port = argc > 1 ? atoi(argv[1]) : 50051;
 	client = protobuf_c_grpc_sync_client_new(&co);
 
-	service = protobuf_c_grpc_sync_client_get_service(client, &demo__echo__svc_descriptor);
+	service = protobuf_c_grpc_sync_client_get_service_or_die(client, &demo__echo__svc_descriptor);
 	note.text = "hello";
 	reply = demo__echo__sync_svc__say(service, &note, &error);
 	if (reply == NULL) {

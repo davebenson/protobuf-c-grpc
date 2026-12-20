@@ -367,7 +367,7 @@ face_destroy(ProtobufCSyncSvc *service)
 }
 
 ProtobufCSyncSvc *
-protobuf_c_grpc_sync_client_try_get_service(
+protobuf_c_grpc_sync_client_get_service(
 	ProtobufCGrpcSyncClient *s,
 	const ProtobufCSvcDescriptor *descriptor,
 				ProtobufCError *error)
@@ -385,7 +385,7 @@ protobuf_c_grpc_sync_client_try_get_service(
 		if (face->base.descriptor == descriptor)
 			break;
 	if (face == NULL) {
-		ProtobufCAsyncSvc *handle = protobuf_c_grpc_client_try_get_service(
+		ProtobufCAsyncSvc *handle = protobuf_c_grpc_client_get_service(
 			s->client, descriptor, error);
 
 		face = handle != NULL ? calloc(1, sizeof(*face)) : NULL;
@@ -407,16 +407,16 @@ protobuf_c_grpc_sync_client_try_get_service(
 }
 
 ProtobufCSyncSvc *
-protobuf_c_grpc_sync_client_get_service(
+protobuf_c_grpc_sync_client_get_service_or_die(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCSyncSvc *service =
-		protobuf_c_grpc_sync_client_try_get_service(client, descriptor, &error);
+		protobuf_c_grpc_sync_client_get_service(client, descriptor, &error);
 
 	if (service == NULL)
-		protobuf_c_grpc__fatal("sync_client_get_service", &error);
+		protobuf_c_grpc__fatal("sync_client_get_service_or_die", &error);
 	return service;
 }
 

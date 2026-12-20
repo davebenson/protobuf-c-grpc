@@ -465,7 +465,7 @@ main(void)
 	tio->ref(tio);
 	step_timer = tio->timer_new(tio, step, NULL);
 
-	svc = protobuf_c_grpc_client_get_service(app_client, &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_get_service_or_die(app_client, &example__greeter__svc_descriptor);
 	req.name = "ann";
 	example__greeter__async_svc__say_hello(svc, &req, on_reply, NULL);
 	example__greeter__async_svc__say_hello(svc, &req, on_reply, NULL);

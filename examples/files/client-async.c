@@ -133,7 +133,7 @@ main(int argc, char **argv)
 	o.port = (unsigned) atoi(argv[1]);
 	o.io = io;
 	client = protobuf_c_grpc_client_new(&o);
-	store = protobuf_c_grpc_client_get_service(
+	store = protobuf_c_grpc_client_get_service_or_die(
 		client, &files__file_store__svc_descriptor);
 	for (i = 0; i < n; i++)
 		start(&ops[i]);

@@ -142,8 +142,8 @@ main(void)
 	co.io = test_loop_new_io(loop);
 	client2 = protobuf_c_grpc_client_new(&co);	/* a second connection, which will go away */
 	test_assert(client != NULL && client2 != NULL);
-	svc = protobuf_c_grpc_client_get_service(client, &cfgtest__settings__svc_descriptor);
-	svc2 = protobuf_c_grpc_client_get_service(client2, &cfgtest__settings__svc_descriptor);
+	svc = protobuf_c_grpc_client_get_service_or_die(client, &cfgtest__settings__svc_descriptor);
+	svc2 = protobuf_c_grpc_client_get_service_or_die(client2, &cfgtest__settings__svc_descriptor);
 
 	/* two watchers of a key that has no value, on two connections; one of another key */
 	memset(&w1, 0, sizeof w1);

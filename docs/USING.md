@@ -56,7 +56,7 @@ connection, and backs off after failed attempts.
     o.secure_transport =                                          /* optional TLS */
         protobuf_c_grpc_secure_transport_system_new_openssl(&ssl);
     ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&o);
-    ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &desc);
+    ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service_or_die(client, &desc);
     /* call through svc with the generated callers */
     protobuf_c_grpc_client_free(client);
 
@@ -76,7 +76,7 @@ A client sets a timeout per service handle. Handles are cheap, and each call of
 `protobuf_c_grpc_client_get_service()` gives a new one (which lasts as long as
 the client), so get one for each timeout you need and keep it:
 
-    ProtobufCAsyncSvc *quick = protobuf_c_grpc_client_get_service(client, &desc);
+    ProtobufCAsyncSvc *quick = protobuf_c_grpc_client_get_service_or_die(client, &desc);
     protobuf_c_grpc_client_service_set_timeout_ms(quick, 2000);
 
 (`default_timeout_ms` of the client options is what new handles start with.)

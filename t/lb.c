@@ -66,7 +66,7 @@ on_reply(const Example__HelloReply *r, const ProtobufCError *error, void *data)
 static Result
 call(ProtobufCGrpcClient *client, TestLoop *loop)
 {
-	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service_or_die(client, &example__greeter__svc_descriptor);
 	ProtobufCGrpcClientCaller caller;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	Result res = { "", -1, "" };

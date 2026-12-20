@@ -98,7 +98,7 @@ static void
 start_calls(void)
 {
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
-	ProtobufCAsyncSvc *greeter = protobuf_c_grpc_client_get_service(
+	ProtobufCAsyncSvc *greeter = protobuf_c_grpc_client_get_service_or_die(
 		client, &example__greeter__svc_descriptor);
 	ProtobufCPushStream *requests, *replies;
 	static const char *const friends[] = { "alice", "bob", "carol" };

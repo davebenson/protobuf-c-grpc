@@ -227,7 +227,7 @@ rpc_thread_main(void *arg)
 	co.io = r->io;
 	co.thread_safe = true;
 	r->client = protobuf_c_grpc_client_new(&co);
-	r->greeter = protobuf_c_grpc_client_get_service(
+	r->greeter = protobuf_c_grpc_client_get_service_or_die(
 		r->client, &example__greeter__svc_descriptor);
 
 	/* 4. tell main() it can go on, then serve until asked to stop */

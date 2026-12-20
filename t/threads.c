@@ -358,7 +358,7 @@ main(void)
 	co.on_call_done = on_done;
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
+	svc = protobuf_c_grpc_client_get_service_or_die(client,
 						  &example__greeter__svc_descriptor);
 	test_assert(svc != NULL);
 

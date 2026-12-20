@@ -95,7 +95,7 @@ fetched(const ProtobufCRegistryReflectionResult *r, void *data)
 		test_assert(d != NULL && d != &greet__greeter__svc_descriptor);
 
 		/* call it with nothing but what was fetched */
-		svc = protobuf_c_grpc_client_get_service(st->client, d);
+		svc = protobuf_c_grpc_client_get_service_or_die(st->client, d);
 		hello = d->methods[0].input;
 		m = malloc(hello->sizeof_message);
 		protobuf_c_registry_message_init(hello, m);

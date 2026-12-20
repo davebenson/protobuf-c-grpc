@@ -247,7 +247,7 @@ start_calls(void)
 
 	/* a call that the server never answers, with a 150 ms deadline: the
 	 * server's own timer (set up by the builder) must end it */
-	svc2 = protobuf_c_grpc_client_get_service(client,
+	svc2 = protobuf_c_grpc_client_get_service_or_die(client,
 						   &example__greeter__svc_descriptor);
 	test_assert(protobuf_c_grpc_client_service_set_timeout_ms(svc2, 150) == 0);
 	req.name = "slow";
@@ -389,7 +389,7 @@ run(int mode)
 
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
+	svc = protobuf_c_grpc_client_get_service_or_die(client,
 						  &example__greeter__svc_descriptor);
 	test_assert(svc != NULL);
 

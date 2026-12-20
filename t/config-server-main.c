@@ -290,7 +290,7 @@ test_serving_and_persistence(void)
 	wait_for_port(port);
 	loop = test_loop_new();
 	client = new_client(port);
-	svc = protobuf_c_grpc_client_get_service(client, &SVC);
+	svc = protobuf_c_grpc_client_get_service_or_die(client, &SVC);
 
 	do_get(svc, "motd", &r);
 	RUN_UNTIL(r.done == 1);
@@ -321,7 +321,7 @@ test_serving_and_persistence(void)
 	pid = start_server(port, dir);
 	wait_for_port(port);
 	client = new_client(port);
-	svc = protobuf_c_grpc_client_get_service(client, &SVC);
+	svc = protobuf_c_grpc_client_get_service_or_die(client, &SVC);
 	do_get(svc, "motd", &r);
 	RUN_UNTIL(r.done == 1);
 	test_assert(r.code == 0 && strcmp(r.text, "second") == 0);

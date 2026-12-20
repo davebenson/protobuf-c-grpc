@@ -26,6 +26,10 @@
  * services, listening) stop the program, with a message, if they fail: there is
  * no result to check. Each has a `try_` form that returns the failure, with a
  * ProtobufCError saying why, for programs that have something else to do then.
+ *
+ * Getting a service handle from a client is the exception, as a program may do
+ * it at any time: protobuf_c_grpc_client_get_service() returns the failure, and
+ * _get_service_or_die() is the one that stops the program.
  */
 #ifndef PROTOBUF_C_GRPC_H
 #define PROTOBUF_C_GRPC_H

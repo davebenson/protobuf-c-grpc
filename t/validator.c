@@ -414,7 +414,7 @@ main(void)
 	co.io = test_loop_new_io(loop);
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
+	svc = protobuf_c_grpc_client_get_service_or_die(client, &example__greeter__svc_descriptor);
 
 	tio = test_loop_new_io(loop);
 	tio->ref(tio);

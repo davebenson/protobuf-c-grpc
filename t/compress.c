@@ -378,7 +378,7 @@ run_calls(Run *r, Side *cs, Side *ss, size_t n, const Spec *specs)
 	co.compression = cs->mode;
 	r->client = protobuf_c_grpc_client_new(&co);
 	test_assert(r->client != NULL);
-	r->svc = protobuf_c_grpc_client_get_service(r->client,
+	r->svc = protobuf_c_grpc_client_get_service_or_die(r->client,
 						     &example__greeter__svc_descriptor);
 
 	r->tio = test_loop_new_io(r->loop);

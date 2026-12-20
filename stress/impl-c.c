@@ -369,7 +369,7 @@ run_client_c(int fd)
 	client_io->ref(client_io);		/* ours, for the finish timer */
 	finish_timer = client_io->timer_new(client_io, finish, NULL);
 	test_assert(finish_timer != NULL);
-	svc = protobuf_c_grpc_client_get_service(client,
+	svc = protobuf_c_grpc_client_get_service_or_die(client,
 						  &stress__stress__svc_descriptor);
 	test_assert(svc != NULL);
 
