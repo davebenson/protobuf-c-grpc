@@ -537,8 +537,8 @@ GROUPS = [
         "grpc-async-svc": "Async Services", "grpc-sync-svc": "Sync Services",
         "grpc-streams": "Streams", "grpc-error": "Errors",
         "grpc-status": "Status", "grpc-main": "Global Main Loop"}),
-    ("Server Call Details", {"grpc-server-call": "Server Call Details"}),
-    ("Client Call Details", {"grpc-client-call": "Client Call Details"}),
+    ("Hard Core", {"grpc-server-call": "Server Call Details",
+                   "grpc-client-call": "Client Call Details"}),
     ("Load Balancing", {"grpc-lb": "Client-Side Load Balancing"}),
     ("IO Systems", {
         "grpc-io": "Plugin Interfaces", "grpc-poll": "poll",
