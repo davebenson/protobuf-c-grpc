@@ -20,8 +20,8 @@
 /* ---- the Greeter: it sets a header and a trailer of its own ---- */
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	static const ProtobufCGrpcHeader hello = { "x-hello", "1" }, bye = { "x-bye", "2" };
@@ -35,7 +35,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
 	int i;
@@ -51,14 +51,14 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s; (void) cl; (void) d;
 	protobuf_c_push_stream_discard(requests);
 }
 
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 
 /* ---- the tracers ---- */
 
@@ -416,7 +416,7 @@ main(void)
 	ProtobufCGrpcObserver *obs[1] = { &global };
 	unsigned port = test_free_port();
 
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	services[0] = &greeter.base;
 	/* sinks for the traces: JSON and text, everything */
 	lo.write = json_write;

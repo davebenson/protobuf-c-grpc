@@ -94,7 +94,7 @@ static std::vector<std::string> Parameters(const google::protobuf::MethodDescrip
     params.push_back("ProtobufCPushStream *responses");
   } else {
     params.push_back(FullNameToC(method->output_type()->full_name(),
-                                 method->output_type()->file()) + "_AsyncSvcClosure closure");
+                                 method->output_type()->file()) + "__AsyncSvcClosure closure");
     params.push_back("void *closure_data");
   }
   return params;
@@ -167,8 +167,8 @@ compare_method_index_and_name_by_name (const void *a, const void *b)
 void ServiceGenerator::GenerateSyncSvcVfuncs(google::protobuf::io::Printer* printer)
 {
   printer->Print(vars_,
-		 "typedef struct $cname$_SyncSvc $cname$_SyncSvc;\n"
-		 "struct $cname$_SyncSvc\n"
+		 "typedef struct $cname$__SyncSvc $cname$__SyncSvc;\n"
+		 "struct $cname$__SyncSvc\n"
 		 "{\n"
 		 "  ProtobufCSyncSvc base;\n");
   for (int i = 0; i < descriptor_->method_count(); i++) {
@@ -176,16 +176,16 @@ void ServiceGenerator::GenerateSyncSvcVfuncs(google::protobuf::io::Printer* prin
     std::string head = "  " + SyncReturnType(method) + "(*" +
         CamelToLower(method->name()) + ")(";
     std::string pad(head.size(), ' ');
-    std::string text = head + vars_["cname"] + "_SyncSvc *service";
+    std::string text = head + vars_["cname"] + "__SyncSvc *service";
     for (const std::string& param : SyncParameters(method))
       text += ",\n" + pad + param;
     printer->PrintRaw(text + ");\n");
   }
   printer->Print(vars_,
 		 "};\n"
-		 "typedef void (*$cname$_SyncSvcDestroy)($cname$_SyncSvc *);\n"
-		 "void $lcfullname$__sync_svc_init ($cname$_SyncSvc *service,\n"
-		 "     $lcfullpadd$             $cname$_SyncSvcDestroy destroy);\n");
+		 "typedef void (*$cname$__SyncSvcDestroy)($cname$__SyncSvc *);\n"
+		 "void $lcfullname$__sync_svc_init ($cname$__SyncSvc *service,\n"
+		 "     $lcfullpadd$             $cname$__SyncSvcDestroy destroy);\n");
 }
 void ServiceGenerator::GenerateSyncSvcInitMacros(google::protobuf::io::Printer* printer)
 {
@@ -226,8 +226,8 @@ void ServiceGenerator::GenerateSyncSvcCallersDeclarations(google::protobuf::io::
 void ServiceGenerator::GenerateSvcVfuncs(google::protobuf::io::Printer* printer)
 {
   printer->Print(vars_,
-		 "typedef struct $cname$_AsyncSvc $cname$_AsyncSvc;\n"
-		 "struct $cname$_AsyncSvc\n"
+		 "typedef struct $cname$__AsyncSvc $cname$__AsyncSvc;\n"
+		 "struct $cname$__AsyncSvc\n"
 		 "{\n"
 		 "  ProtobufCAsyncSvc base;\n");
   for (int i = 0; i < descriptor_->method_count(); i++) {
@@ -238,16 +238,16 @@ void ServiceGenerator::GenerateSvcVfuncs(google::protobuf::io::Printer* printer)
     {
       std::string head = "  void (*" + lcname + ")(";
       std::string pad(head.size(), ' ');
-      PrintSignature(printer, head + vars_["cname"] + "_AsyncSvc *service", pad,
+      PrintSignature(printer, head + vars_["cname"] + "__AsyncSvc *service", pad,
                      method, ");\n");
     }
   }
   printer->Print(vars_,
 		 "};\n");
   printer->Print(vars_,
-		 "typedef void (*$cname$_AsyncSvcDestroy)($cname$_AsyncSvc *);\n"
-		 "void $lcfullname$__async_svc_init ($cname$_AsyncSvc *service,\n"
-		 "     $lcfullpadd$        $cname$_AsyncSvcDestroy destroy);\n");
+		 "typedef void (*$cname$__AsyncSvcDestroy)($cname$__AsyncSvc *);\n"
+		 "void $lcfullname$__async_svc_init ($cname$__AsyncSvc *service,\n"
+		 "     $lcfullpadd$        $cname$__AsyncSvcDestroy destroy);\n");
 }
 void ServiceGenerator::GenerateSvcInitMacros(google::protobuf::io::Printer* printer)
 {
@@ -287,8 +287,8 @@ void ServiceGenerator::GenerateSvcCallersDeclarations(google::protobuf::io::Prin
 void ServiceGenerator::GenerateSyncSvcInit(google::protobuf::io::Printer* printer)
 {
   printer->Print(vars_,
-		 "void $lcfullname$__sync_svc_init ($cname$_SyncSvc *service,\n"
-		 "     $lcfullpadd$             $cname$_SyncSvcDestroy destroy)\n"
+		 "void $lcfullname$__sync_svc_init ($cname$__SyncSvc *service,\n"
+		 "     $lcfullpadd$             $cname$__SyncSvcDestroy destroy)\n"
 		 "{\n"
 		 "  protobuf_c_sync_svc_generated_init (&service->base,\n"
 		 "                                          &$lcfullname$__svc_descriptor,\n"
@@ -333,8 +333,8 @@ void ServiceGenerator::GenerateSyncSvcCallersImplementations(google::protobuf::i
 void ServiceGenerator::GenerateSvcInit(google::protobuf::io::Printer* printer)
 {
   printer->Print(vars_,
-		 "void $lcfullname$__async_svc_init ($cname$_AsyncSvc *service,\n"
-		 "     $lcfullpadd$        $cname$_AsyncSvcDestroy destroy)\n"
+		 "void $lcfullname$__async_svc_init ($cname$__AsyncSvc *service,\n"
+		 "     $lcfullpadd$        $cname$__AsyncSvcDestroy destroy)\n"
 		 "{\n"
 		 "  protobuf_c_async_svc_generated_init (&service->base,\n"
 		 "                                     &$lcfullname$__svc_descriptor,\n"

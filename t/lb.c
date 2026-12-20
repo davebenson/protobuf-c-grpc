@@ -15,11 +15,11 @@
 #include "free-port.h"
 #include "loop-backend.h"
 
-static Example__Greeter_AsyncSvc svc_a, svc_b;
+static Example__Greeter__AsyncSvc svc_a, svc_b;
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-	  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+	  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	(void) req;
@@ -28,14 +28,14 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req, ProtobufCPushStream *r)
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req, ProtobufCPushStream *r)
 {
 	(void) s; (void) req;
 	protobuf_c_push_stream_end(r);
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *rq, Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *rq, Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s;
 	protobuf_c_push_stream_discard(rq);
@@ -102,7 +102,7 @@ wait_ms(TestLoop *loop, unsigned ms)
 }
 
 static ProtobufCGrpcServer *
-start(TestLoop *loop, Example__Greeter_AsyncSvc *svc, unsigned port)
+start(TestLoop *loop, Example__Greeter__AsyncSvc *svc, unsigned port)
 {
 	ProtobufCAsyncSvc *services[] = { &svc->base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
@@ -222,8 +222,8 @@ main(void)
 
 	test_assert(loop != NULL);
 	the_loop = loop;
-	svc_a = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
-	svc_b = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	svc_a = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	svc_b = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	sa = start(loop, &svc_a, pa);
 	pb = test_free_port();
 	test_assert(pb != pa);

@@ -36,8 +36,8 @@ static ProtobufCGrpcObserver server_observer = {
 /* ---- the service: says who is calling ---- */
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
@@ -59,7 +59,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s,
 		       const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
@@ -68,8 +68,8 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s;
 	protobuf_c_push_stream_discard(requests);
@@ -235,7 +235,7 @@ main(void)
 	ProtobufCAsyncSvc *services[] = { NULL };
 	ProtobufCGrpcObserver *server_observers[] = { &server_observer };
 	ProtobufCGrpcObserver *client_observers[] = { &client_observer };
-	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	Example__Greeter__AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	unsigned ports[2];
 	size_t i;
 

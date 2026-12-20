@@ -313,7 +313,7 @@ them:
 
     static void
     files_upload(Files_Service *s, ProtobufCPushStream *requests,
-                 Summary_AsyncSvcClosure closure, void *closure_data)
+                 Summary__AsyncSvcClosure closure, void *closure_data)
     {
         /* on_saved() answers: the file is in place, or untouched */
         protobuf_c_grpc_file_writer(requests, path, NULL, on_saved, ...);

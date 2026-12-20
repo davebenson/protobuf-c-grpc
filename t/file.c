@@ -363,7 +363,7 @@ schedule(void *data, void (*func)(void *), void *arg)
 }
 
 static void
-impl_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+impl_wide(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	  ProtobufCPushStream *responses)
 {
 	ProtobufCPullStream *source = protobuf_c_grpc_file_reader(
@@ -392,7 +392,7 @@ upload_saved(const ProtobufCError *error, void *data)
 }
 
 static void
-impl_both(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+impl_both(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	  ProtobufCPushStream *responses)
 {
 	Upload *u = malloc(sizeof(*u));
@@ -496,7 +496,7 @@ download(ProtobufCAsyncSvc *client, ProtobufCGrpcConn *cc,
 static void
 test_served(void)
 {
-	static Loopback__Counter_AsyncSvc impl;
+	static Loopback__Counter__AsyncSvc impl;
 	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 	ProtobufCGrpcConn *cc, *sc;
 	ProtobufCAsyncSvc *client;

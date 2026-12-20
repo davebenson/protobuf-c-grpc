@@ -702,8 +702,8 @@ A handler finds its call with the request it was given, and reads the headers
 from it:
 
     static void
-    say_hello(Greeter_AsyncSvc *s, const HelloRequest *req,
-              HelloReply_AsyncSvcClosure closure, void *data)
+    say_hello(Greeter__AsyncSvc *s, const HelloRequest *req,
+              HelloReply__AsyncSvcClosure closure, void *data)
     {
             ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
             size_t n;

@@ -46,7 +46,7 @@
  * service's own messages (which a client learns of by reflection), and one of a type
  * that a client is not likely to know. */
 static void
-refuse_with_details(Example__HelloReply_AsyncSvcClosure closure, void *closure_data)
+refuse_with_details(Example__HelloReply__AsyncSvcClosure closure, void *closure_data)
 {
 	ProtobufCError error;
 	ProtobufCGrpcStatus *st = protobuf_c_grpc_status_new(PROTOBUF_C_ERROR_INVALID_ARGUMENT,
@@ -80,8 +80,8 @@ refuse_with_details(Example__HelloReply_AsyncSvcClosure closure, void *closure_d
 #endif
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *service, const Example__HelloRequest *req,
-	  Example__HelloReply_AsyncSvcClosure closure, void *closure_data)
+greeter_say_hello(Example__Greeter__AsyncSvc *service, const Example__HelloRequest *req,
+	  Example__HelloReply__AsyncSvcClosure closure, void *closure_data)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	char text[256];
@@ -160,7 +160,7 @@ many_cancel(ProtobufCPushStream *responses)
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *service,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *service,
 	       const Example__HelloRequest *req,
 	       ProtobufCPushStream *responses)
 {
@@ -180,7 +180,7 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *service,
 
 typedef struct {
 	char *names;			/* "a, b, c" */
-	Example__HelloReply_AsyncSvcClosure closure;
+	Example__HelloReply__AsyncSvcClosure closure;
 	void *closure_data;
 } Collect;
 
@@ -230,8 +230,8 @@ collect_destroy(ProtobufCPushStream *requests)
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *service, ProtobufCPushStream *requests,
-	Example__HelloReply_AsyncSvcClosure closure, void *closure_data)
+greeter_collect(Example__Greeter__AsyncSvc *service, ProtobufCPushStream *requests,
+	Example__HelloReply__AsyncSvcClosure closure, void *closure_data)
 {
 	Collect *cs = calloc(1, sizeof(*cs));
 	(void) service;
@@ -266,7 +266,7 @@ main(int argc, char **argv)
 {
 	/* The INIT macro takes a prefix and appends the lower-cased method
 	 * names: greeter_say_hello, greeter_say_hello_many, greeter_collect. */
-	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	Example__Greeter__AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	uv_loop_t *loop = uv_default_loop();
 	/* the first argument is a port, or "unix:/path" for a unix-domain socket */
 	const char *listen_host = argc > 1 && strncmp(argv[1], "unix:", 5) == 0 ? argv[1] : "127.0.0.1";

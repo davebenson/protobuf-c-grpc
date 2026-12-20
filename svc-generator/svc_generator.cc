@@ -57,7 +57,7 @@ void PrintClosureTypedef(google::protobuf::io::Printer* printer,
   printer->Print(vars,
     "#ifndef $guard$__ASYNC_SVC_CLOSURE_DEFINED\n"
     "#define $guard$__ASYNC_SVC_CLOSURE_DEFINED\n"
-    "typedef void (*$name$_AsyncSvcClosure)\n"
+    "typedef void (*$name$__AsyncSvcClosure)\n"
     "                 (const $name$ *message,\n"
     "                  const ProtobufCError *error,\n"
     "                  void *closure_data);\n"

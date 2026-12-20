@@ -26,8 +26,8 @@ typedef Opentelemetry__Proto__Common__V1__KeyValue KeyValue;
 /* ---- the application: SayHello, one of which fails ---- */
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	static const ProtobufCError nope =
@@ -43,7 +43,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
 	(void) s; (void) req;
@@ -51,14 +51,14 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s; (void) cl; (void) d;
 	protobuf_c_push_stream_discard(requests);
 }
 
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 
 /* ---- the mock collector ---- */
 
@@ -69,9 +69,9 @@ static char saw_api_key[64];
 static int reject_next;				/* answer with a partial success */
 
 static void
-coll_export(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc *s,
+coll_export(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc *s,
 	    const Request *req,
-	    Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse_AsyncSvcClosure cl,
+	    Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse__AsyncSvcClosure cl,
 	    void *d)
 {
 	Response rsp = OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__EXPORT_METRICS_SERVICE_RESPONSE__INIT;
@@ -99,7 +99,7 @@ coll_export(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSv
 	cl(&rsp, NULL, d);
 }
 
-static Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc collector;
+static Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc collector;
 
 /* ---- the program ---- */
 
@@ -374,8 +374,8 @@ main(void)
 	ProtobufCAsyncSvc *svc;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
-	collector = (Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc)
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	collector = (Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc)
 		OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__METRICS_SERVICE__ASYNC_SVC_INIT(coll_);
 	app_services[0] = &greeter.base;
 	coll_services[0] = &collector.base;

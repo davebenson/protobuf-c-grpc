@@ -79,7 +79,7 @@ error_with(ProtobufCError *e, ProtobufCGrpcStatus *st)
 
 typedef struct {
 	ProtobufCGrpcStatus *st;
-	Example__HelloReply_AsyncSvcClosure cl;
+	Example__HelloReply__AsyncSvcClosure cl;
 	void *d;
 } ThreadJob;
 
@@ -100,8 +100,8 @@ static pthread_t thread_ids[4];
 static int n_threads;
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	ProtobufCError e;
@@ -134,7 +134,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
@@ -149,14 +149,14 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s; (void) requests; (void) cl; (void) d;
 	test_assert(0);
 }
 
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 
 /* ---- the calls: what the client's error had ---- */
 
@@ -325,7 +325,7 @@ main(void)
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	unsigned port = test_free_port(), port_b = test_free_port();
 
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	services[0] = &greeter.base;
 	loop = test_loop_new();
 	so.io = test_loop_new_io(loop);

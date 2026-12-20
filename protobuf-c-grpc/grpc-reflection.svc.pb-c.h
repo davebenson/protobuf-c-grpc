@@ -11,24 +11,24 @@ PROTOBUF_C__BEGIN_DECLS
 
 #ifndef PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__ASYNC_SVC_CLOSURE_DEFINED
 #define PBC_GRPC__REFLECTION__SERVER_REFLECTION_RESPONSE__ASYNC_SVC_CLOSURE_DEFINED
-typedef void (*PbcGrpc__Reflection__ServerReflectionResponse_AsyncSvcClosure)
+typedef void (*PbcGrpc__Reflection__ServerReflectionResponse__AsyncSvcClosure)
                  (const PbcGrpc__Reflection__ServerReflectionResponse *message,
                   const ProtobufCError *error,
                   void *closure_data);
 #endif
 
 extern const ProtobufCSvcDescriptor pbc_grpc__reflection__server_reflection__svc_descriptor;
-typedef struct PbcGrpc__Reflection__ServerReflection_AsyncSvc PbcGrpc__Reflection__ServerReflection_AsyncSvc;
-struct PbcGrpc__Reflection__ServerReflection_AsyncSvc
+typedef struct PbcGrpc__Reflection__ServerReflection__AsyncSvc PbcGrpc__Reflection__ServerReflection__AsyncSvc;
+struct PbcGrpc__Reflection__ServerReflection__AsyncSvc
 {
   ProtobufCAsyncSvc base;
-  void (*server_reflection_info)(PbcGrpc__Reflection__ServerReflection_AsyncSvc *service,
+  void (*server_reflection_info)(PbcGrpc__Reflection__ServerReflection__AsyncSvc *service,
                                  ProtobufCPushStream *requests,
                                  ProtobufCPushStream *responses);
 };
-typedef void (*PbcGrpc__Reflection__ServerReflection_AsyncSvcDestroy)(PbcGrpc__Reflection__ServerReflection_AsyncSvc *);
-void pbc_grpc__reflection__server_reflection__async_svc_init (PbcGrpc__Reflection__ServerReflection_AsyncSvc *service,
-                                                     PbcGrpc__Reflection__ServerReflection_AsyncSvcDestroy destroy);
+typedef void (*PbcGrpc__Reflection__ServerReflection__AsyncSvcDestroy)(PbcGrpc__Reflection__ServerReflection__AsyncSvc *);
+void pbc_grpc__reflection__server_reflection__async_svc_init (PbcGrpc__Reflection__ServerReflection__AsyncSvc *service,
+                                                     PbcGrpc__Reflection__ServerReflection__AsyncSvcDestroy destroy);
 #define PBC_GRPC__REFLECTION__SERVER_REFLECTION__ASYNC_SVC_BASE_INIT \
     { &pbc_grpc__reflection__server_reflection__svc_descriptor, protobuf_c_async_svc_invoke_internal, NULL }
 #define PBC_GRPC__REFLECTION__SERVER_REFLECTION__ASYNC_SVC_INIT(function_prefix__) \
@@ -37,16 +37,16 @@ void pbc_grpc__reflection__server_reflection__async_svc_init (PbcGrpc__Reflectio
 void pbc_grpc__reflection__server_reflection__async_svc__server_reflection_info(ProtobufCAsyncSvc *service,
                                                                                  ProtobufCPushStream *requests,
                                                                                  ProtobufCPushStream *responses);
-typedef struct PbcGrpc__Reflection__ServerReflection_SyncSvc PbcGrpc__Reflection__ServerReflection_SyncSvc;
-struct PbcGrpc__Reflection__ServerReflection_SyncSvc
+typedef struct PbcGrpc__Reflection__ServerReflection__SyncSvc PbcGrpc__Reflection__ServerReflection__SyncSvc;
+struct PbcGrpc__Reflection__ServerReflection__SyncSvc
 {
   ProtobufCSyncSvc base;
-  ProtobufCPullStream *(*server_reflection_info)(PbcGrpc__Reflection__ServerReflection_SyncSvc *service,
+  ProtobufCPullStream *(*server_reflection_info)(PbcGrpc__Reflection__ServerReflection__SyncSvc *service,
                                                  ProtobufCPullStream *requests);
 };
-typedef void (*PbcGrpc__Reflection__ServerReflection_SyncSvcDestroy)(PbcGrpc__Reflection__ServerReflection_SyncSvc *);
-void pbc_grpc__reflection__server_reflection__sync_svc_init (PbcGrpc__Reflection__ServerReflection_SyncSvc *service,
-                                                          PbcGrpc__Reflection__ServerReflection_SyncSvcDestroy destroy);
+typedef void (*PbcGrpc__Reflection__ServerReflection__SyncSvcDestroy)(PbcGrpc__Reflection__ServerReflection__SyncSvc *);
+void pbc_grpc__reflection__server_reflection__sync_svc_init (PbcGrpc__Reflection__ServerReflection__SyncSvc *service,
+                                                          PbcGrpc__Reflection__ServerReflection__SyncSvcDestroy destroy);
 #define PBC_GRPC__REFLECTION__SERVER_REFLECTION__SYNC_SVC_BASE_INIT \
     { &pbc_grpc__reflection__server_reflection__svc_descriptor, protobuf_c_sync_svc_invoke_internal, \
       protobuf_c_sync_svc_default_free_message, NULL }

@@ -68,8 +68,8 @@ static ProtobufCGrpcValidatorFactory factory = { make_validator };
 static char reply_text[256];
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 
@@ -96,7 +96,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
 	(void) s; (void) req;
@@ -104,14 +104,14 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s; (void) requests; (void) cl; (void) d;
 	test_assert(0);
 }
 
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 
 /* ---- a gRPC call on the same port ---- */
 
@@ -566,7 +566,7 @@ main(void)
 
 	port = test_free_port();
 	port2 = test_free_port();
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	services[0] = &greeter.base;
 	loop = test_loop_new();
 	so.io = test_loop_new_io(loop);

@@ -51,8 +51,8 @@ compare_names(const void *a, const void *b)
 }
 
 static void
-store_list(Files__FileStore_AsyncSvc *s, const Files__Empty *in,
-	   Files__Listing_AsyncSvcClosure closure, void *closure_data)
+store_list(Files__FileStore__AsyncSvc *s, const Files__Empty *in,
+	   Files__Listing__AsyncSvcClosure closure, void *closure_data)
 {
 	static const ProtobufCError unreadable =
 		PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_UNAVAILABLE,
@@ -208,7 +208,7 @@ download_on_thread(ProtobufCPullStream *file, ProtobufCPushStream *responses)
 }
 
 static void
-store_download(Files__FileStore_AsyncSvc *s, const Files__Name *in,
+store_download(Files__FileStore__AsyncSvc *s, const Files__Name *in,
 	       ProtobufCPushStream *responses)
 {
 	ProtobufCGrpcFileOptions format;
@@ -244,7 +244,7 @@ store_download(Files__FileStore_AsyncSvc *s, const Files__Name *in,
  */
 typedef struct {
 	ProtobufCPushStream *to_file;	/* once named */
-	Files__Summary_AsyncSvcClosure closure;	/* NULL once answered */
+	Files__Summary__AsyncSvcClosure closure;	/* NULL once answered */
 	void *closure_data;
 	long long records;
 } Upload;
@@ -337,8 +337,8 @@ upload_destroy(ProtobufCPushStream *requests)
 }
 
 static void
-store_upload(Files__FileStore_AsyncSvc *s, ProtobufCPushStream *requests,
-	     Files__Summary_AsyncSvcClosure closure, void *closure_data)
+store_upload(Files__FileStore__AsyncSvc *s, ProtobufCPushStream *requests,
+	     Files__Summary__AsyncSvcClosure closure, void *closure_data)
 {
 	Upload *u = calloc(1, sizeof(*u));
 	(void) s;
@@ -362,7 +362,7 @@ store_upload(Files__FileStore_AsyncSvc *s, ProtobufCPushStream *requests,
 int
 main(int argc, char **argv)
 {
-	static Files__FileStore_AsyncSvc store =
+	static Files__FileStore__AsyncSvc store =
 		FILES__FILE_STORE__ASYNC_SVC_INIT(store_);
 	ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;

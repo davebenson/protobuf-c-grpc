@@ -19,13 +19,13 @@
 
 /* ---- the service ---- */
 
-static Example__Greeter_AsyncSvc greeter;
-static Example__HelloReply_AsyncSvcClosure parked_cl;
+static Example__Greeter__AsyncSvc greeter;
+static Example__HelloReply__AsyncSvcClosure parked_cl;
 static void *parked_data;
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	(void) s;
@@ -40,7 +40,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s,
 		       const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
@@ -49,8 +49,8 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s;
 	protobuf_c_push_stream_discard(requests);
@@ -519,7 +519,7 @@ test_reconnect(void)
 int
 main(void)
 {
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	test_keepalive();
 	test_limits();
 	test_conn_cancel();

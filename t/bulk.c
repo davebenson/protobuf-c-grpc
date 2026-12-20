@@ -20,8 +20,8 @@
 #define MEDIUM (200u << 10)
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	size_t n = strlen(req->name);
@@ -35,7 +35,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *r,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *r,
 		       ProtobufCPushStream *responses)
 {
 	(void) s; (void) r;
@@ -43,8 +43,8 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s;
 	protobuf_c_push_stream_discard(requests);
@@ -144,7 +144,7 @@ call(int i, size_t name_len)
 int
 main(void)
 {
-	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	Example__Greeter__AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	unsigned port = test_free_port();

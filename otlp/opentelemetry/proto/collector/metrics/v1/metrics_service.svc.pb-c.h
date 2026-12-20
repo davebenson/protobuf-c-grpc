@@ -11,25 +11,25 @@ PROTOBUF_C__BEGIN_DECLS
 
 #ifndef OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__EXPORT_METRICS_SERVICE_RESPONSE__ASYNC_SVC_CLOSURE_DEFINED
 #define OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__EXPORT_METRICS_SERVICE_RESPONSE__ASYNC_SVC_CLOSURE_DEFINED
-typedef void (*Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse_AsyncSvcClosure)
+typedef void (*Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse__AsyncSvcClosure)
                  (const Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse *message,
                   const ProtobufCError *error,
                   void *closure_data);
 #endif
 
 extern const ProtobufCSvcDescriptor opentelemetry__proto__collector__metrics__v1__metrics_service__svc_descriptor;
-typedef struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc;
-struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc
+typedef struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc;
+struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc
 {
   ProtobufCAsyncSvc base;
-  void (*export)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc *service,
+  void (*export)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc *service,
                  const Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceRequest *input,
-                 Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse_AsyncSvcClosure closure,
+                 Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse__AsyncSvcClosure closure,
                  void *closure_data);
 };
-typedef void (*Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvcDestroy)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc *);
-void opentelemetry__proto__collector__metrics__v1__metrics_service__async_svc_init (Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvc *service,
-                                                                          Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_AsyncSvcDestroy destroy);
+typedef void (*Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvcDestroy)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc *);
+void opentelemetry__proto__collector__metrics__v1__metrics_service__async_svc_init (Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvc *service,
+                                                                          Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__AsyncSvcDestroy destroy);
 #define OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__METRICS_SERVICE__ASYNC_SVC_BASE_INIT \
     { &opentelemetry__proto__collector__metrics__v1__metrics_service__svc_descriptor, protobuf_c_async_svc_invoke_internal, NULL }
 #define OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__METRICS_SERVICE__ASYNC_SVC_INIT(function_prefix__) \
@@ -37,19 +37,19 @@ void opentelemetry__proto__collector__metrics__v1__metrics_service__async_svc_in
       function_prefix__ ## export  }
 void opentelemetry__proto__collector__metrics__v1__metrics_service__async_svc__export(ProtobufCAsyncSvc *service,
                                                                                       const Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceRequest *input,
-                                                                                      Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse_AsyncSvcClosure closure,
+                                                                                      Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse__AsyncSvcClosure closure,
                                                                                       void *closure_data);
-typedef struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvc Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvc;
-struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvc
+typedef struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvc Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvc;
+struct Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvc
 {
   ProtobufCSyncSvc base;
-  Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse *(*export)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvc *service,
+  Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceResponse *(*export)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvc *service,
                                                                                         const Opentelemetry__Proto__Collector__Metrics__V1__ExportMetricsServiceRequest *input,
                                                                                         ProtobufCError *error);
 };
-typedef void (*Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvcDestroy)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvc *);
-void opentelemetry__proto__collector__metrics__v1__metrics_service__sync_svc_init (Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvc *service,
-                                                                               Opentelemetry__Proto__Collector__Metrics__V1__MetricsService_SyncSvcDestroy destroy);
+typedef void (*Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvcDestroy)(Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvc *);
+void opentelemetry__proto__collector__metrics__v1__metrics_service__sync_svc_init (Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvc *service,
+                                                                               Opentelemetry__Proto__Collector__Metrics__V1__MetricsService__SyncSvcDestroy destroy);
 #define OPENTELEMETRY__PROTO__COLLECTOR__METRICS__V1__METRICS_SERVICE__SYNC_SVC_BASE_INIT \
     { &opentelemetry__proto__collector__metrics__v1__metrics_service__svc_descriptor, protobuf_c_sync_svc_invoke_internal, \
       protobuf_c_sync_svc_default_free_message, NULL }

@@ -278,7 +278,7 @@ static Source server_source, client_source;
 static int uploaded, upload_ends, upload_errors;
 
 static void
-impl_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+impl_wide(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	  ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -289,7 +289,7 @@ impl_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 typedef struct {
-	Loopback__Rsp_AsyncSvcClosure cl;
+	Loopback__Rsp__AsyncSvcClosure cl;
 	void *d;
 } Up;
 
@@ -327,8 +327,8 @@ up_destroy(ProtobufCPushStream *s)
 }
 
 static void
-impl_up(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
-	Loopback__Rsp_AsyncSvcClosure cl, void *d)
+impl_up(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
+	Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	Up *u = malloc(sizeof(*u));
 	(void) s;
@@ -397,7 +397,7 @@ on_rsp(const Loopback__Rsp *r, const ProtobufCError *e, void *d)
 static void
 test_connected(void)
 {
-	static Loopback__Counter_AsyncSvc impl;	/* only these two are called */
+	static Loopback__Counter__AsyncSvc impl;	/* only these two are called */
 	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 	ProtobufCGrpcConn *cc, *sc;
 	ProtobufCAsyncSvc *client;

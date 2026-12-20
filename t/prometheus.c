@@ -22,8 +22,8 @@
 /* ---- the Greeter ---- */
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	static const ProtobufCError nope =
@@ -39,7 +39,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
 	int i;
@@ -55,7 +55,7 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 typedef struct {
-	Example__HelloReply_AsyncSvcClosure cl;
+	Example__HelloReply__AsyncSvcClosure cl;
 	void *d;
 } Collecting;
 
@@ -90,8 +90,8 @@ collecting_destroy(ProtobufCPushStream *s)
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Collecting *c = malloc(sizeof *c);
 
@@ -105,7 +105,7 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 	requests->consumer_destroy = collecting_destroy;
 }
 
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 
 /* ---- the program ---- */
 
@@ -575,7 +575,7 @@ main(void)
 	static const double backwards[] = { 1, 0.5 };
 	static const double mine[] = { 0.001, 0.1 };
 
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 
 	/* options: buckets must ascend */
 	po.buckets = backwards;

@@ -24,8 +24,8 @@
 /* ---- the service ---- */
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	char text[128];
@@ -36,7 +36,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s,
 		       const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
@@ -54,7 +54,7 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
 
 typedef struct {
 	int total;
-	Example__HelloReply_AsyncSvcClosure cl;
+	Example__HelloReply__AsyncSvcClosure cl;
 	void *d;
 } SumStream;
 
@@ -93,8 +93,8 @@ sum_destroy(ProtobufCPushStream *st)
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	SumStream *ss = calloc(1, sizeof(*ss));
 	(void) s;
@@ -138,7 +138,7 @@ static ProtobufCGrpcServerAuth seq_auth = { 1, seq_names, check_seq, NULL, NULL 
 
 static pthread_t main_thread;
 static TestLoop *loop;
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 static ProtobufCGrpcServer *server;
 static ProtobufCGrpcClient *client;
 static ProtobufCGrpcIoSystem *timer_io;
@@ -323,7 +323,7 @@ main(void)
 	long i;
 
 	main_thread = pthread_self();
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 
 	loop = test_loop_new();
 	test_assert(loop != NULL);

@@ -6,8 +6,10 @@
 #include "echo.svc.pb-c.h"
 
 static void
-say(Demo__Echo_AsyncSvc *svc, const Demo__Note *req,
-    Demo__Note_AsyncSvcClosure closure, void *closure_data)
+say(Demo__Echo__AsyncSvc         *svc,
+    const Demo__Note             *req,
+    Demo__Note__AsyncSvcClosure   closure,
+    void                         *closure_data)
 {
 	Demo__Note reply = DEMO__NOTE__INIT;
 
@@ -15,7 +17,7 @@ say(Demo__Echo_AsyncSvc *svc, const Demo__Note *req,
 	closure(&reply, NULL, closure_data);
 }
 
-static Demo__Echo_AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
+static Demo__Echo__AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
 
 int main(int argc, char **argv)
 {
@@ -25,7 +27,8 @@ int main(int argc, char **argv)
 
 	server = protobuf_c_grpc_server_new(&so);
 	if (server == NULL ||
-	    protobuf_c_grpc_server_add_service(server, &echo.base, NULL) != 0 || protobuf_c_grpc_server_listen(server, "127.0.0.1", port) != 0)
+	    protobuf_c_grpc_server_add_service(server, &echo.base, NULL) != 0 ||
+	    protobuf_c_grpc_server_listen(server, "127.0.0.1", port) != 0)
 		return 1;
 	protobuf_c_grpc_main_run();
 	return 0;

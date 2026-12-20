@@ -19,7 +19,7 @@ typedef struct {
 	int sum;
 	int mode;			/* 0: sum; 1: echo; 2: echo one */
 	ProtobufCPushStream *responses;	/* of a bidirectional method */
-	Loopback__Rsp_AsyncSvcClosure closure;	/* else */
+	Loopback__Rsp__AsyncSvcClosure closure;	/* else */
 	void *closure_data;
 	int answered;
 } ServerStream;
@@ -29,8 +29,8 @@ static int server_ends, server_errors;	/* how the requests finished */
 static ProtobufCErrorCode server_error_code;
 
 static void
-impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
-	   Loopback__Rsp_AsyncSvcClosure cl, void *d)
+impl_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
+	   Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	(void) s;
@@ -40,7 +40,7 @@ impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 static void
-impl_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+impl_down(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	  ProtobufCPushStream *responses)
 {
 	int i;
@@ -129,8 +129,8 @@ new_server_stream(ProtobufCPushStream *requests, int mode)
 }
 
 static void
-impl_up(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
-	Loopback__Rsp_AsyncSvcClosure cl, void *d)
+impl_up(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
+	Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	ServerStream *ss = new_server_stream(requests, 0);
 
@@ -140,7 +140,7 @@ impl_up(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static void
-impl_both(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+impl_both(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	  ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -218,7 +218,7 @@ flood_start(Producer *p, ProtobufCPushStream *stream, int total)
 
 /* Wide: `n` responses with some bulk to them. */
 static void
-impl_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+impl_wide(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	  ProtobufCPushStream *responses)
 {
 	static char text[100];
@@ -242,8 +242,8 @@ impl_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 static void
-impl_fail(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
-	  Loopback__Rsp_AsyncSvcClosure cl, void *d)
+impl_fail(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
+	  Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	static const ProtobufCError error =
 		PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND,
@@ -274,7 +274,7 @@ hold_nothing(ProtobufCPushStream *st, const ProtobufCMessage *m)
 }
 
 static void
-impl_hold(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+impl_hold(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	  ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -287,8 +287,8 @@ impl_hold(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 
 /* Reject: fail immediately, before consuming any of the input stream. */
 static void
-impl_reject(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
-	    Loopback__Rsp_AsyncSvcClosure cl, void *d)
+impl_reject(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
+	    Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	ServerStream *ss = new_server_stream(requests, 0);
 
@@ -299,7 +299,7 @@ impl_reject(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 
 /* Early: echoes the first message and finishes the call from inside it. */
 static void
-impl_early(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+impl_early(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	   ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -784,7 +784,7 @@ test_teardown_and_cancel(ProtobufCGrpcServer *server, const ProtobufCGrpcConnOpt
 int
 main(void)
 {
-	Loopback__Counter_AsyncSvc impl = LOOPBACK__COUNTER__ASYNC_SVC_INIT(impl_);
+	Loopback__Counter__AsyncSvc impl = LOOPBACK__COUNTER__ASYNC_SVC_INIT(impl_);
 	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 	ProtobufCGrpcConnOptions copts;
 	ProtobufCGrpcConnOptions sopts;

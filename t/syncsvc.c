@@ -1,6 +1,6 @@
 /*
  * A service of the generated synchronous kind (ProtobufCSyncSvc): the handlers of a
- * Example__Greeter_SyncSvc called through the generated helpers, with no network
+ * Example__Greeter__SyncSvc called through the generated helpers, with no network
  * between them. What a handler returns, fills in as an error, or leaves out; the three
  * kinds of streaming; a method that is not implemented; a caller that gets the
  * arguments wrong; and how the service and what it returns are released.
@@ -104,7 +104,7 @@ static int n_requests_closed;
 static int n_destroyed;
 
 static Example__HelloReply *
-greeter_say_hello(Example__Greeter_SyncSvc *s, const Example__HelloRequest *in, ProtobufCError *error)
+greeter_say_hello(Example__Greeter__SyncSvc *s, const Example__HelloRequest *in, ProtobufCError *error)
 {
 	char text[128];
 
@@ -128,7 +128,7 @@ greeter_say_hello(Example__Greeter_SyncSvc *s, const Example__HelloRequest *in, 
 }
 
 static ProtobufCPullStream *
-greeter_say_hello_many(Example__Greeter_SyncSvc *s, const Example__HelloRequest *in)
+greeter_say_hello_many(Example__Greeter__SyncSvc *s, const Example__HelloRequest *in)
 {
 	(void) s;
 	if (strcmp(in->name, "nostream") == 0)
@@ -137,7 +137,7 @@ greeter_say_hello_many(Example__Greeter_SyncSvc *s, const Example__HelloRequest 
 }
 
 static Example__HelloReply *
-greeter_collect(Example__Greeter_SyncSvc *s, ProtobufCPullStream *requests, ProtobufCError *error)
+greeter_collect(Example__Greeter__SyncSvc *s, ProtobufCPullStream *requests, ProtobufCError *error)
 {
 	ProtobufCMessage *m;
 	ProtobufCError e = PROTOBUF_C_ERROR_INIT;
@@ -162,7 +162,7 @@ greeter_collect(Example__Greeter_SyncSvc *s, ProtobufCPullStream *requests, Prot
 }
 
 static void
-greeter_destroy(Example__Greeter_SyncSvc *s)
+greeter_destroy(Example__Greeter__SyncSvc *s)
 {
 	(void) s;
 	n_destroyed++;
@@ -181,7 +181,7 @@ expect_reply(ProtobufCSyncSvc *svc, Example__HelloReply *reply, const char *text
 /* ---- the tests ---- */
 
 static void
-test_unary(Example__Greeter_SyncSvc *g)
+test_unary(Example__Greeter__SyncSvc *g)
 {
 	ProtobufCSyncSvc *svc = &g->base;
 	Example__HelloRequest *req;
@@ -220,7 +220,7 @@ test_unary(Example__Greeter_SyncSvc *g)
 }
 
 static void
-test_server_streaming(Example__Greeter_SyncSvc *g)
+test_server_streaming(Example__Greeter__SyncSvc *g)
 {
 	ProtobufCSyncSvc *svc = &g->base;
 	Example__HelloRequest *req = new_request("abc");
@@ -256,7 +256,7 @@ test_server_streaming(Example__Greeter_SyncSvc *g)
 }
 
 static void
-test_client_streaming(Example__Greeter_SyncSvc *g)
+test_client_streaming(Example__Greeter__SyncSvc *g)
 {
 	ProtobufCSyncSvc *svc = &g->base;
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
@@ -278,7 +278,7 @@ test_client_streaming(Example__Greeter_SyncSvc *g)
 static void
 test_unimplemented(void)
 {
-	Example__Greeter_SyncSvc part;
+	Example__Greeter__SyncSvc part;
 	ProtobufCSyncSvc *svc = &part.base;
 	Example__HelloRequest *req = new_request("x");
 	ProtobufCPullStream *s;
@@ -306,7 +306,7 @@ test_unimplemented(void)
 
 /* a caller that gets it wrong is told, and nothing leaks */
 static void
-test_bad_calls(Example__Greeter_SyncSvc *g)
+test_bad_calls(Example__Greeter__SyncSvc *g)
 {
 	ProtobufCSyncSvc *svc = &g->base;
 	Example__HelloRequest *req = new_request("x");
@@ -358,7 +358,7 @@ test_bad_calls(Example__Greeter_SyncSvc *g)
 }
 
 static void
-async_destroyed(Example__Greeter_AsyncSvc *s)
+async_destroyed(Example__Greeter__AsyncSvc *s)
 {
 	(void) s;
 	n_destroyed += 10;
@@ -367,8 +367,8 @@ async_destroyed(Example__Greeter_AsyncSvc *s)
 int
 main(void)
 {
-	Example__Greeter_SyncSvc greeter = EXAMPLE__GREETER__SYNC_SVC_INIT(greeter_);
-	Example__Greeter_AsyncSvc async;
+	Example__Greeter__SyncSvc greeter = EXAMPLE__GREETER__SYNC_SVC_INIT(greeter_);
+	Example__Greeter__AsyncSvc async;
 
 	greeter.base.destroy = (void (*)(ProtobufCSyncSvc *)) greeter_destroy;
 	test_unary(&greeter);

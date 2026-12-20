@@ -33,8 +33,8 @@ saw(const char *name)
 }
 
 static void
-checker_check(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req,
-	      Validatetest__Checker__Rep_AsyncSvcClosure cl, void *d)
+checker_check(Validatetest__Checker__Checker__AsyncSvc *s, const Req *req,
+	      Validatetest__Checker__Rep__AsyncSvcClosure cl, void *d)
 {
 	Rep rep = VALIDATETEST__CHECKER__REP__INIT;
 	char text[64];
@@ -49,7 +49,7 @@ checker_check(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req,
 }
 
 static void
-checker_check_many(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req, ProtobufCPushStream *responses)
+checker_check_many(Validatetest__Checker__Checker__AsyncSvc *s, const Req *req, ProtobufCPushStream *responses)
 {
 	Rep rep = VALIDATETEST__CHECKER__REP__INIT;
 
@@ -62,7 +62,7 @@ checker_check_many(Validatetest__Checker__Checker_AsyncSvc *s, const Req *req, P
 }
 
 typedef struct {
-	Validatetest__Checker__Rep_AsyncSvcClosure cl;
+	Validatetest__Checker__Rep__AsyncSvcClosure cl;
 	int n;
 	void *d;
 } Collector;
@@ -99,8 +99,8 @@ collect_destroy(ProtobufCPushStream *st)
 }
 
 static void
-checker_check_all(Validatetest__Checker__Checker_AsyncSvc *s, ProtobufCPushStream *requests,
-		  Validatetest__Checker__Rep_AsyncSvcClosure cl, void *d)
+checker_check_all(Validatetest__Checker__Checker__AsyncSvc *s, ProtobufCPushStream *requests,
+		  Validatetest__Checker__Rep__AsyncSvcClosure cl, void *d)
 {
 	Collector *c = calloc(1, sizeof *c);
 
@@ -116,7 +116,7 @@ checker_check_all(Validatetest__Checker__Checker_AsyncSvc *s, ProtobufCPushStrea
 	requests->consumer_destroy = collect_destroy;
 }
 
-static Validatetest__Checker__Checker_AsyncSvc checker;
+static Validatetest__Checker__Checker__AsyncSvc checker;
 
 /* ---- the calls ---- */
 
@@ -435,7 +435,7 @@ main(void)
 	vo.where = PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_RESPONSES;
 	fx = protobuf_c_grpc_protovalidate_factory_new(&vo);			/* X: a client's both */
 	test_assert(fb != NULL && fx != NULL);
-	checker = (Validatetest__Checker__Checker_AsyncSvc) VALIDATETEST__CHECKER__CHECKER__ASYNC_SVC_INIT(checker_);
+	checker = (Validatetest__Checker__Checker__AsyncSvc) VALIDATETEST__CHECKER__CHECKER__ASYNC_SVC_INIT(checker_);
 	services[0] = &checker.base;
 	loop = test_loop_new();
 	so.io = test_loop_new_io(loop);

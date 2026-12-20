@@ -24,8 +24,8 @@
 /* ---- the service ---- */
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	size_t n = strlen(req->name) + 16;
@@ -48,7 +48,7 @@ slow_cancel(ProtobufCPushStream *s)
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s,
 		       const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
@@ -72,7 +72,7 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
 
 typedef struct {
 	int total;
-	Example__HelloReply_AsyncSvcClosure cl;
+	Example__HelloReply__AsyncSvcClosure cl;
 	void *d;
 } SumStream;
 
@@ -111,8 +111,8 @@ sum_destroy(ProtobufCPushStream *st)
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	SumStream *ss = calloc(1, sizeof(*ss));
 	(void) s;
@@ -331,7 +331,7 @@ run(int mode)
 	ProtobufCAsyncSvc *services[] = { NULL };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	Example__Greeter__AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	unsigned port = test_free_port();
 	int rv;
 

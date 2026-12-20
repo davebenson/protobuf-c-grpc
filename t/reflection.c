@@ -99,7 +99,7 @@ first_file_has(const char *message_name)
 static void
 test_service(const ProtobufCSvcDescriptor *descriptor, const char *name)
 {
-	static Rc__Deep__Thing_AsyncSvc thing;	/* never called */
+	static Rc__Deep__Thing__AsyncSvc thing;	/* never called */
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 	ProtobufCGrpcConn *sc, *cc;

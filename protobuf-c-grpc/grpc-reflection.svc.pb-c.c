@@ -32,15 +32,15 @@ void pbc_grpc__reflection__server_reflection__async_svc__server_reflection_info(
   assert(service->descriptor == &pbc_grpc__reflection__server_reflection__svc_descriptor);
   service->invoke(service, &data);
 }
-void pbc_grpc__reflection__server_reflection__async_svc_init (PbcGrpc__Reflection__ServerReflection_AsyncSvc *service,
-                                                     PbcGrpc__Reflection__ServerReflection_AsyncSvcDestroy destroy)
+void pbc_grpc__reflection__server_reflection__async_svc_init (PbcGrpc__Reflection__ServerReflection__AsyncSvc *service,
+                                                     PbcGrpc__Reflection__ServerReflection__AsyncSvcDestroy destroy)
 {
   protobuf_c_async_svc_generated_init (&service->base,
                                      &pbc_grpc__reflection__server_reflection__svc_descriptor,
                                      (ProtobufCAsyncSvcDestroy) destroy);
 }
-void pbc_grpc__reflection__server_reflection__sync_svc_init (PbcGrpc__Reflection__ServerReflection_SyncSvc *service,
-                                                          PbcGrpc__Reflection__ServerReflection_SyncSvcDestroy destroy)
+void pbc_grpc__reflection__server_reflection__sync_svc_init (PbcGrpc__Reflection__ServerReflection__SyncSvc *service,
+                                                          PbcGrpc__Reflection__ServerReflection__SyncSvcDestroy destroy)
 {
   protobuf_c_sync_svc_generated_init (&service->base,
                                           &pbc_grpc__reflection__server_reflection__svc_descriptor,

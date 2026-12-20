@@ -74,8 +74,8 @@ static int handler_set_none;		/* the handler asks for no compression */
 static int handler_set_rv = -1;
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	char *text = malloc(strlen(req->name) + 16);
@@ -92,7 +92,7 @@ greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -116,7 +116,7 @@ greeter_say_hello_many(Example__Greeter_AsyncSvc *s, const Example__HelloRequest
 }
 
 typedef struct {
-	Example__HelloReply_AsyncSvcClosure cl;
+	Example__HelloReply__AsyncSvcClosure cl;
 	void *d;
 } Collecting;
 
@@ -151,8 +151,8 @@ collecting_destroy(ProtobufCPushStream *s)
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Collecting *c = malloc(sizeof *c);
 
@@ -166,7 +166,7 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 	requests->consumer_destroy = collecting_destroy;
 }
 
-static Example__Greeter_AsyncSvc greeter;
+static Example__Greeter__AsyncSvc greeter;
 
 /* ---- calls, one after another on one client ---- */
 
@@ -649,7 +649,7 @@ main(void)
 	dg[0] = D; dg[1] = G;
 	only_g[0] = G;
 	only_d[0] = D;
-	greeter = (Example__Greeter_AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	greeter = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	test_constructors();
 	test_ownership();
 

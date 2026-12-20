@@ -35,7 +35,7 @@
 typedef struct {
 	int mode;			/* 0: sum; 1: echo; 2: echo one */
 	ProtobufCPushStream *responses;	/* of a method with a stream of responses */
-	Loopback__Rsp_AsyncSvcClosure closure;
+	Loopback__Rsp__AsyncSvcClosure closure;
 	void *closure_data;
 	int sum, answered;
 } FuzzStream;
@@ -115,8 +115,8 @@ fz_new_stream(ProtobufCPushStream *requests, int mode)
 }
 
 static void
-fz_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
-	 Loopback__Rsp_AsyncSvcClosure cl, void *d)
+fz_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
+	 Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 
@@ -127,7 +127,7 @@ fz_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 static void
-fz_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+fz_down(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	ProtobufCPushStream *responses)
 {
 	int i, n = in->n < 0 ? 0 : in->n > 8 ? 8 : in->n;
@@ -143,8 +143,8 @@ fz_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 static void
-fz_up(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
-      Loopback__Rsp_AsyncSvcClosure cl, void *d)
+fz_up(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
+      Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	FuzzStream *ss = fz_new_stream(requests, 0);
 
@@ -154,7 +154,7 @@ fz_up(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static void
-fz_both(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+fz_both(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -162,8 +162,8 @@ fz_both(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static void
-fz_fail(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
-	Loopback__Rsp_AsyncSvcClosure cl, void *d)
+fz_fail(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
+	Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	static const ProtobufCError error =
 		PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "no such thing");
@@ -173,7 +173,7 @@ fz_fail(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 static void
-fz_hold(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+fz_hold(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -182,8 +182,8 @@ fz_hold(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static void
-fz_reject(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
-	  Loopback__Rsp_AsyncSvcClosure cl, void *d)
+fz_reject(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
+	  Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	FuzzStream *ss = fz_new_stream(requests, 0);
 
@@ -193,7 +193,7 @@ fz_reject(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static void
-fz_early(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+fz_early(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	 ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -201,7 +201,7 @@ fz_early(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static void
-fz_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+fz_wide(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	ProtobufCPushStream *responses)
 {
 	int i, n = in->n < 0 ? 0 : in->n > 20 ? 20 : in->n;
@@ -222,7 +222,7 @@ fz_wide(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 static ProtobufCGrpcServer *
 fuzz_server(void)
 {
-	static Loopback__Counter_AsyncSvc impl =
+	static Loopback__Counter__AsyncSvc impl =
 		LOOPBACK__COUNTER__ASYNC_SVC_INIT(fz_);
 	static ProtobufCGrpcServer *server;
 

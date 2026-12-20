@@ -107,15 +107,15 @@ respond(void *arg)
 }
 
 static void
-greeter_say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-		  Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s; (void) req;
 	cl(NULL, NULL, d);
 }
 
 static void
-greeter_say_hello_many(Example__Greeter_AsyncSvc *s,
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s,
 		       const Example__HelloRequest *req,
 		       ProtobufCPushStream *responses)
 {
@@ -142,7 +142,7 @@ collect_end(ProtobufCPushStream *st)
 	void **closure = st->consumer_data;
 
 	reply.message = "done";
-	((Example__HelloReply_AsyncSvcClosure) closure[0])(&reply, NULL, closure[1]);
+	((Example__HelloReply__AsyncSvcClosure) closure[0])(&reply, NULL, closure[1]);
 }
 
 static void
@@ -150,7 +150,7 @@ collect_error(ProtobufCPushStream *st, const ProtobufCError *error)
 {
 	void **closure = st->consumer_data;
 
-	((Example__HelloReply_AsyncSvcClosure) closure[0])(NULL, error, closure[1]);
+	((Example__HelloReply__AsyncSvcClosure) closure[0])(NULL, error, closure[1]);
 }
 
 static void
@@ -160,8 +160,8 @@ collect_destroy(ProtobufCPushStream *st)
 }
 
 static void
-greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
-		Example__HelloReply_AsyncSvcClosure cl, void *d)
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	void **closure = malloc(2 * sizeof(*closure));
 	(void) s;
@@ -295,7 +295,7 @@ upload(void *arg)
 int
 main(void)
 {
-	Example__Greeter_AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	Example__Greeter__AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;

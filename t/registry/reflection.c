@@ -17,8 +17,8 @@
 #include "loop-backend.h"
 
 static void
-greeter_say(Greet__Greeter_AsyncSvc *s, const Greet__Hello *in,
-	    Greet__Reply_AsyncSvcClosure closure, void *data)
+greeter_say(Greet__Greeter__AsyncSvc *s, const Greet__Hello *in,
+	    Greet__Reply__AsyncSvcClosure closure, void *data)
 {
 	Greet__Reply reply = GREET__REPLY__INIT;
 	char buf[64];
@@ -118,7 +118,7 @@ static void
 test(int with_reflection)
 {
 	ProtobufCAsyncSvc *services[1];
-	Greet__Greeter_AsyncSvc greeter = GREET__GREETER__ASYNC_SVC_INIT(greeter_);
+	Greet__Greeter__AsyncSvc greeter = GREET__GREETER__ASYNC_SVC_INIT(greeter_);
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	unsigned port = test_free_port();

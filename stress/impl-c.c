@@ -22,8 +22,8 @@
 static ProtobufCGrpcIoSystem *server_io;
 
 static void
-stress_noop(Stress__Stress_AsyncSvc *s, const Stress__Req *req,
-	    Stress__Rsp_AsyncSvcClosure closure, void *d)
+stress_noop(Stress__Stress__AsyncSvc *s, const Stress__Req *req,
+	    Stress__Rsp__AsyncSvcClosure closure, void *d)
 {
 	Stress__Rsp rsp = STRESS__RSP__INIT;
 	(void) s;
@@ -33,8 +33,8 @@ stress_noop(Stress__Stress_AsyncSvc *s, const Stress__Req *req,
 }
 
 static void
-stress_spin(Stress__Stress_AsyncSvc *s, const Stress__Req *req,
-	    Stress__Rsp_AsyncSvcClosure closure, void *d)
+stress_spin(Stress__Stress__AsyncSvc *s, const Stress__Req *req,
+	    Stress__Rsp__AsyncSvcClosure closure, void *d)
 {
 	int64_t end = now_us_gtod() + (int64_t) req->duration_ms * 1000;
 
@@ -46,7 +46,7 @@ stress_spin(Stress__Stress_AsyncSvc *s, const Stress__Req *req,
 typedef struct {
 	void *timer;
 	int64_t id, sent_ns;
-	Stress__Rsp_AsyncSvcClosure closure;
+	Stress__Rsp__AsyncSvcClosure closure;
 	void *closure_data;
 } DelayState;
 
@@ -64,8 +64,8 @@ delay_fire(void *arg)
 }
 
 static void
-stress_delay(Stress__Stress_AsyncSvc *s, const Stress__Req *req,
-	     Stress__Rsp_AsyncSvcClosure closure, void *d)
+stress_delay(Stress__Stress__AsyncSvc *s, const Stress__Req *req,
+	     Stress__Rsp__AsyncSvcClosure closure, void *d)
 {
 	DelayState *st = calloc(1, sizeof(*st));
 	(void) s;
@@ -81,7 +81,7 @@ stress_delay(Stress__Stress_AsyncSvc *s, const Stress__Req *req,
 }
 
 static void
-stress_lookup(Stress__Stress_AsyncSvc *s, const Stress__Query *q,
+stress_lookup(Stress__Stress__AsyncSvc *s, const Stress__Query *q,
 	      ProtobufCPushStream *responses)
 {
 	size_t i;
@@ -132,7 +132,7 @@ echo_error(ProtobufCPushStream *requests, const ProtobufCError *error)
 }
 
 static void
-stress_echo(Stress__Stress_AsyncSvc *s, ProtobufCPushStream *requests,
+stress_echo(Stress__Stress__AsyncSvc *s, ProtobufCPushStream *requests,
 	    ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -147,7 +147,7 @@ stress_echo(Stress__Stress_AsyncSvc *s, ProtobufCPushStream *requests,
 void
 run_server_c(int out_fd)
 {
-	Stress__Stress_AsyncSvc service = STRESS__STRESS__ASYNC_SVC_INIT(stress_);
+	Stress__Stress__AsyncSvc service = STRESS__STRESS__ASYNC_SVC_INIT(stress_);
 	ProtobufCGrpcServerOptions opts = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 	TestLoop *loop = test_loop_new();

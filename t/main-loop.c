@@ -16,8 +16,8 @@
 static int replies;
 
 static void
-say_hello(Example__Greeter_AsyncSvc *s, const Example__HelloRequest *req,
-	  Example__HelloReply_AsyncSvcClosure closure, void *d)
+say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+	  Example__HelloReply__AsyncSvcClosure closure, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 
@@ -35,7 +35,7 @@ on_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *da
 	protobuf_c_grpc_main_stop();
 }
 
-static Example__Greeter_AsyncSvc greeter = { EXAMPLE__GREETER__ASYNC_SVC_BASE_INIT, say_hello, NULL, NULL };
+static Example__Greeter__AsyncSvc greeter = { EXAMPLE__GREETER__ASYNC_SVC_BASE_INIT, say_hello, NULL, NULL };
 
 int
 main(void)

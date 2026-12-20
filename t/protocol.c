@@ -35,8 +35,8 @@ static nghttp2_tstamp now_ts;
 /* ---- the service under test: only Unary is implemented ---- */
 
 static void
-impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
-	   Loopback__Rsp_AsyncSvcClosure cl, void *d)
+impl_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
+	   Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	(void) s;
@@ -77,7 +77,7 @@ count_destroyed(ProtobufCPushStream *st)
 static ProtobufCPushStream *held;
 
 static void
-impl_hold(Loopback__Counter_AsyncSvc *s, ProtobufCPushStream *requests,
+impl_hold(Loopback__Counter__AsyncSvc *s, ProtobufCPushStream *requests,
 	  ProtobufCPushStream *responses)
 {
 	(void) s;
@@ -501,7 +501,7 @@ test_server_deadlines(ProtobufCGrpcServer *server)
 static void
 test_server_responses(void)
 {
-	Loopback__Counter_AsyncSvc impl;
+	Loopback__Counter__AsyncSvc impl;
 	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 	Raw r;
 	uint8_t body[256], payload[64];
@@ -784,7 +784,7 @@ static int smode;
 static char s_req_headers[400];
 static int s_rv[16], s_n_rv;
 static ProtobufCGrpcServerCall *s_kept, *s_unreffed;
-static Loopback__Rsp_AsyncSvcClosure s_cl;
+static Loopback__Rsp__AsyncSvcClosure s_cl;
 static void *s_cl_data;
 
 /* what the handler was told about the end of the call */
@@ -808,8 +808,8 @@ s_note(int rv)
 }
 
 static void
-s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
-	     Loopback__Rsp_AsyncSvcClosure cl, void *d)
+s_impl_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
+	     Loopback__Rsp__AsyncSvcClosure cl, void *d)
 {
 	static const ProtobufCGrpcHeader init[] = { { "x-init", "i1" }, { "x-init", "i2" } };
 	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t1" } };
@@ -908,7 +908,7 @@ s_impl_unary(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
 }
 
 static void
-s_impl_down(Loopback__Counter_AsyncSvc *s, const Loopback__Req *in,
+s_impl_down(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	    ProtobufCPushStream *responses)
 {
 	static const ProtobufCGrpcHeader init[] = { { "x-init", "i" } };
@@ -950,7 +950,7 @@ raw_has(const Raw *r, int from, int to, const char *name, const char *value)
 static void
 test_server_headers(void)
 {
-	Loopback__Counter_AsyncSvc impl;
+	Loopback__Counter__AsyncSvc impl;
 	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 	Raw r;
 	uint8_t body[64], payload[16];
