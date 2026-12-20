@@ -525,35 +525,58 @@ def render_guide(g):
     write(guide_page(g), title, [], f"<h1>{esc(title)}</h1>{body}{extra}")
 
 
-# The groups of the reference page, in order: headers by their names without
-# "protobuf-c-".
+# The groups of the reference page, in order: headers, by their names without
+# "protobuf-c-", and what the page calls them.
 GROUPS = [
-    ("Core", "grpc grpc-server grpc-client grpc-common grpc-synchronous "
-             "grpc-conn grpc-svc grpc-streams grpc-error grpc-status grpc-main"),
-    ("Load Balancing", "grpc-lb grpc-subchannel"),
-    ("IO Systems", "grpc-io grpc-poll grpc-epoll grpc-uring grpc-uv grpc-glib "
-                   "grpc-dispatch"),
-    ("TLS", "grpc-openssl grpc-gnutls"),
-    ("Authentication", "grpc-auth grpc-password grpc-oauth grpc-gcp"),
-    ("Validation", "grpc-validator grpc-protovalidate"),
-    ("Compression", "grpc-compress grpc-zlib grpc-snappy grpc-zstd"),
-    ("Observers (Metrics, Logging and Tracing)",
-     "grpc-events grpc-stats grpc-log grpc-prometheus grpc-otlp"),
-    ("Formats", "json text yaml"),
-    ("Utilities", "registry registry-reflection grpc-describe message-unpack "
-                  "secure-buffer grpc-file grpc-pipe grpc-threadpool "
-                  "grpc-idmap grpc-features grpc-http1"),
+    ("Core", {
+        "grpc": "This Library", "grpc-server": "Server",
+        "grpc-client": "Client", "grpc-common": "Common",
+        "grpc-synchronous": "Synchronous Clients",
+        "grpc-conn": "Raw Connections", "grpc-svc": "Services",
+        "grpc-streams": "Streams", "grpc-error": "Errors",
+        "grpc-status": "Status", "grpc-main": "Global Main Loop"}),
+    ("Load Balancing", {"grpc-lb": "Client-Side Load Balancing"}),
+    ("IO Systems", {
+        "grpc-io": "Plugin Interfaces", "grpc-poll": "poll",
+        "grpc-epoll": "epoll", "grpc-uring": "io_uring", "grpc-uv": "libuv",
+        "grpc-glib": "GLib", "grpc-dispatch": "Dispatch"}),
+    ("TLS", {"grpc-openssl": "OpenSSL", "grpc-gnutls": "GnuTLS"}),
+    ("Authentication", {
+        "grpc-auth": "Credentials and Authenticators",
+        "grpc-password": "Password Checkers", "grpc-oauth": "OAuth 2.0",
+        "grpc-gcp": "Google Cloud Service Accounts"}),
+    ("Validation", {
+        "grpc-validator": "Validators",
+        "grpc-protovalidate": "Protovalidate"}),
+    ("Compression", {
+        "grpc-compress": "Compressor Interface", "grpc-zlib": "zlib",
+        "grpc-snappy": "Snappy", "grpc-zstd": "Zstandard"}),
+    ("Observers (Metrics, Logging and Tracing)", {
+        "grpc-events": "Events", "grpc-stats": "Statistics",
+        "grpc-log": "Logging", "grpc-prometheus": "Prometheus",
+        "grpc-otlp": "OpenTelemetry Export"}),
+    ("Formats", {"json": "JSON", "text": "Text Format", "yaml": "YAML"}),
+    ("Utilities", {
+        "registry": "Type Registry",
+        "registry-reflection": "Registry from Reflection",
+        "grpc-describe": "Descriptor Messages",
+        "message-unpack": "Unpacking with Options",
+        "secure-buffer": "Secure Buffer", "grpc-file": "Message Files",
+        "grpc-pipe": "Stream Pipes", "grpc-threadpool": "Thread Pool",
+        "grpc-features": "protobuf-c Features",
+        "grpc-http1": "HTTP/1.1 Client"}),
 ]
 
 
 def render_reference():
     by_name = {posixpath.basename(source_of(h))[:-2].removeprefix("protobuf-c-"): h
                for h in headers}
-    groups = [(title, [by_name.pop(n) for n in members.split() if n in by_name])
+    groups = [(title, [(label, by_name.pop(n))
+                       for n, label in members.items() if n in by_name])
               for title, members in GROUPS]
     if by_name:
         print(f"warning: in no group of the reference page: {', '.join(by_name)}")
-        groups.append(("Other", list(by_name.values())))
+        groups.append(("Other", list(by_name.items())))
     nav, body = [], "<h1>API Reference</h1>"
     for title, members in groups:
         if not members:
@@ -562,10 +585,11 @@ def render_reference():
         anchor = short_title.lower().replace(" ", "-")
         nav.append((anchor, short_title))
         rows = ""
-        for h in members:
+        for label, h in members:
             short = posixpath.basename(source_of(h))[:-2]
             brief = text(h.find("briefdescription")).removeprefix(short + ": ")
-            rows += (f'<tr><td><a href="{header_page(h)}">{esc(short)}</a></td>'
+            rows += (f'<tr><td><a href="{header_page(h)}" title="{esc(short)}.h">'
+                     f"{esc(label)}</a></td>"
                      f"<td>{esc(brief)}</td></tr>")
         body += f'<h2 id="{anchor}">{title}</h2><table class="index">{rows}</table>'
     write("reference.html", f"Reference — {TITLE}", nav, body)
