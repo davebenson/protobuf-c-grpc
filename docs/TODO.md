@@ -233,6 +233,7 @@ resolution, load balancing and service config.
 - [ ] Load balancing: notice servers that are struggling (errors, slowness) and give them fewer calls.
   Wanted before retries.
 - [ ] Retries and hedging: the design is in [RETRY.md](RETRY.md).
+- [ ] Service config (JSON) for clients: the design is in [SERVICE_CONFIG.md](SERVICE_CONFIG.md).
 - [ ] xDS, if there is a deployment that needs it.
 
 ## Other transports

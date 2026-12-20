@@ -1,0 +1,139 @@
+// A trimmed copy of grpc/service_config/service_config.proto, from
+// https://github.com/grpc/grpc-proto, for reading gRPC service configs.  See
+// docs/SERVICE_CONFIG.md.  Not built yet.
+//
+// Copyright 2016 The gRPC Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Changes from the original, made for protobuf-c-grpc:
+//
+// * Settings that we do not act on are declared as google.protobuf.Struct.  The
+//   parser rejects unknown fields, so this is what tells a setting that gRPC has
+//   from a misspelled one.  What is inside them is not checked.
+// * Such fields, and others with a `json_name` in the original, are named by
+//   that JSON name, so that protobuf-c 1.5 (which does not keep `json_name`)
+//   reads them.
+// * The status codes are an enum of this file, in place of google.rpc.Code.
+// * The package is our own, so that a program may also link the original.
+
+syntax = "proto3";
+
+package protobuf_c_grpc.service_config;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/wrappers.proto";
+
+enum Code {
+  OK = 0;
+  CANCELLED = 1;
+  UNKNOWN = 2;
+  INVALID_ARGUMENT = 3;
+  DEADLINE_EXCEEDED = 4;
+  NOT_FOUND = 5;
+  ALREADY_EXISTS = 6;
+  PERMISSION_DENIED = 7;
+  RESOURCE_EXHAUSTED = 8;
+  FAILED_PRECONDITION = 9;
+  ABORTED = 10;
+  OUT_OF_RANGE = 11;
+  UNIMPLEMENTED = 12;
+  INTERNAL = 13;
+  UNAVAILABLE = 14;
+  DATA_LOSS = 15;
+  UNAUTHENTICATED = 16;
+}
+
+message MethodConfig {
+  message Name {
+    string service = 1;  // Includes the proto package name.
+    string method = 2;   // Empty: every method of the service.
+  }
+  repeated Name name = 1;
+  google.protobuf.BoolValue wait_for_ready = 2;
+  google.protobuf.Duration timeout = 3;
+  google.protobuf.UInt32Value max_request_message_bytes = 4;
+  google.protobuf.UInt32Value max_response_message_bytes = 5;
+
+  message RetryPolicy {
+    uint32 max_attempts = 1;
+    google.protobuf.Duration initial_backoff = 2;
+    google.protobuf.Duration max_backoff = 3;
+    float backoff_multiplier = 4;
+    repeated Code retryable_status_codes = 5;
+  }
+  message HedgingPolicy {
+    uint32 max_attempts = 1;
+    google.protobuf.Duration hedging_delay = 2;
+    repeated Code non_fatal_status_codes = 3;
+  }
+  oneof retry_or_hedging_policy {
+    RetryPolicy retry_policy = 6;
+    HedgingPolicy hedging_policy = 7;
+  }
+}
+
+message PickFirstConfig {
+  bool shuffle_address_list = 1;
+}
+
+message RoundRobinConfig {}
+
+// One entry of a list, tried in order: the first policy that we have is used.
+message LoadBalancingConfig {
+  oneof policy {
+    PickFirstConfig pick_first = 4;
+    RoundRobinConfig round_robin = 1;
+
+    // gRPC's other policies: known, not had.
+    google.protobuf.Struct weighted_round_robin = 20;
+    google.protobuf.Struct grpclb = 3;
+    google.protobuf.Struct priority_experimental = 9;
+    google.protobuf.Struct weighted_target_experimental = 10;
+    google.protobuf.Struct outlier_detection_experimental = 15;
+    google.protobuf.Struct rls_experimental = 19;
+    google.protobuf.Struct xds_cluster_manager_experimental = 14;
+    google.protobuf.Struct cds_experimental = 6;
+    google.protobuf.Struct xds_cluster_impl_experimental = 12;
+    google.protobuf.Struct override_host_experimental = 18;
+    google.protobuf.Struct xds_wrr_locality_experimental = 16;
+    google.protobuf.Struct ring_hash_experimental = 13;
+    google.protobuf.Struct least_request_experimental = 17;
+    google.protobuf.Struct random_subsetting_experimental = 21;
+    google.protobuf.Struct autosharding_experimental = 22;
+    google.protobuf.Struct xds_cluster_resolver_experimental = 11;
+    google.protobuf.Struct lrs_experimental = 8;
+    google.protobuf.Struct eds_experimental = 7;
+    google.protobuf.Struct xds = 2;
+    google.protobuf.Struct xds_experimental = 5;
+  }
+}
+
+message ServiceConfig {
+  enum LoadBalancingPolicy {
+    UNSPECIFIED = 0;
+    ROUND_ROBIN = 1;
+  }
+  LoadBalancingPolicy load_balancing_policy = 1 [deprecated = true];
+  repeated LoadBalancingConfig load_balancing_config = 4;
+  repeated MethodConfig method_config = 2;
+
+  message RetryThrottlingPolicy {
+    uint32 max_tokens = 1;
+    float token_ratio = 2;
+  }
+  RetryThrottlingPolicy retry_throttling = 3;
+  google.protobuf.Struct health_check_config = 5;
+  google.protobuf.Struct connection_scaling = 6;
+}
