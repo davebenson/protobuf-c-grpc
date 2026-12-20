@@ -23,7 +23,7 @@
 #ifndef PROTOBUF_C_GRPC_SYNCHRONOUS_H
 #define PROTOBUF_C_GRPC_SYNCHRONOUS_H
 
-#include "protobuf-c-grpc.h"
+#include <protobuf-c-grpc/protobuf-c-grpc-client.h>
 
 #ifdef __cplusplus
 extern "C" {

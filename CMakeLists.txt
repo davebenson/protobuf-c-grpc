@@ -258,6 +258,9 @@ install(TARGETS protobuf-c-grpc
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES
   protobuf-c-grpc/protobuf-c-grpc.h
+  protobuf-c-grpc/protobuf-c-grpc-common.h
+  protobuf-c-grpc/protobuf-c-grpc-server.h
+  protobuf-c-grpc/protobuf-c-grpc-client.h
   protobuf-c-grpc/protobuf-c-grpc-error.h
   protobuf-c-grpc/protobuf-c-grpc-streams.h
   protobuf-c-grpc/protobuf-c-grpc-svc.h

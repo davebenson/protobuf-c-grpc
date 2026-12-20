@@ -23,7 +23,7 @@
 #ifndef PROTOBUF_C_GRPC_CONN_H
 #define PROTOBUF_C_GRPC_CONN_H
 
-#include "protobuf-c-grpc.h"
+#include <protobuf-c-grpc/protobuf-c-grpc-server.h>
 
 #ifdef __cplusplus
 extern "C" {

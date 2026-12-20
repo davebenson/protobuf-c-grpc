@@ -7,7 +7,7 @@
 #ifndef PROTOBUF_C_GRPC_PIPE_H
 #define PROTOBUF_C_GRPC_PIPE_H
 
-#include "protobuf-c-grpc.h"
+#include <protobuf-c-grpc/protobuf-c-grpc-common.h>
 
 #ifdef __cplusplus
 extern "C" {

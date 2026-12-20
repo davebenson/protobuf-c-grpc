@@ -52,7 +52,7 @@
 #ifndef PROTOBUF_C_REGISTRY_REFLECTION_H
 #define PROTOBUF_C_REGISTRY_REFLECTION_H
 
-#include <protobuf-c-grpc/protobuf-c-grpc.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-client.h>
 
 #include <protobuf-c-grpc/protobuf-c-registry.h>
 

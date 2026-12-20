@@ -25,7 +25,7 @@
 #ifndef PROTOBUF_C_GRPC_OTLP_H
 #define PROTOBUF_C_GRPC_OTLP_H
 
-#include "protobuf-c-grpc.h"
+#include <protobuf-c-grpc/protobuf-c-grpc-client.h>
 #include "protobuf-c-grpc-prometheus.h"
 
 #ifdef __cplusplus

@@ -153,6 +153,9 @@ endif
 libprotobuf_c_grpc_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc.h \
+	protobuf-c-grpc/protobuf-c-grpc-common.h \
+	protobuf-c-grpc/protobuf-c-grpc-server.h \
+	protobuf-c-grpc/protobuf-c-grpc-client.h \
 	protobuf-c-grpc/protobuf-c-grpc-conn.h \
 	protobuf-c-grpc/protobuf-c-grpc-synchronous.h \
 	protobuf-c-grpc/protobuf-c-grpc-io.h \

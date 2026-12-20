@@ -31,7 +31,7 @@
 
 #include <stddef.h>
 
-#include <protobuf-c-grpc/protobuf-c-grpc.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-client.h>
 
 #ifdef __cplusplus
 extern "C" {

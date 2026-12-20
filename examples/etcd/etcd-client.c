@@ -44,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <protobuf-c-grpc/protobuf-c-grpc.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-poll.h>
 #ifdef HAVE_OPENSSL
 #include <protobuf-c-grpc/protobuf-c-grpc-openssl.h>

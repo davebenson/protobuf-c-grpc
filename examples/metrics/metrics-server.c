@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <protobuf-c-grpc/protobuf-c-grpc.h>
 #include "protobuf-c-grpc/protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-prometheus.h"
 #include "echo.svc.pb-c.h"

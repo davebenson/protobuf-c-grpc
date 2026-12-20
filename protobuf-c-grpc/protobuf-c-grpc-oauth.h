@@ -58,7 +58,7 @@
 #ifndef PROTOBUF_C_GRPC_OAUTH_H
 #define PROTOBUF_C_GRPC_OAUTH_H
 
-#include "protobuf-c-grpc.h"
+#include <protobuf-c-grpc/protobuf-c-grpc-common.h>
 #include "protobuf-c-grpc-auth.h"
 #include "protobuf-c-grpc-http1.h"
 
