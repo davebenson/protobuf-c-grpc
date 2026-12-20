@@ -6,11 +6,14 @@ where it can.
 
 ## Summary
 
-* Three things, in order of risk: **transparent retry** of calls that no server
-  processed (on by default), **retry** under a policy, and **hedging** under a
-  policy (both off unless a policy is given).
-* They are a layer above today's call. Each attempt is an ordinary call, and a
-  call that cannot be retried does not go through the layer.
+* Everything is **off by default and costs nothing then**: with no retry
+  policy, a call goes as it does today and no bytes are kept.
+* A **retry policy** is a shared, reference-counted object. It asks for
+  **transparent retry only** (calls that no server processed), or for retries,
+  or, with `allow_hedging`, for hedged attempts.
+* Retrying is a layer above today's call. Each attempt is an ordinary call.
+* The load balancer's handling of struggling servers comes first: see
+  "Before this".
 * The layer keeps the packed request until the call is **committed** to one
   attempt. After that there is one call, and nothing more is retried.
 
@@ -46,58 +49,59 @@ For a call that the server's application cannot have seen:
 | The request never left the client (no connection, stream not opened) | until the deadline, subject to the connection's backoff |
 | The server refused the stream (`REFUSED_STREAM`), or sent `GOAWAY` naming an earlier stream | once, at once |
 
-It needs no policy and is safe for any method. It is on by default; a client
-option turns it off. It does not count towards a policy's `max_attempts`.
+It is safe for any method, and every policy does it. A policy can ask for
+nothing else (`transparent_only`). It does not count towards `max_attempts`.
+Like any retrying it keeps the request until the response headers, as a refusal
+can come at any time before them.
 
 What is missing for it: `shutdown_cb` ignores the last stream ID of a `GOAWAY`,
 and a call does not record whether its request was written.
 
-## Policies
+## The retry policy
+
+One object holds everything, made from an options struct. It does not change
+once made, so calls, methods, services and clients can share it, on any thread.
 
 ```c
-typedef struct ProtobufCGrpcRetryPolicy {
+typedef struct ProtobufCGrpcRetryPolicyOptions {
 	size_t struct_size;
+	bool transparent_only;		/* the rest below is then not used */
 	unsigned max_attempts;		/* the first included; at most 5 */
+	uint32_t retryable_codes;	/* bits: 1u << PROTOBUF_C_ERROR_... */
+	size_t buffer_limit;		/* bytes of requests kept; 0: 256 KiB */
+
+	/* between retries (not used when hedging) */
 	uint64_t initial_backoff_ms;
 	uint64_t max_backoff_ms;
 	double backoff_multiplier;
-	uint32_t retryable_codes;	/* bits: 1u << PROTOBUF_C_ERROR_... */
-	size_t buffer_limit;		/* bytes of requests kept; 0: 256 KiB */
-} ProtobufCGrpcRetryPolicy;
 
-typedef struct ProtobufCGrpcHedgingPolicy {
-	size_t struct_size;
-	unsigned max_attempts;		/* the first included; at most 5 */
-	uint64_t delay_ms;		/* between attempts; 0: all at once */
-	uint32_t non_fatal_codes;	/* bits, as above */
-} ProtobufCGrpcHedgingPolicy;
+	/* hedging: attempts that run at the same time */
+	bool allow_hedging;
+	uint64_t hedging_delay_ms;	/* between their starts; 0: all at once */
+} ProtobufCGrpcRetryPolicyOptions;
+
+ProtobufCGrpcRetryPolicy *
+protobuf_c_grpc_retry_policy_new(const ProtobufCGrpcRetryPolicyOptions *options);
+/* and _try_new(options, error), as for the other constructors */
+ProtobufCGrpcRetryPolicy *
+protobuf_c_grpc_retry_policy_ref(ProtobufCGrpcRetryPolicy *policy);
+void protobuf_c_grpc_retry_policy_unref(ProtobufCGrpcRetryPolicy *policy);
 ```
 
-They are members of the client's caller, next to its timeout; at most one of the
-two may be set. The call copies what it needs, as it does the rest of a caller.
-
-```c
-ProtobufCGrpcClientCaller caller;
-
-protobuf_c_grpc_client_caller_init(&caller, service);
-caller.retry = &retry;
-example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
-```
+Whoever is given a policy takes a reference, so the program can drop its own as
+soon as it has handed it over.
 
 **Retry.** After a failure with a listed code, wait a random share of the
 backoff (which starts at `initial_backoff_ms` and grows by the multiplier up to
 `max_backoff_ms`), then try again.
 
-**Hedging.** Start an attempt every `delay_ms` while none has won. A non-fatal
-failure starts the next at once. Any other failure ends the call and cancels the
-rest. With `delay_ms` 0 all are sent together.
+**Hedging** (`allow_hedging`). Start an attempt every `hedging_delay_ms` while
+none has won. A failure with a listed code starts the next at once; any other
+ends the call and cancels the rest. A hedged request may run on several servers
+even when nothing fails, and cancelling does not undo it.
 
-A hedged request may run on several servers, and cancelling does not undo it.
-Retry and hedging policies are only for methods that are safe to repeat; the
-library cannot tell which those are.
-
-**Pushback.** A server may answer with the trailer `grpc-retry-pushback-ms`: a
-number to wait that long instead, a negative or unreadable one not to try again.
+A policy with retries or hedging is only for methods that are safe to repeat;
+the library cannot tell which those are.
 
 **Throttling.** Each client counts tokens, from a `max_tokens` option: a failed
 attempt takes one, a success gives back `token_ratio`. No retry or hedge is
@@ -107,12 +111,45 @@ the load on a server that is already failing.
 **Deadline.** One for the call, over all its attempts and the waits between
 them. Each attempt sends what is left as `grpc-timeout`.
 
+## Where a policy is given
+
+**To a service handle**, in new options of `get_service()`, as `add_service()`
+has on the server: one policy for all the methods, or one for each method.
+
+```c
+typedef struct ProtobufCGrpcClientServiceOptions {
+	size_t struct_size;
+	/* for every method ... */
+	ProtobufCGrpcRetryPolicy *retry;
+	/* ... or by method, in the order of the service's descriptor;
+	 * NULL entries are not retried.  Set one of the two. */
+	size_t n_method_retries;
+	ProtobufCGrpcRetryPolicy *const *method_retries;
+} ProtobufCGrpcClientServiceOptions;
+
+svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor,
+                                         &options);	/* or NULL */
+```
+
+**To a caller**, which overrides the handle's for the calls made through it:
+
+```c
+ProtobufCGrpcClientCaller caller;
+
+protobuf_c_grpc_client_caller_init(&caller, svc);
+caller.retry = policy;	/* NULL: the handle's */
+example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
+```
+
+To make one call without the handle's policy, a caller is given a policy with
+`max_attempts` 1. There is no default for a whole client.
+
 ## Kind of method
 
 | Method | Retry | Hedging |
 |---|---|---|
 | Unary | yes | yes |
-| Server streaming | yes, until headers | no |
+| Server streaming | yes, until headers | no: `allow_hedging` is ignored |
 | Client or bidirectional streaming | later, up to `buffer_limit` | no |
 
 A server-streaming call has one request, so retrying it is as cheap as a unary
@@ -138,7 +175,6 @@ callbacks. `Call` needs:
 
 1. To send bytes that are already packed, and shared.
 2. To say that no server processed it.
-3. To hand over `grpc-retry-pushback-ms` with its status.
 
 It already tells the layer when headers arrive and whether they are
 trailers-only.
@@ -158,23 +194,36 @@ trailers-only.
   takes one attempt to be one call. Retries delayed by a backoff are to be
   counted from the first attempt.
 * **Server.** It sees `grpc-previous-rpc-attempts` among the request headers,
-  which the library adds from the second attempt on. It needs a function to send
-  pushback, as `set_trailers` refuses names that start with `grpc-`.
+  which the library adds from the second attempt on.
 * **Load balancing.** Each attempt is picked anew. `round_robin` spreads hedges
   over servers; `pick_first` sends them all to one.
 * **Sync clients** get the same through their callers.
+
+## Before this
+
+The load balancer should first get better at servers that are struggling:
+today it picks among the connections that are ready, however they are doing.
+Retries and hedges add load, and should not add it to a server that is in
+trouble.
 
 ## Stages
 
 Sizes are rough, tests included.
 
-1. Transparent retry: a few hundred lines.
-2. Retry for unary and server-streaming methods, with pushback and throttling,
-   the events and the server function: 1,000 to 1,500 lines. The bulk.
-3. Hedging for unary methods: a few hundred more.
-4. Retry of request streams: not proposed for now.
+1. The policy object, the options of `get_service()`, the layer, and
+   `transparent_only`: 600 to 900 lines.
+2. Retry for unary and server-streaming methods, with throttling and the
+   events: 700 to 1,000 lines.
+3. `allow_hedging`: a few hundred more.
+4. Later: server pushback, and retry of request streams.
 
 Each can ship alone.
+
+**Pushback**, when it comes: a server answers with the trailer
+`grpc-retry-pushback-ms`, a number to wait that long instead of the backoff, a
+negative or unreadable one not to try again. A server needs a function to send
+it, as `set_trailers` refuses names that start with `grpc-`, and the client's
+attempt has to hand it to the layer.
 
 ## Not proposed
 
@@ -186,10 +235,7 @@ Each can ship alone.
 
 ## Open questions
 
-1. Transparent retry on by default?
-2. Policies on the caller only, or also a default for a whole client or method?
-   A caller covers per-call and per-method use, but code that calls through a
-   plain service handle would get no retries.
-3. Is 256 KiB the right buffer limit, and should there be a limit for the whole
-   client too?
-4. Server pushback now, or with a later stage?
+1. Should hedging be part of the retry policy? As one object there is one thing
+   to share and to set per method. The cost: a policy shared by many methods
+   turns hedging on for all of them, and some members mean nothing in one mode
+   or the other.
