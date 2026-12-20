@@ -22,6 +22,36 @@
  *
  * Without any compressor, the library sends no `grpc-accept-encoding`, and
  * answers a compressed message with UNIMPLEMENTED, as before.
+ *
+ * To enable zstd, and gzip for peers that do not have it, give both ends the
+ * list (link protobuf-c-grpc-zstd and protobuf-c-grpc-zlib):
+ *
+ * @code{.c}
+ * #include <protobuf-c-grpc/protobuf-c-grpc-zlib.h>
+ * #include <protobuf-c-grpc/protobuf-c-grpc-zstd.h>
+ *
+ * // shared by any number of servers and clients, and never freed
+ * ProtobufCGrpcCompressor *compressors[] = {
+ *     &protobuf_c_grpc_zstd,        // preferred
+ *     &protobuf_c_grpc_zlib_gzip,
+ * };
+ *
+ * ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+ * so.n_compressors = 2;
+ * so.compressors = compressors;
+ * ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(&so);
+ *
+ * ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+ * co.host = "127.0.0.1";
+ * co.port = 50051;
+ * co.n_compressors = 2;
+ * co.compressors = compressors;
+ * ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&co);
+ * @endcode
+ *
+ * Nothing else is needed. Messages of under 64 bytes are sent as they are (see
+ * `compression_min_size`), and so are a client's requests until the server has
+ * said what it accepts.
  */
 #ifndef PROTOBUF_C_GRPC_COMPRESS_H_
 #define PROTOBUF_C_GRPC_COMPRESS_H_
