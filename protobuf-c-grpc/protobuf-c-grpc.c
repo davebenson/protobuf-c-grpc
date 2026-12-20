@@ -2429,7 +2429,8 @@ server_invoke(Call *c, const ProtobufCMessage *input)
 	c->meta->in_handler = true;
 	pthread_mutex_unlock(&c->meta->mu);
 	{
-		/* a handler may run inside another (one that runs the loop) */
+		/* a handler may run inside another: one that gives another
+		 * connection its input, say (protobuf-c-grpc-conn.h) */
 		ServerCall *outer = current_call;
 
 		current_call = c->meta;

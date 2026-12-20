@@ -97,6 +97,7 @@ struct PollLoop {
 	size_t n_objects;	/* everything not yet freed, for loop_close */
 	bool stopped;
 	bool in_hooks;
+	bool running;		/* an iteration is under way */
 	uint64_t pass;
 	struct pollfd *pfds;	/* scratch for one iteration */
 	size_t cap;
@@ -980,7 +981,7 @@ dispatch(PollLoop *loop, size_t n)
 }
 
 static int
-loop_run_once(PollLoop *loop,
+loop_iterate(PollLoop *loop,
 				    int timeout_ms)
 {
 	size_t n = 0;
@@ -1045,6 +1046,30 @@ loop_run_once(PollLoop *loop,
 	}
 	posted_collect(loop);
 	return loop_alive(loop);
+}
+
+/* A callback that runs its own loop would pull the ground from under the
+ * iteration that called it: its arrays, and what it is about to dispatch. */
+static void
+check_not_running(const PollLoop *loop)
+{
+	if (loop->running) {
+		fprintf(stderr, "protobuf-c-grpc: poll: the loop was run again from "
+			"inside itself\n");
+		abort();
+	}
+}
+
+static int
+loop_run_once(PollLoop *loop, int timeout_ms)
+{
+	int alive;
+
+	check_not_running(loop);
+	loop->running = true;
+	alive = loop_iterate(loop, timeout_ms);
+	loop->running = false;
+	return alive;
 }
 
 static PollLoop *
@@ -1231,6 +1256,7 @@ protobuf_c_grpc_poll_run(ProtobufCGrpcIoSystem *io)
 {
 	PollLoop *loop = ((PollIo *) io)->loop;
 
+	check_not_running(loop);
 	while (!loop->stopped && loop_run_once(loop, -1))
 		;
 	loop->stopped = false;
@@ -1253,7 +1279,7 @@ protobuf_c_grpc_poll_close(ProtobufCGrpcIoSystem *io)
 {
 	PollIo *p = (PollIo *) io;
 
-	if (!p->floating && p->refs > 0)
+	if (p->loop->running || (!p->floating && p->refs > 0))
 		return -1;
 	protobuf_c_grpc_thread_pool_free(p->pool);	/* it posts to the loop */
 	p->pool = NULL;

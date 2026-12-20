@@ -58,6 +58,9 @@ ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_poll(
  * Run the loop until nothing is left to wait for (no active connection,
  * listener or timer) or protobuf_c_grpc_poll_stop() is called. `io`, here and
  * below, is one made by protobuf_c_grpc_io_system_new_poll().
+ *
+ * Neither this nor protobuf_c_grpc_poll_run_once() may be called from a callback
+ * of the same loop (a handler, a timer, a hook): that aborts the program.
  */
 void protobuf_c_grpc_poll_run(ProtobufCGrpcIoSystem *io);
 

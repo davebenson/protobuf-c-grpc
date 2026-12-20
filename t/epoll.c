@@ -4,6 +4,8 @@
  * cancelling reports nothing).
  */
 #include "t/test-assert.h"
+#include <signal.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -186,6 +188,56 @@ test_connect(void)
 	puts("epoll: connect ok");
 }
 
+/* Running the loop from inside itself aborts, with a message; closing it from
+ * there is refused. */
+static void
+run_again(void *arg)
+{
+	test_assert(protobuf_c_grpc_epoll_close(io) == -1);
+	if (arg != NULL)
+		protobuf_c_grpc_epoll_run(io);
+	else
+		protobuf_c_grpc_epoll_run_once(io, 0);
+}
+
+static void
+test_reentry(void)
+{
+	int which;
+
+	for (which = 0; which < 2; which++) {
+		char text[200] = "";
+		int fd[2], status;
+		ssize_t n;
+		pid_t pid;
+
+		test_assert(pipe(fd) == 0);
+		fflush(NULL);
+		pid = fork();
+		test_assert(pid >= 0);
+		if (pid == 0) {
+			ProtobufCGrpcIoSystem *mine;
+			void *t;
+
+			dup2(fd[1], 2);
+			mine = protobuf_c_grpc_io_system_new_epoll(NULL);
+			io = mine;
+			t = io->timer_new(io, run_again,
+					  which != 0 ? (void *) 1L : NULL);
+			io->timer_start(io, t, 0);
+			protobuf_c_grpc_epoll_run(io);
+			_exit(0);	/* not reached */
+		}
+		close(fd[1]);
+		n = read(fd[0], text, sizeof text - 1);
+		close(fd[0]);
+		test_assert(waitpid(pid, &status, 0) == pid);
+		test_assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+		test_assert(n > 0 && strstr(text, "run again from inside itself") != NULL);
+	}
+	puts("epoll: no running from inside ok");
+}
+
 int
 main(void)
 {
@@ -207,6 +259,7 @@ main(void)
 	test_hooks_and_run_once();
 	test_stop_and_close();
 	test_connect();
+	test_reentry();
 
 	/* reference counting: it cannot be closed while our ref is held */
 	test_assert(protobuf_c_grpc_epoll_close(io) == -1);

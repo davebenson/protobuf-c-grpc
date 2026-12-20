@@ -35,6 +35,9 @@ ProtobufCGrpcIoSystem *protobuf_c_grpc_main_get_io(void);
  * Run the default I/O system's loop, until there is nothing left to wait for or
  * protobuf_c_grpc_main_stop() is called. Returns 0, or -1 if there is no loop to
  * run.
+ *
+ * Not to be called from a callback of the loop: with the library's loops that
+ * aborts the program.
  */
 int protobuf_c_grpc_main_run(void);
 

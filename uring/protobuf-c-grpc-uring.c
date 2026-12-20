@@ -102,6 +102,7 @@ struct UringLoop {
 	size_t n_ops;		/* operations in flight, but the eventfd's */
 	bool stopped;
 	bool in_hooks;
+	bool running;		/* an iteration is under way */
 	bool closing;
 	uint64_t pass;
 };
@@ -1165,7 +1166,7 @@ reap(Loop *loop)
 }
 
 static int
-loop_run_once(UringLoop *loop,
+loop_iterate(UringLoop *loop,
 				     int timeout_ms)
 {
 	int64_t wait, tn;
@@ -1207,6 +1208,30 @@ loop_run_once(UringLoop *loop,
 	reap(loop);
 	posted_collect(loop);
 	return loop_alive(loop);
+}
+
+/* A callback that runs its own loop would pull the ground from under the
+ * iteration that called it: its arrays, and what it is about to dispatch. */
+static void
+check_not_running(const UringLoop *loop)
+{
+	if (loop->running) {
+		fprintf(stderr, "protobuf-c-grpc: uring: the loop was run again from "
+			"inside itself\n");
+		abort();
+	}
+}
+
+static int
+loop_run_once(UringLoop *loop, int timeout_ms)
+{
+	int alive;
+
+	check_not_running(loop);
+	loop->running = true;
+	alive = loop_iterate(loop, timeout_ms);
+	loop->running = false;
+	return alive;
 }
 
 static UringLoop *
@@ -1422,6 +1447,7 @@ protobuf_c_grpc_uring_run(ProtobufCGrpcIoSystem *io)
 {
 	UringLoop *loop = ((UringIo *) io)->loop;
 
+	check_not_running(loop);
 	while (!loop->stopped && loop_run_once(loop, -1))
 		;
 	loop->stopped = false;
@@ -1444,7 +1470,7 @@ protobuf_c_grpc_uring_close(ProtobufCGrpcIoSystem *io)
 {
 	UringIo *p = (UringIo *) io;
 
-	if (!p->floating && p->refs > 0)
+	if (p->loop->running || (!p->floating && p->refs > 0))
 		return -1;
 	protobuf_c_grpc_thread_pool_free(p->pool);	/* it posts to the loop */
 	p->pool = NULL;

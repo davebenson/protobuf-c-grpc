@@ -102,6 +102,7 @@ struct EpollLoop {
 	size_t n_objects;	/* everything not yet freed, for loop_close */
 	bool stopped;
 	bool in_hooks;
+	bool running;		/* an iteration is under way */
 	uint64_t pass;
 };
 
@@ -1027,7 +1028,7 @@ dispatch(Entry *e, uint32_t events)
 }
 
 static int
-loop_run_once(EpollLoop *loop,
+loop_iterate(EpollLoop *loop,
 				    int timeout_ms)
 {
 	struct epoll_event events[MAX_EVENTS];
@@ -1060,6 +1061,30 @@ loop_run_once(EpollLoop *loop,
 	}
 	posted_collect(loop);
 	return loop_alive(loop);
+}
+
+/* A callback that runs its own loop would pull the ground from under the
+ * iteration that called it: its arrays, and what it is about to dispatch. */
+static void
+check_not_running(const EpollLoop *loop)
+{
+	if (loop->running) {
+		fprintf(stderr, "protobuf-c-grpc: epoll: the loop was run again from "
+			"inside itself\n");
+		abort();
+	}
+}
+
+static int
+loop_run_once(EpollLoop *loop, int timeout_ms)
+{
+	int alive;
+
+	check_not_running(loop);
+	loop->running = true;
+	alive = loop_iterate(loop, timeout_ms);
+	loop->running = false;
+	return alive;
 }
 
 static EpollLoop *
@@ -1245,6 +1270,7 @@ protobuf_c_grpc_epoll_run(ProtobufCGrpcIoSystem *io)
 {
 	EpollLoop *loop = ((EpollIo *) io)->loop;
 
+	check_not_running(loop);
 	while (!loop->stopped && loop_run_once(loop, -1))
 		;
 	loop->stopped = false;
@@ -1267,7 +1293,7 @@ protobuf_c_grpc_epoll_close(ProtobufCGrpcIoSystem *io)
 {
 	EpollIo *p = (EpollIo *) io;
 
-	if (!p->floating && p->refs > 0)
+	if (p->loop->running || (!p->floating && p->refs > 0))
 		return -1;
 	protobuf_c_grpc_thread_pool_free(p->pool);	/* it posts to the loop */
 	p->pool = NULL;
