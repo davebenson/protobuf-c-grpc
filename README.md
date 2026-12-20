@@ -60,8 +60,83 @@ int main(int argc, char **argv)
 }
 ```
 
-That is [examples/minimal/server.c](examples/minimal/server.c); [beside it](examples/minimal/README.md) are a synchronous and an
-asynchronous client.
+## A client
+
+A client can wait for its answer:
+
+```c
+#include <stdio.h>
+
+#include "protobuf-c-grpc/protobuf-c-grpc-synchronous.h"
+#include "echo.svc.pb-c.h"
+
+int main(void)
+{
+	ProtobufCGrpcSyncClientOptions co = PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcSyncClient *client;
+	ProtobufCSyncSvc *service;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	Demo__Note note = DEMO__NOTE__INIT;
+	Demo__Note *reply;
+
+	co.host = "127.0.0.1";
+	co.port = 50051;
+	client = protobuf_c_grpc_sync_client_new(&co);
+	service = protobuf_c_grpc_sync_client_get_service_or_die(client, &demo__echo__svc_descriptor);
+
+	note.text = "hello";
+	reply = demo__echo__sync_svc__say(service, &note, &error);
+	if (reply == NULL) {
+		fprintf(stderr, "error: %s\n", error.message);
+		return 1;
+	}
+	puts(reply->text);
+	demo__echo__sync_svc__say__free_response(service, reply);
+	return 0;
+}
+```
+
+or be called back from the event loop, here once a second:
+
+```c
+#include <stdio.h>
+
+#include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-main.h"
+#include "echo.svc.pb-c.h"
+
+static void
+on_reply(const Demo__Note *reply, const ProtobufCError *error, void *data)
+{
+	puts(error == NULL ? reply->text : error->message);
+}
+
+static void
+send_note(void *service)
+{
+	Demo__Note note = DEMO__NOTE__INIT;
+
+	note.text = "hello";
+	demo__echo__async_svc__say(service, &note, on_reply, NULL);
+}
+
+int main(void)
+{
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcClient *client;
+
+	co.host = "127.0.0.1";
+	co.port = 50051;
+	client = protobuf_c_grpc_client_new(&co);
+
+	protobuf_c_grpc_main_add_periodic(1000, send_note,
+		protobuf_c_grpc_client_get_service_or_die(client, &demo__echo__svc_descriptor));
+	protobuf_c_grpc_main_run();
+	return 0;
+}
+```
+
+The three programs are in [examples/minimal/](examples/minimal/README.md), with their error handling and cleanup.
 
 ## Building
 
