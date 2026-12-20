@@ -427,11 +427,11 @@ usage(void)
 static void
 run(const char *cmd, int argc, char **argv)
 {
-	ProtobufCAsyncSvc *kv = protobuf_c_grpc_client_get_service_or_die(
+	ProtobufCAsyncSvc *kv = protobuf_c_grpc_client_get_service(
 		client, &etcdserverpb__kv__svc_descriptor);
-	ProtobufCAsyncSvc *watch = protobuf_c_grpc_client_get_service_or_die(
+	ProtobufCAsyncSvc *watch = protobuf_c_grpc_client_get_service(
 		client, &etcdserverpb__watch__svc_descriptor);
-	ProtobufCAsyncSvc *lease = protobuf_c_grpc_client_get_service_or_die(
+	ProtobufCAsyncSvc *lease = protobuf_c_grpc_client_get_service(
 		client, &etcdserverpb__lease__svc_descriptor);
 	ProtobufCAsyncSvc *auth = auth_svc;
 
@@ -639,7 +639,7 @@ main(int argc, char **argv)
 		o.credentials = &login->base;
 	}
 	client = protobuf_c_grpc_client_new(&o);
-	auth_svc = protobuf_c_grpc_client_get_service_or_die(
+	auth_svc = protobuf_c_grpc_client_get_service(
 		client, &etcdserverpb__auth__svc_descriptor);
 	if (login != NULL)
 		login->auth = auth_svc;

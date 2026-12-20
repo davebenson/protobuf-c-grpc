@@ -452,7 +452,7 @@ main(void)
 	co.io = test_loop_new_io(loop);
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service_or_die(client, &validatetest__checker__checker__svc_descriptor);
+	svc = protobuf_c_grpc_client_get_service(client, &validatetest__checker__checker__svc_descriptor);
 
 	/* server B, whose responses are checked, and the two clients that check their own messages */
 	so.validator_factory = fb;
@@ -468,12 +468,12 @@ main(void)
 	co.io = test_loop_new_io(loop);
 	client_xa = protobuf_c_grpc_client_new(&co);			/* to A */
 	test_assert(client_xa != NULL);
-	svc_xa = protobuf_c_grpc_client_get_service_or_die(client_xa, &validatetest__checker__checker__svc_descriptor);
+	svc_xa = protobuf_c_grpc_client_get_service(client_xa, &validatetest__checker__checker__svc_descriptor);
 	co.port = port_b;
 	co.io = test_loop_new_io(loop);
 	client_xb = protobuf_c_grpc_client_new(&co);			/* to B */
 	test_assert(client_xb != NULL);
-	svc_xb = protobuf_c_grpc_client_get_service_or_die(client_xb, &validatetest__checker__checker__svc_descriptor);
+	svc_xb = protobuf_c_grpc_client_get_service(client_xb, &validatetest__checker__checker__svc_descriptor);
 	test_assert(svc_xa != NULL && svc_xb != NULL);
 	tio = test_loop_new_io(loop);
 	tio->ref(tio);

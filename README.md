@@ -49,10 +49,9 @@ static Demo__Echo__AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
 
 int main(int argc, char **argv)
 {
-	ProtobufCGrpcServer *server;
 	unsigned port = argc > 1 ? atoi(argv[1]) : 50051;
+	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 
-	server = protobuf_c_grpc_server_new(NULL);
 	protobuf_c_grpc_server_add_service(server, &echo.base, NULL);
 	protobuf_c_grpc_server_listen(server, "127.0.0.1", port);
 	protobuf_c_grpc_main_run();
@@ -73,19 +72,18 @@ A client can wait for its answer:
 int main(void)
 {
 	ProtobufCGrpcSyncClientOptions co = PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcSyncClient *client;
-	ProtobufCSyncSvc *service;
-	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
-	Demo__Note note = DEMO__NOTE__INIT;
-	Demo__Note *reply;
 
 	co.host = "127.0.0.1";
 	co.port = 50051;
-	client = protobuf_c_grpc_sync_client_new(&co);
-	service = protobuf_c_grpc_sync_client_get_service_or_die(client, &demo__echo__svc_descriptor);
+	ProtobufCGrpcSyncClient *client = protobuf_c_grpc_sync_client_new(&co);
+	ProtobufCSyncSvc *service =
+		protobuf_c_grpc_sync_client_get_service(client, &demo__echo__svc_descriptor);
 
+	Demo__Note note = DEMO__NOTE__INIT;
 	note.text = "hello";
-	reply = demo__echo__sync_svc__say(service, &note, &error);
+
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	Demo__Note *reply = demo__echo__sync_svc__say(service, &note, &error);
 	if (reply == NULL) {
 		fprintf(stderr, "error: %s\n", error.message);
 		return 1;
@@ -123,14 +121,13 @@ send_note(void *service)
 int main(void)
 {
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcClient *client;
-
 	co.host = "127.0.0.1";
 	co.port = 50051;
-	client = protobuf_c_grpc_client_new(&co);
 
-	protobuf_c_grpc_main_add_periodic(1000, send_note,
-		protobuf_c_grpc_client_get_service_or_die(client, &demo__echo__svc_descriptor));
+	ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&co);
+	ProtobufCAsyncSvc *service =
+		protobuf_c_grpc_client_get_service(client, &demo__echo__svc_descriptor);
+	protobuf_c_grpc_main_add_periodic(1000, send_note, service);
 	protobuf_c_grpc_main_run();
 	return 0;
 }

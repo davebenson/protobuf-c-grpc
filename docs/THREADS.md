@@ -7,7 +7,7 @@ the event loop. A client can opt out of that for its calls. With
 
     o.thread_safe = true;
     client = protobuf_c_grpc_client_new(&o);       /* on the loop's thread */
-    svc = protobuf_c_grpc_client_get_service_or_die(client, &example__greeter__svc_descriptor);
+    svc = protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor);
     ...
     /* from any thread */
     example__greeter__async_svc__say_hello(svc, &req, on_reply, data);
@@ -49,7 +49,7 @@ the method and ending `__sync`:
     o.host = "example.com";
     o.port = 50051;
     ProtobufCGrpcSyncClient *client = protobuf_c_grpc_sync_client_new(&o);
-    ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_get_service_or_die(
+    ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_get_service(
         client, &example__greeter__svc_descriptor);
 
     ProtobufCError error;

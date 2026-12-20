@@ -502,7 +502,7 @@ protobuf_c_grpc__client_acquire_conn(ProtobufCGrpcClient *c)
 }
 
 ProtobufCAsyncSvc *
-protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
+protobuf_c_grpc_client_try_get_service(ProtobufCGrpcClient *c,
 				    const ProtobufCSvcDescriptor *descriptor,
 				ProtobufCError *error)
 {
@@ -551,15 +551,15 @@ protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *c,
 }
 
 ProtobufCAsyncSvc *
-protobuf_c_grpc_client_get_service_or_die(ProtobufCGrpcClient *client,
+protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *client,
 				    const ProtobufCSvcDescriptor *descriptor)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCAsyncSvc *service =
-		protobuf_c_grpc_client_get_service(client, descriptor, &error);
+		protobuf_c_grpc_client_try_get_service(client, descriptor, &error);
 
 	if (service == NULL)
-		protobuf_c_grpc__fatal("client_get_service_or_die", &error);
+		protobuf_c_grpc__fatal("client_get_service", &error);
 	return service;
 }
 

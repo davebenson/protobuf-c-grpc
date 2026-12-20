@@ -42,7 +42,7 @@ struct ProtobufCRegistry;
  *   o.io = protobuf_c_grpc_io_system_new_uv(&uv_options);
  *   o.secure_transport = protobuf_c_grpc_secure_transport_system_new_openssl(&ssl_options);
  *   ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&o);
- *   ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service_or_die(client, &desc);
+ *   ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(client, &desc);
  */
 typedef struct ProtobufCGrpcClientOptions {
 	/** sizeof(ProtobufCGrpcClientOptions). */
@@ -218,17 +218,16 @@ ProtobufCGrpcClient *protobuf_c_grpc_client_try_new(
  * stop writing: see protobuf_c_grpc_server_add_service(), whose rules for a
  * stream of responses apply to it too.
  *
- * Returns NULL, with the reason in `error` (which holds nothing before, and
- * may be NULL), if it cannot give a handle.
+ * Stops the program if it cannot give a handle.
  */
 ProtobufCAsyncSvc *protobuf_c_grpc_client_get_service(
 	ProtobufCGrpcClient *client,
-	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
-/** protobuf_c_grpc_client_get_service(), but it stops the program, with a
- *  message, if it cannot give a handle: for setting a program up. */
-ProtobufCAsyncSvc *protobuf_c_grpc_client_get_service_or_die(
-	ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *descriptor);
+/** protobuf_c_grpc_client_get_service(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCAsyncSvc *protobuf_c_grpc_client_try_get_service(
+	ProtobufCGrpcClient *client,
+	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
 
 /**
  * Set the timeout for calls made through this client service handle from now

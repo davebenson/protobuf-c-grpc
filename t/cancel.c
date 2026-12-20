@@ -491,7 +491,7 @@ new_client(unsigned port, ProtobufCGrpcIoSystem *io,
 	co.allow_insecure_credentials = true;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	*service = protobuf_c_grpc_client_get_service_or_die(c,
+	*service = protobuf_c_grpc_client_get_service(c,
 					&example__greeter__svc_descriptor);
 	test_assert(*service != NULL);
 	return c;
@@ -540,7 +540,7 @@ main(void)
 		sco.port = port;
 		sclient = protobuf_c_grpc_sync_client_new(&sco);
 		test_assert(sclient != NULL);
-		ssvc = protobuf_c_grpc_sync_client_get_service_or_die(sclient,
+		ssvc = protobuf_c_grpc_sync_client_get_service(sclient,
 					&example__greeter__svc_descriptor);
 		test_assert(ssvc != NULL);
 	}

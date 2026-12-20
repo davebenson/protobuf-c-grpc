@@ -347,7 +347,7 @@ worker(void *unused)
 	}
 
 	/* the same handle comes back for a service */
-	test_assert(protobuf_c_grpc_sync_client_get_service_or_die(sclient,
+	test_assert(protobuf_c_grpc_sync_client_get_service(sclient,
 			&example__greeter__svc_descriptor) == ssvc);
 
 	atomic_store(&worker_done, 1);
@@ -436,7 +436,7 @@ new_client(unsigned port, ProtobufCAsyncSvc **service)
 	co.initial_backoff_ms = 60000;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	*service = protobuf_c_grpc_client_get_service_or_die(c,
+	*service = protobuf_c_grpc_client_get_service(c,
 					&example__greeter__svc_descriptor);
 	test_assert(*service != NULL);
 	return c;
@@ -474,7 +474,7 @@ main(void)
 		sco.on_call_done = call_done;
 		sclient = protobuf_c_grpc_sync_client_new(&sco);
 		test_assert(sclient != NULL);
-		ssvc = protobuf_c_grpc_sync_client_get_service_or_die(sclient,
+		ssvc = protobuf_c_grpc_sync_client_get_service(sclient,
 					&example__greeter__svc_descriptor);
 		test_assert(ssvc != NULL);
 		sco.on_call_done = NULL;
@@ -482,7 +482,7 @@ main(void)
 		sco.initial_backoff_ms = 60000;
 		dead_sclient = protobuf_c_grpc_sync_client_new(&sco);
 		test_assert(dead_sclient != NULL);
-		dead_ssvc = protobuf_c_grpc_sync_client_get_service_or_die(
+		dead_ssvc = protobuf_c_grpc_sync_client_get_service(
 			dead_sclient, &example__greeter__svc_descriptor);
 		test_assert(dead_ssvc != NULL);
 	}

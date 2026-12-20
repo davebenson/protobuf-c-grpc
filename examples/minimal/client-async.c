@@ -28,14 +28,13 @@ send_note(void *service)
 int main(int argc, char **argv)
 {
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcClient *client;
-
 	co.host = "127.0.0.1";
 	co.port = argc > 1 ? atoi(argv[1]) : 50051;
-	client = protobuf_c_grpc_client_new(&co);
 
-	protobuf_c_grpc_main_add_periodic(1000, send_note,
-		protobuf_c_grpc_client_get_service_or_die(client, &demo__echo__svc_descriptor));
+	ProtobufCGrpcClient *client = protobuf_c_grpc_client_new(&co);
+	ProtobufCAsyncSvc *service =
+		protobuf_c_grpc_client_get_service(client, &demo__echo__svc_descriptor);
+	protobuf_c_grpc_main_add_periodic(1000, send_note, service);
 	protobuf_c_grpc_main_run();
 	return 0;
 }

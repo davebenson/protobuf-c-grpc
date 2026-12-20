@@ -127,7 +127,7 @@ static void
 call(int i, size_t name_len)
 {
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
-	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service_or_die(
+	ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_get_service(
 		clients[i], &example__greeter__svc_descriptor);
 	char *name = malloc(name_len + 1);
 

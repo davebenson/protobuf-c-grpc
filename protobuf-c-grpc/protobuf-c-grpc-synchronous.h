@@ -41,7 +41,7 @@ typedef struct ProtobufCGrpcSyncClient ProtobufCGrpcSyncClient;
  *   o.host = "example.com";
  *   o.port = 50051;
  *   ProtobufCGrpcSyncClient *client = protobuf_c_grpc_sync_client_new(&o);
- *   ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_get_service_or_die(client, &desc);
+ *   ProtobufCSyncSvc *svc = protobuf_c_grpc_sync_client_get_service(client, &desc);
  */
 typedef struct ProtobufCGrpcSyncClientOptions {
 	/** sizeof(ProtobufCGrpcSyncClientOptions). */
@@ -139,17 +139,16 @@ ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_try_new(
  *    and once you have it, call ready() before asking for more. Closing the
  *    stream of responses closes `requests`, if that has not happened already.
  *
- * Returns NULL, with the reason in `error` (which holds nothing before, and
- * may be NULL), if it cannot give a handle.
+ * Stops the program if it cannot give a handle.
  */
 ProtobufCSyncSvc *protobuf_c_grpc_sync_client_get_service(
 	ProtobufCGrpcSyncClient *client,
-	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
-/** protobuf_c_grpc_sync_client_get_service(), but it stops the program, with a
- *  message, if it cannot give a handle: for setting a program up. */
-ProtobufCSyncSvc *protobuf_c_grpc_sync_client_get_service_or_die(
-	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor);
+/** protobuf_c_grpc_sync_client_get_service(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCSyncSvc *protobuf_c_grpc_sync_client_try_get_service(
+	ProtobufCGrpcSyncClient *client,
+	const ProtobufCSvcDescriptor *descriptor, ProtobufCError *error);
 
 /** Free the client, closing its connection, and its handles. No other thread
  *  may be in a call of this client, or start one, from the moment this is

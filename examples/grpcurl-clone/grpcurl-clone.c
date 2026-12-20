@@ -780,7 +780,7 @@ call_async(Call *c)
 	if (!o->plaintext)
 		co.secure_transport = make_tls(o);
 	a.client = protobuf_c_grpc_client_new(&co);
-	svc = protobuf_c_grpc_client_get_service_or_die(a.client, c->service);
+	svc = protobuf_c_grpc_client_get_service(a.client, c->service);
 	if (o->max_time > 0)
 		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
 	/* the headers go with the call (as grpcurl does, in the clear too) */
@@ -900,7 +900,7 @@ call_sync(Call *c)
 	if (!o->plaintext)
 		so.secure_transport = make_tls(o);
 	client = protobuf_c_grpc_sync_client_new(&so);
-	svc = protobuf_c_grpc_sync_client_get_service_or_die(client, c->service);
+	svc = protobuf_c_grpc_sync_client_get_service(client, c->service);
 	if (protobuf_c_grpc_sync_caller_init(&caller, svc) != 0)
 		die(1, "cannot make a caller");
 	caller.request_headers = (const ProtobufCGrpcHeader *) c->headers;

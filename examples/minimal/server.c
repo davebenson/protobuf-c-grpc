@@ -21,10 +21,9 @@ static Demo__Echo__AsyncSvc echo = { DEMO__ECHO__ASYNC_SVC_BASE_INIT, say };
 
 int main(int argc, char **argv)
 {
-	ProtobufCGrpcServer *server;
 	unsigned port = argc > 1 ? atoi(argv[1]) : 50051;
+	ProtobufCGrpcServer *server = protobuf_c_grpc_server_new(NULL);
 
-	server = protobuf_c_grpc_server_new(NULL);
 	protobuf_c_grpc_server_add_service(server, &echo.base, NULL);
 	protobuf_c_grpc_server_listen(server, "127.0.0.1", port);
 	protobuf_c_grpc_main_run();

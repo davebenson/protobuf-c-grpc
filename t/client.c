@@ -298,7 +298,7 @@ test_free_while_connecting(void)
 	co.on_call_done = free_test_call_done;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	s = protobuf_c_grpc_client_get_service_or_die(c, &example__greeter__svc_descriptor);
+	s = protobuf_c_grpc_client_get_service(c, &example__greeter__svc_descriptor);
 	req.name = "x";
 	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);	/* starts connecting */
 	protobuf_c_grpc_client_free(c);	/* ... which is cancelled */
@@ -383,7 +383,7 @@ test_connect_timeout(void)
 	co.n_observers = 1;
 	c = protobuf_c_grpc_client_new(&co);
 	test_assert(c != NULL);
-	s = protobuf_c_grpc_client_get_service_or_die(c, &example__greeter__svc_descriptor);
+	s = protobuf_c_grpc_client_get_service(c, &example__greeter__svc_descriptor);
 	req.name = "x";
 	example__greeter__async_svc__say_hello(s, &req, on_reply, NULL);
 	test_loop_run(l);		/* the timeout, and then the backoff */
@@ -549,14 +549,14 @@ test_unix_socket(void)
 	tag1[1] = (void *) (intptr_t) 1;
 	req.name = "unix";
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service_or_die(u.good, &example__greeter__svc_descriptor),
+		protobuf_c_grpc_client_get_service(u.good, &example__greeter__svc_descriptor),
 		&req, unix_reply, tag0);
 	req.name = "again";
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service_or_die(u.good, &example__greeter__svc_descriptor),
+		protobuf_c_grpc_client_get_service(u.good, &example__greeter__svc_descriptor),
 		&req, unix_reply, tag1);
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service_or_die(u.missing, &example__greeter__svc_descriptor),
+		protobuf_c_grpc_client_get_service(u.missing, &example__greeter__svc_descriptor),
 		&req, unix_reply, tag1);
 	test_loop_run(u.loop);
 
@@ -592,7 +592,7 @@ main(void)
 	co.user_agent = "clienttest/7";
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
-	svc = protobuf_c_grpc_client_get_service_or_die(client,
+	svc = protobuf_c_grpc_client_get_service(client,
 						  &example__greeter__svc_descriptor);
 	test_assert(svc != NULL);
 

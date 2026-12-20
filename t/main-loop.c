@@ -65,7 +65,7 @@ main(void)
 
 	req.name = "main";
 	example__greeter__async_svc__say_hello(
-		protobuf_c_grpc_client_get_service_or_die(client, &example__greeter__svc_descriptor),
+		protobuf_c_grpc_client_get_service(client, &example__greeter__svc_descriptor),
 		&req, on_reply, NULL);
 	check(protobuf_c_grpc_main_run() == 0);
 	check(replies == 1);
