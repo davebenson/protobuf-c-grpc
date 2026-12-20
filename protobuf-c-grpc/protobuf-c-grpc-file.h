@@ -58,7 +58,7 @@ ProtobufCPullStream *protobuf_c_grpc_file_reader(
 	const ProtobufCGrpcFileOptions *options);
 
 /** How writing a file came out: `error` is NULL if the file is in place. */
-typedef void (*ProtobufCGrpcFileDoneFn)(const ProtobufCError *error,
+typedef void (*ProtobufCGrpcFileDoneFunc)(const ProtobufCError *error,
 					 void *data);
 
 /**
@@ -81,7 +81,7 @@ typedef void (*ProtobufCGrpcFileDoneFn)(const ProtobufCError *error,
  */
 int protobuf_c_grpc_file_writer(ProtobufCPushStream *stream, const char *path,
 				 const ProtobufCGrpcFileOptions *options,
-				 ProtobufCGrpcFileDoneFn done, void *data);
+				 ProtobufCGrpcFileDoneFunc done, void *data);
 
 #ifdef __cplusplus
 }

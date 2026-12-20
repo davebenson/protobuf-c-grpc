@@ -74,7 +74,7 @@ typedef struct ProtobufCRegistryReflectionResult {
 	const ProtobufCSvcDescriptor *const *services;
 } ProtobufCRegistryReflectionResult;
 
-typedef void (*ProtobufCRegistryReflectionFn)(
+typedef void (*ProtobufCRegistryReflectionFunc)(
 	const ProtobufCRegistryReflectionResult *result, void *data);
 
 /**
@@ -90,7 +90,7 @@ void
 protobuf_c_registry_reflection_fetch(ProtobufCRegistry *registry,
 				     ProtobufCGrpcClient *client,
 				     uint64_t timeout_ms,
-				     ProtobufCRegistryReflectionFn done,
+				     ProtobufCRegistryReflectionFunc done,
 				     void *data);
 
 PROTOBUF_C__END_DECLS

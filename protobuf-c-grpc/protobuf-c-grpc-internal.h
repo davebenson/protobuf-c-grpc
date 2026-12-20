@@ -185,7 +185,7 @@ struct ProtobufCGrpcObservers {
 	unsigned char kind_n[PROTOBUF_C_GRPC_EVENT_N_KINDS];
 	unsigned char kind_idx[PROTOBUF_C_GRPC_EVENT_N_KINDS][MAX_OBSERVERS];
 	uint64_t next_conn_id;
-	ProtobufCGrpcGetTracerFn get_tracer;	/* whether to trace a call */
+	ProtobufCGrpcGetTracerFunc get_tracer;	/* whether to trace a call */
 	void (*release_tracer)(void *, ProtobufCGrpcObserver *);
 	void *tracer_data;
 	ProtobufCGrpcObserver *stats;	/* the first observer that has get_stats, which answers it; or NULL */
@@ -385,13 +385,13 @@ typedef struct {
 	ProtobufCAsyncSvc *handle;	/* the client service handle */
 	ProtobufCGrpcClient *client;	/* NULL: a handle of a connection */
 	uint64_t timeout_ms;
-	ProtobufCGrpcBeginCallFn begin_call;
+	ProtobufCGrpcBeginCallFunc begin_call;
 	void *begin_data;
-	ProtobufCGrpcStatusFn status_fn;
+	ProtobufCGrpcStatusFunc status_func;
 	void *status_data;
 	size_t n_request_headers;
 	const ProtobufCGrpcHeader *request_headers;	/* borrowed */
-	ProtobufCGrpcHeadersFn headers_fn;
+	ProtobufCGrpcHeadersFunc headers_func;
 	void *headers_data;
 	ProtobufCGrpcCompressionMode compression;
 	/* set for a call handed from another thread to the loop */
@@ -403,7 +403,7 @@ typedef struct {
  * or there is no memory (then `*nomem` is set). */
 ProtobufCGrpcHeader *protobuf_c_grpc__headers_copy(size_t n,
 						    const ProtobufCGrpcHeader *h, bool *nomem);
-/* build the info structs and call `fn` (not NULL) with them */
+/* build the info structs and call `func` (not NULL) with them */
 void protobuf_c_grpc__tell_begin(const ProtobufCGrpc__Target *target,
 				  int64_t call_id,
 				  const ProtobufCSvcMethodDescriptor *method);
@@ -420,13 +420,13 @@ void protobuf_c_grpc__call_set_paused(struct Call *call, bool paused);
 /* the same by ID, from any thread of a thread_safe client */
 void protobuf_c_grpc__client_set_paused(ProtobufCGrpcClient *client,
 					 int64_t call_id, bool paused);
-/* Call `fn(data)`, once, on the loop thread, when what has been queued to be
+/* Call `func(data)`, once, on the loop thread, when what has been queued to be
  * sent on the call has gone out, or the call is over. */
-void protobuf_c_grpc__call_on_drained(struct Call *call, void (*fn)(void *),
+void protobuf_c_grpc__call_on_drained(struct Call *call, void (*func)(void *),
 				       void *data);
-/* the same by ID, from any thread; -1 (and `fn` not to be called) on failure */
+/* the same by ID, from any thread; -1 (and `func` not to be called) on failure */
 int protobuf_c_grpc__client_on_drained(ProtobufCGrpcClient *client,
-					int64_t call_id, void (*fn)(void *),
+					int64_t call_id, void (*func)(void *),
 					void *data);
 size_t protobuf_c_grpc__client_max_pending(
 	const ProtobufCGrpcClient *client);
@@ -465,14 +465,14 @@ void protobuf_c_grpc__client_invoke_local(
  * has seen to a stream of requests (see protobuf_c_grpc__refuse_requests). */
 void protobuf_c_grpc__fail_unstarted(
 	const ProtobufCGrpc__Target *target,
-	ProtobufCGrpcCallDoneFn on_call_done, void *user_data,
+	ProtobufCGrpcCallDoneFunc on_call_done, void *user_data,
 	const ProtobufCSvcMethodDescriptor *method,
 	const ProtobufCAsyncInvokeData *data, int code, const char *message);
 /* The same, with the failure that made it so (a connection that could not be
  * made, say), which the error carries as details. `why` may be NULL. */
 void protobuf_c_grpc__fail_unstarted_why(
 	const ProtobufCGrpc__Target *target,
-	ProtobufCGrpcCallDoneFn on_call_done, void *user_data,
+	ProtobufCGrpcCallDoneFunc on_call_done, void *user_data,
 	const ProtobufCSvcMethodDescriptor *method,
 	const ProtobufCAsyncInvokeData *data, int code, const char *message,
 	const ProtobufCGrpc__Failure *why);

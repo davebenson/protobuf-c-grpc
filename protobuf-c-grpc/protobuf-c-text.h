@@ -77,7 +77,7 @@ address { street: "1 Main St" zip: 12345 }
  * one member of a oneof may be set. Not supported: extensions (protobuf-c has
  * none) and groups. A
  * `google.protobuf.Any` may be written expanded, `[type.googleapis.com/pkg.Msg]
- * { ... }`, if a resolver can find the type (see ::ProtobufCJsonResolveFn).
+ * { ... }`, if a resolver can find the type (see ::ProtobufCJsonResolveFunc).
  *
  * **Printing.** One field to a line, indented two spaces for each level of
  * nesting, in the order of the field numbers, as the C++ library does; the
@@ -141,8 +141,8 @@ struct ProtobufCTextError {
  * ownership in protobuf-c-json.h). Return true to go on; false makes the call
  * that was running return false with ::PROTOBUF_C_TEXT_ERROR_ABORTED.
  */
-typedef protobuf_c_boolean (*ProtobufCTextMessageFn)(const ProtobufCMessage *message,
-						     void *user_data);
+typedef protobuf_c_boolean (*ProtobufCTextMessageFunc)(const ProtobufCMessage *message,
+						       void *user_data);
 
 typedef enum {
 	/** Wipe all memory the parser used, and the text it kept, after the
@@ -166,7 +166,7 @@ struct ProtobufCTextParserOptions {
 	/** Required: the type of the message. */
 	const ProtobufCMessageDescriptor *descriptor;
 	/** Required: called with the message. */
-	ProtobufCTextMessageFn on_message;
+	ProtobufCTextMessageFunc on_message;
 	void *user_data;
 	/** Zero or more ::ProtobufCTextParserFlag. */
 	unsigned flags;
@@ -178,7 +178,7 @@ struct ProtobufCTextParserOptions {
 	ProtobufCAllocator *allocator;
 	/** Finds the types of `Any` messages written expanded; without it
 	 *  they cannot be read. */
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 };
 
@@ -256,7 +256,7 @@ typedef struct {
 	/** Zero or more ::ProtobufCTextPrintFlag. */
 	unsigned flags;
 	/** Finds the types of `Any` messages, for ::PROTOBUF_C_TEXT_PRINT_EXPAND_ANY. */
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 } ProtobufCTextPrintOptions;
 

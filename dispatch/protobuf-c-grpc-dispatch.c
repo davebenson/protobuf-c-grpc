@@ -106,7 +106,7 @@ typedef struct {
 /* ---- tasks ---- */
 
 typedef struct {
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 } Task;
 
@@ -114,22 +114,22 @@ static void
 task_run(ProtobufCRPCDispatch *d, void *data)
 {
 	Task *t = data;
-	void (*fn)(void *) = t->fn;
+	void (*func)(void *) = t->func;
 	void *arg = t->arg;
 	(void) d;
 
 	free(t);
-	fn(arg);
+	func(arg);
 }
 
 static int
-task_post(ProtobufCRPCDispatch *d, void (*fn)(void *), void *arg)
+task_post(ProtobufCRPCDispatch *d, void (*func)(void *), void *arg)
 {
 	Task *t = malloc(sizeof(*t));
 
 	if (t == NULL)
 		return -1;
-	t->fn = fn;
+	t->func = func;
 	t->arg = arg;
 	protobuf_c_rpc_dispatch_add_idle(d, task_run, t);
 	return 0;

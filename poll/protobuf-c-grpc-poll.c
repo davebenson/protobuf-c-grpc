@@ -60,7 +60,7 @@ struct Entry {
 typedef struct Task Task;
 struct Task {
 	Task *next;
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 };
 
@@ -152,14 +152,14 @@ now_ms(void)
 /* ---- tasks ---- */
 
 static int
-task_post(ProtobufCGrpcPollLoop *loop, void (*fn)(void *), void *arg)
+task_post(ProtobufCGrpcPollLoop *loop, void (*func)(void *), void *arg)
 {
 	Task *t = malloc(sizeof(*t));
 
 	if (t == NULL)
 		return -1;
 	t->next = NULL;
-	t->fn = fn;
+	t->func = func;
 	t->arg = arg;
 	if (loop->tasks_tail != NULL)
 		loop->tasks_tail->next = t;
@@ -178,7 +178,7 @@ tasks_run(ProtobufCGrpcPollLoop *loop)
 		loop->tasks = t->next;
 		if (loop->tasks == NULL)
 			loop->tasks_tail = NULL;
-		t->fn(t->arg);
+		t->func(t->arg);
 		free(t);
 	}
 }
@@ -186,7 +186,7 @@ tasks_run(ProtobufCGrpcPollLoop *loop)
 /* ---- posting from other threads ---- */
 
 static int
-poll_post(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *arg)
+poll_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *arg)
 {
 	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
 	Task *t = malloc(sizeof(*t));
@@ -195,7 +195,7 @@ poll_post(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *arg)
 	if (t == NULL)
 		return -1;
 	t->next = NULL;
-	t->fn = fn;
+	t->func = func;
 	t->arg = arg;
 	pthread_mutex_lock(&loop->post_mutex);
 	if (loop->posted_tail != NULL)

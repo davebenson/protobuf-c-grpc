@@ -188,7 +188,7 @@ protobuf_c_registry_find_message(const ProtobufCRegistry *registry, const char *
 
 /**
  * Looks a message type up by its full name, for the JSON reader and writer of
- * protobuf-c (resolving `Any`): it is a `ProtobufCJsonResolveFn`, with the
+ * protobuf-c (resolving `Any`): it is a `ProtobufCJsonResolveFunc`, with the
  * registry as `user_data`. NULL if `registry` is NULL or has no such message.
  */
 PROTOBUF_C__API
@@ -286,32 +286,32 @@ protobuf_c_registry_namespace_find_service(const ProtobufCRegistryNamespace *ns,
 
 /**
  * @name Iterating everything below a namespace
- * Call `fn` for every message (enum, service) in the namespace and in all the
+ * Call `func` for every message (enum, service) in the namespace and in all the
  * namespaces below it: first those of the namespace, then those of each
- * child in order, depth first. `fn` returns true to go on; if it returns
+ * child in order, depth first. `func` returns true to go on; if it returns
  * false, the walk stops and the function returns false.
  * @{
  */
-typedef protobuf_c_boolean (*ProtobufCRegistryMessageFn)(
+typedef protobuf_c_boolean (*ProtobufCRegistryMessageFunc)(
 	const ProtobufCMessageDescriptor *descriptor, void *user_data);
-typedef protobuf_c_boolean (*ProtobufCRegistryEnumFn)(
+typedef protobuf_c_boolean (*ProtobufCRegistryEnumFunc)(
 	const ProtobufCEnumDescriptor *descriptor, void *user_data);
-typedef protobuf_c_boolean (*ProtobufCRegistryServiceFn)(
+typedef protobuf_c_boolean (*ProtobufCRegistryServiceFunc)(
 	const ProtobufCSvcDescriptor *descriptor, void *user_data);
 
 PROTOBUF_C__API
 protobuf_c_boolean
 protobuf_c_registry_namespace_foreach_message(const ProtobufCRegistryNamespace *ns,
-					      ProtobufCRegistryMessageFn fn,
+					      ProtobufCRegistryMessageFunc func,
 					      void *user_data);
 PROTOBUF_C__API
 protobuf_c_boolean
 protobuf_c_registry_namespace_foreach_enum(const ProtobufCRegistryNamespace *ns,
-					   ProtobufCRegistryEnumFn fn, void *user_data);
+					   ProtobufCRegistryEnumFunc func, void *user_data);
 PROTOBUF_C__API
 protobuf_c_boolean
 protobuf_c_registry_namespace_foreach_service(const ProtobufCRegistryNamespace *ns,
-					      ProtobufCRegistryServiceFn fn,
+					      ProtobufCRegistryServiceFunc func,
 					      void *user_data);
 /** @} */
 

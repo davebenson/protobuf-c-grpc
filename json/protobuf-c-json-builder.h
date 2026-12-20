@@ -82,9 +82,9 @@ typedef struct {
 	/** Smallest size of a pad, in bytes: 0 means 256. (Tests make it tiny.) */
 	size_t min_pad_size;
 	ProtobufCAllocator *allocator;
-	/** Finds the message type of an Any by name (see ProtobufCJsonResolveFn);
+	/** Finds the message type of an Any by name (see ProtobufCJsonResolveFunc);
 	 *  without it, an Any with a content cannot be read. */
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 	/** If not NULL, filled in when builder_new() fails. */
 	ProtobufCJsonError *error;
@@ -177,7 +177,7 @@ struct Builder {
 	 * when the builder is made), how its types are found, and the child
 	 * builder that gets the events of the content, while `redir`. */
 	const ProtobufCMessageDescriptor *any_desc;
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 	AnyType *any_types;
 	Builder *child;

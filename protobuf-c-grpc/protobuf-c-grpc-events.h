@@ -243,7 +243,7 @@ typedef struct ProtobufCGrpcCallInfo {
  * ProtobufCGrpcServerOptions::get_optional_tracer). Returns the observer that is
  * to hear of this call and of no other, or NULL not to trace it.
  */
-typedef ProtobufCGrpcObserver *(*ProtobufCGrpcGetTracerFn)(
+typedef ProtobufCGrpcObserver *(*ProtobufCGrpcGetTracerFunc)(
 	void *data, const ProtobufCGrpcCallInfo *call);
 
 /**

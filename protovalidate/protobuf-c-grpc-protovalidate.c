@@ -23,7 +23,7 @@ typedef struct {
 
 typedef struct {
 	ProtobufCGrpcValidator base;		/* must be first */
-	ProtobufCValidateFn fn;
+	ProtobufCValidateFn func;
 	size_t max_violations;
 	ProtobufCErrorCode status;		/* of a message that fails */
 	int bad_request;			/* tell the caller which fields were wrong */
@@ -158,7 +158,7 @@ validator_validate(ProtobufCGrpcValidator *self, const ProtobufCMessage *message
 
 	if (report == NULL)
 		return 0;			/* no memory: the message is not checked */
-	rv = v->fn(message, report);
+	rv = v->func(message, report);
 	if (protobuf_c_validation_error(report) != NULL) {
 		/* a rule that could not be checked (a pattern that took too long): not the caller's doing */
 		failure->status = PROTOBUF_C_ERROR_INTERNAL;
@@ -187,21 +187,21 @@ factory_create(ProtobufCGrpcValidatorFactory *self, bool server, const ProtobufC
 							    : PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_RESPONSES)
 		: (side == PROTOBUF_C_GRPC_VALIDATE_REQUEST ? PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_REQUESTS
 							    : PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_RESPONSES);
-	ProtobufCValidateFn fn;
+	ProtobufCValidateFn func;
 	Validator *v;
 
 	(void) service;
 	if ((f->where & bit) == 0)
 		return NULL;
-	fn = find(f, side == PROTOBUF_C_GRPC_VALIDATE_REQUEST ? method->input : method->output);
-	if (fn == NULL)
+	func = find(f, side == PROTOBUF_C_GRPC_VALIDATE_REQUEST ? method->input : method->output);
+	if (func == NULL)
 		return NULL;
 	v = calloc(1, sizeof *v);
 	if (v == NULL)
 		return NULL;
 	v->base.validate = validator_validate;
 	v->base.destroy = validator_destroy;
-	v->fn = fn;
+	v->func = func;
 	v->max_violations = f->max_violations;
 	v->status = side == PROTOBUF_C_GRPC_VALIDATE_REQUEST ? PROTOBUF_C_ERROR_INVALID_ARGUMENT
 							     : PROTOBUF_C_ERROR_INTERNAL;

@@ -58,9 +58,9 @@ typedef struct ProtobufCGrpcSyncClientOptions {
 	uint64_t initial_backoff_ms;
 	uint64_t max_backoff_ms;
 	uint64_t connect_timeout_ms;
-	/** Optional; see ProtobufCGrpcCallDoneFn, and the note above about
+	/** Optional; see ProtobufCGrpcCallDoneFunc, and the note above about
 	 *  callbacks. */
-	ProtobufCGrpcCallDoneFn on_call_done;
+	ProtobufCGrpcCallDoneFunc on_call_done;
 	void *user_data;
 	ProtobufCGrpcCallCredentials *credentials;
 	bool allow_insecure_credentials;
@@ -171,8 +171,8 @@ typedef struct ProtobufCGrpcSyncCaller {
 	size_t struct_size;
 	/** Timeout (ms, 0 = none); starts as that of the handle. */
 	uint64_t timeout_ms;
-	ProtobufCGrpcBeginCallFn begin_call;
-	ProtobufCGrpcStatusFn status;
+	ProtobufCGrpcBeginCallFunc begin_call;
+	ProtobufCGrpcStatusFunc status;
 	void *data;			/* passed to the callbacks */
 	ProtobufCSyncSvc *handle;	/* private */
 	/** As the same-named members of ProtobufCGrpcClientCaller, which says what
@@ -180,7 +180,7 @@ typedef struct ProtobufCGrpcSyncCaller {
 	 *  it, and must neither make calls that wait nor wait, like `status`. */
 	size_t n_request_headers;
 	const ProtobufCGrpcHeader *request_headers;
-	ProtobufCGrpcHeadersFn headers;
+	ProtobufCGrpcHeadersFunc headers;
 	/** As ProtobufCGrpcClientCaller::compression. */
 	ProtobufCGrpcCompressionMode compression;
 } ProtobufCGrpcSyncCaller;

@@ -345,9 +345,9 @@ call_fake(ProtobufCAsyncSvc *svc)
 }
 
 static ProtobufCPushStream *
-replies_to(ProtobufCAsyncSvcClosure fn, void *data)
+replies_to(ProtobufCAsyncSvcClosure func, void *data)
 {
-	return test_responses(&example__hello_reply__descriptor, fn, data);
+	return test_responses(&example__hello_reply__descriptor, func, data);
 }
 
 /* ---- the stock observers, driven by hand ---- */

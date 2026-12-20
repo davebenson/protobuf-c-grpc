@@ -70,8 +70,8 @@ typedef struct ProtobufCGrpcClientOptions {
 	uint64_t max_backoff_ms;
 	/** How long a connection attempt may take, in ms (0 = 20000). */
 	uint64_t connect_timeout_ms;
-	/** Optional; see ProtobufCGrpcCallDoneFn. */
-	ProtobufCGrpcCallDoneFn on_call_done;
+	/** Optional; see ProtobufCGrpcCallDoneFunc. */
+	ProtobufCGrpcCallDoneFunc on_call_done;
 	void *user_data;
 	/**
 	 * Nonzero: service handles of this client may be invoked from any
@@ -160,7 +160,7 @@ typedef struct ProtobufCGrpcClientOptions {
 	const struct ProtobufCRegistry *status_registry;
 	/** As for the server's: whether to trace a call, asked as it is invoked, with
 	 *  the request headers that the caller gave. */
-	ProtobufCGrpcGetTracerFn get_optional_tracer;
+	ProtobufCGrpcGetTracerFunc get_optional_tracer;
 	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
 	void *tracer_data;
 	/**
@@ -248,7 +248,7 @@ typedef struct ProtobufCGrpcBeginCallInfo {
 } ProtobufCGrpcBeginCallInfo;
 
 /** See ProtobufCGrpcClientCaller; `info` is only valid during the call. */
-typedef void (*ProtobufCGrpcBeginCallFn)(
+typedef void (*ProtobufCGrpcBeginCallFunc)(
 	const ProtobufCGrpcBeginCallInfo *info, void *data);
 
 /**
@@ -324,7 +324,7 @@ typedef struct ProtobufCGrpcHeadersInfo {
  * The headers of a response: see ProtobufCGrpcClientCaller::headers. `data` is
  * the caller's `data`; `info` is valid only during the call.
  */
-typedef void (*ProtobufCGrpcHeadersFn)(const ProtobufCGrpcHeadersInfo *info,
+typedef void (*ProtobufCGrpcHeadersFunc)(const ProtobufCGrpcHeadersInfo *info,
 					void *data);
 
 /**
@@ -356,13 +356,13 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * runs on the thread making the call, before the function that makes
 	 * it returns, and may itself cancel the call.
 	 */
-	ProtobufCGrpcBeginCallFn begin_call;
+	ProtobufCGrpcBeginCallFunc begin_call;
 	/**
 	 * Optional. Called exactly once for every call made through this
 	 * caller, after the last invocation of its response closure, calls
 	 * that could not be started included. It runs where the closure does.
 	 */
-	ProtobufCGrpcStatusFn status;
+	ProtobufCGrpcStatusFunc status;
 	void *data;			/* passed to the callbacks */
 	ProtobufCAsyncSvc *handle;	/* private */
 	/**
@@ -402,7 +402,7 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * keeps state in it frees it in `status`, which is called once for
 	 * every call, last.
 	 */
-	ProtobufCGrpcHeadersFn headers;
+	ProtobufCGrpcHeadersFunc headers;
 	/**
 	 * Compression of this call's requests, overriding the client's
 	 * (ProtobufCGrpcClientOptions::compression) if not DEFAULT: NONE to send

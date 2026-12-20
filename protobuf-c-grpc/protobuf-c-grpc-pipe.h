@@ -14,16 +14,16 @@ extern "C" {
 #endif
 
 /**
- * How a pipe asks to go on later: arrange for `fn(arg)` to be called, soon, on
+ * How a pipe asks to go on later: arrange for `func(arg)` to be called, soon, on
  * the thread the streams belong to, and not from inside this call. Returns 0,
- * or -1 if it cannot (and then `fn` is not called).
+ * or -1 if it cannot (and then `func` is not called).
  */
-typedef int (*ProtobufCGrpcScheduleFn)(void *data, void (*fn)(void *),
+typedef int (*ProtobufCGrpcScheduleFunc)(void *data, void (*func)(void *),
 					void *arg);
 
-/** A ProtobufCGrpcScheduleFn for the loop of an I/O system, which is `data`
+/** A ProtobufCGrpcScheduleFunc for the loop of an I/O system, which is `data`
  *  (a ProtobufCGrpcIoSystem with `post`). */
-int protobuf_c_grpc_schedule_post(void *data, void (*fn)(void *), void *arg);
+int protobuf_c_grpc_schedule_post(void *data, void (*func)(void *), void *arg);
 
 /**
  * Send what `source` yields to `sink`, then end() it, or, if the source
@@ -58,7 +58,7 @@ int protobuf_c_grpc_schedule_post(void *data, void (*fn)(void *), void *arg);
  */
 int protobuf_c_grpc_pipe(ProtobufCPullStream *source,
 			  ProtobufCPushStream *sink,
-			  ProtobufCGrpcScheduleFn schedule, void *data);
+			  ProtobufCGrpcScheduleFunc schedule, void *data);
 
 /**
  * The same all at once, for a source and sink that are both ready to go as

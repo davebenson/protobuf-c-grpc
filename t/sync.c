@@ -134,9 +134,9 @@ greeter_collect(Example__Greeter_AsyncSvc *s, ProtobufCPushStream *requests,
 }
 
 static ProtobufCPushStream *
-replies_to(ProtobufCAsyncSvcClosure fn, void *data)
+replies_to(ProtobufCAsyncSvcClosure func, void *data)
 {
-	return test_responses(&example__hello_reply__descriptor, fn, data);
+	return test_responses(&example__hello_reply__descriptor, func, data);
 }
 
 /* ---- asynchronous calls through a caller ---- */

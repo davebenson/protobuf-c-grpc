@@ -152,7 +152,7 @@ typedef struct {
 	ProtobufCGrpcServerAuth base;		/* must be first */
 	int refs;
 	bool floating;
-	ProtobufCGrpcBearerVerifyFn verify;
+	ProtobufCGrpcBearerVerifyFunc verify;
 	void *user_data;
 	void (*free_user_data)(void *);
 } BearerAuth;
@@ -233,7 +233,7 @@ protobuf_c_grpc_server_auth_new_bearer(const ProtobufCGrpcBearerAuthOptions *opt
 typedef struct {
 	char *username;
 	char *hashed_password;
-	ProtobufCGrpcAuthorizerFn authorizer;
+	ProtobufCGrpcAuthorizerFunc authorizer;
 	void *authorizer_data;
 	void (*destroy_authorizer_data)(void *);
 } BasicUser;

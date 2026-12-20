@@ -9,7 +9,7 @@
 typedef struct UvPost UvPost;
 struct UvPost {
 	UvPost *next;
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *data;
 };
 
@@ -518,13 +518,13 @@ async_fired(uv_async_t *a)
 		UvPost *p = list;
 
 		list = p->next;
-		p->fn(p->data);
+		p->func(p->data);
 		free(p);
 	}
 }
 
 static int
-uv_post_(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *data)
+uv_post_(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *data)
 {
 	UvIo *u = (UvIo *) io;
 	UvPost *p = malloc(sizeof(*p));
@@ -532,7 +532,7 @@ uv_post_(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *data)
 	if (p == NULL)
 		return -1;
 	p->next = NULL;
-	p->fn = fn;
+	p->func = func;
 	p->data = data;
 	uv_mutex_lock(&u->post_mutex);
 	if (u->post_tail != NULL)

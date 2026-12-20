@@ -96,7 +96,7 @@ another thread does.
 
 Two optional members of the I/O system, with helpers that work on any system:
 
-- `protobuf_c_grpc_io_defer(io, fn, data)` runs `fn(data)` once on the loop
+- `protobuf_c_grpc_io_defer(io, func, data)` runs `func(data)` once on the loop
   thread, at the next iteration hook (after the callbacks of the current
   iteration, before the loop waits again). It is a one-shot prepare handle: it
   never runs inside the call, and a function that defers again runs one

@@ -61,8 +61,8 @@ typedef struct ProtobufCGrpcConnOptions {
 	 * no deadline are not affected (use default_timeout_ms for those).
 	 */
 	uint64_t max_timeout_ms;
-	/** Optional; see ProtobufCGrpcCallDoneFn. */
-	ProtobufCGrpcCallDoneFn on_call_done;
+	/** Optional; see ProtobufCGrpcCallDoneFunc. */
+	ProtobufCGrpcCallDoneFunc on_call_done;
 	void *user_data;
 	/** Flood protection; 0 keeps the default. */
 	uint64_t glitch_ratelim_burst;

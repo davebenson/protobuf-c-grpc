@@ -70,7 +70,7 @@ typedef struct {
 	ProtobufCRegistry *registry;
 	ProtobufCGrpcClient *client;
 	uint64_t timeout_ms;
-	ProtobufCRegistryReflectionFn done;
+	ProtobufCRegistryReflectionFunc done;
 	void *data;
 
 	int alpha;			/* trying v1alpha */
@@ -501,7 +501,7 @@ void
 protobuf_c_registry_reflection_fetch(ProtobufCRegistry *registry,
 				     ProtobufCGrpcClient *client,
 				     uint64_t timeout_ms,
-				     ProtobufCRegistryReflectionFn done,
+				     ProtobufCRegistryReflectionFunc done,
 				     void *data)
 {
 	Fetch *f = calloc(1, sizeof *f);

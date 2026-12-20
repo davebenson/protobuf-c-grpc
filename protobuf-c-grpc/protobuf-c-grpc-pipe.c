@@ -10,7 +10,7 @@
 typedef struct {
 	ProtobufCPullStream *source;
 	ProtobufCPushStream *sink;
-	ProtobufCGrpcScheduleFn schedule;
+	ProtobufCGrpcScheduleFunc schedule;
 	void *data;
 	bool paused;		/* by the sink's consumer */
 	bool cancelled;		/* by the same */
@@ -131,16 +131,16 @@ pipe_run(void *arg)
 }
 
 int
-protobuf_c_grpc_schedule_post(void *data, void (*fn)(void *), void *arg)
+protobuf_c_grpc_schedule_post(void *data, void (*func)(void *), void *arg)
 {
 	ProtobufCGrpcIoSystem *io = data;
 
-	return io->post != NULL ? io->post(io, fn, arg) : -1;
+	return io->post != NULL ? io->post(io, func, arg) : -1;
 }
 
 int
 protobuf_c_grpc_pipe(ProtobufCPullStream *source, ProtobufCPushStream *sink,
-		      ProtobufCGrpcScheduleFn schedule, void *data)
+		      ProtobufCGrpcScheduleFunc schedule, void *data)
 {
 	Pipe *p;
 

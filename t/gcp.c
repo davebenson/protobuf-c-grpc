@@ -164,14 +164,14 @@ typedef struct {
 	ProtobufCGrpcTokenTransport base;
 	int n_requests;
 	char url[200], authorization[100], body[8192];
-	ProtobufCGrpcTokenResponseFn fn;
+	ProtobufCGrpcTokenResponseFunc func;
 	void *data;
 	bool destroyed;
 } Fake;
 
 static void
 fake_post(ProtobufCGrpcTokenTransport *self, const ProtobufCGrpcTokenRequest *r,
-	  ProtobufCGrpcTokenResponseFn done, void *data)
+	  ProtobufCGrpcTokenResponseFunc done, void *data)
 {
 	Fake *f = (Fake *) self;
 
@@ -180,7 +180,7 @@ fake_post(ProtobufCGrpcTokenTransport *self, const ProtobufCGrpcTokenRequest *r,
 	snprintf(f->authorization, sizeof f->authorization, "%s",
 		 r->authorization != NULL ? r->authorization : "");
 	snprintf(f->body, sizeof f->body, "%s", r->body);
-	f->fn = done;
+	f->func = done;
 	f->data = data;
 }
 
@@ -203,11 +203,11 @@ fake_new(void)
 static void
 fake_answer(Fake *f, int status, const char *body)
 {
-	ProtobufCGrpcTokenResponseFn fn = f->fn;
+	ProtobufCGrpcTokenResponseFunc func = f->func;
 
-	test_assert(fn != NULL);
-	f->fn = NULL;
-	fn(f->data, status, strlen(body), body);
+	test_assert(func != NULL);
+	f->func = NULL;
+	func(f->data, status, strlen(body), body);
 }
 
 /* The assertion in a form body. */

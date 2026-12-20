@@ -347,17 +347,17 @@ test_copy(void)
 
 #define MAX_TASKS 16
 static struct {
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 } tasks[MAX_TASKS];
 static int n_tasks;
 
 static int
-schedule(void *data, void (*fn)(void *), void *arg)
+schedule(void *data, void (*func)(void *), void *arg)
 {
 	(void) data;
 	test_assert(n_tasks < MAX_TASKS);
-	tasks[n_tasks].fn = fn;
+	tasks[n_tasks].func = func;
 	tasks[n_tasks++].arg = arg;
 	return 0;
 }
@@ -432,17 +432,17 @@ settle(ProtobufCGrpcConn *cc, ProtobufCGrpcConn *sc)
 	int rounds = 0;
 
 	for (;;) {
-		void (*fn)(void *);
+		void (*func)(void *);
 		void *arg;
 
 		test_assert(++rounds < 10000);
 		move(cc, sc);
 		if (n_tasks == 0)
 			break;
-		fn = tasks[0].fn;
+		func = tasks[0].func;
 		arg = tasks[0].arg;
 		memmove(tasks, tasks + 1, (size_t) --n_tasks * sizeof tasks[0]);
-		fn(arg);
+		func(arg);
 	}
 }
 

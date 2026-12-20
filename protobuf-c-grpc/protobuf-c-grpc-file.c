@@ -431,7 +431,7 @@ typedef struct {
 	ProtobufCGrpcFileFormat format;
 	size_t max_record;
 	Failure failure;
-	ProtobufCGrpcFileDoneFn done;
+	ProtobufCGrpcFileDoneFunc done;
 	void *data;
 } Writer;
 
@@ -586,7 +586,7 @@ writer_destroy(ProtobufCPushStream *stream)
 int
 protobuf_c_grpc_file_writer(ProtobufCPushStream *stream, const char *path,
 			     const ProtobufCGrpcFileOptions *options,
-			     ProtobufCGrpcFileDoneFn done, void *data)
+			     ProtobufCGrpcFileDoneFunc done, void *data)
 {
 	ProtobufCGrpcFileOptions o;
 	Writer *w;

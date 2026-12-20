@@ -142,7 +142,7 @@ struct ProtobufCGrpcOtlpExporter {
 	ProtobufCGrpcOtlpAttribute *attrs;	/* deep copies */
 	size_t n_headers;
 	ProtobufCGrpcHeader *headers;
-	ProtobufCGrpcOtlpResultFn on_export;
+	ProtobufCGrpcOtlpResultFunc on_export;
 	void *data;
 	Call *call;			/* the export that is going on */
 	ProtobufCGrpcOtlpExporterStats stats;
@@ -150,7 +150,7 @@ struct ProtobufCGrpcOtlpExporter {
 
 struct Call {
 	ProtobufCGrpcOtlpExporter *ex;	/* NULL once the exporter is freed */
-	ProtobufCGrpcOtlpResultFn done;
+	ProtobufCGrpcOtlpResultFunc done;
 	void *done_data;
 	int64_t rejected;
 	char message[256];
@@ -466,7 +466,7 @@ export_status(const ProtobufCGrpcCallStatus *st, void *data)
 
 int
 protobuf_c_grpc_otlp_exporter_flush(ProtobufCGrpcOtlpExporter *ex,
-				    ProtobufCGrpcOtlpResultFn done, void *data)
+				    ProtobufCGrpcOtlpResultFunc done, void *data)
 {
 	Arena a = { 0 };
 	Request *req;

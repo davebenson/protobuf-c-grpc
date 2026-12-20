@@ -16,7 +16,7 @@
 #include "t/test-assert.h"
 
 typedef struct {
-	ProtobufCAsyncSvcClosure fn;
+	ProtobufCAsyncSvcClosure func;
 	void *data;
 } TestResponses;
 
@@ -25,7 +25,7 @@ test_responses_message(ProtobufCPushStream *s, const ProtobufCMessage *m)
 {
 	TestResponses *r = s->consumer_data;
 
-	r->fn(m, NULL, r->data);
+	r->func(m, NULL, r->data);
 }
 
 static inline void
@@ -33,7 +33,7 @@ test_responses_end(ProtobufCPushStream *s)
 {
 	TestResponses *r = s->consumer_data;
 
-	r->fn(NULL, NULL, r->data);
+	r->func(NULL, NULL, r->data);
 }
 
 static inline void
@@ -41,7 +41,7 @@ test_responses_error(ProtobufCPushStream *s, const ProtobufCError *error)
 {
 	TestResponses *r = s->consumer_data;
 
-	r->fn(NULL, error, r->data);
+	r->func(NULL, error, r->data);
 }
 
 static inline void
@@ -51,14 +51,14 @@ test_responses_destroy(ProtobufCPushStream *s)
 }
 
 static inline ProtobufCPushStream *
-test_responses(const ProtobufCMessageDescriptor *desc, ProtobufCAsyncSvcClosure fn,
+test_responses(const ProtobufCMessageDescriptor *desc, ProtobufCAsyncSvcClosure func,
 	       void *data)
 {
 	ProtobufCPushStream *s = protobuf_c_push_stream_alloc(desc, NULL);
 	TestResponses *r = malloc(sizeof(*r));
 
 	test_assert(s != NULL && r != NULL);
-	r->fn = fn;
+	r->func = func;
 	r->data = data;
 	s->message = test_responses_message;
 	s->end = test_responses_end;

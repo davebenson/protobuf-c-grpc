@@ -21,7 +21,7 @@ typedef struct Fake {
 	char url[200], authorization[200], body[600];
 	char method[8], header_line[300];
 	size_t n_headers;
-	ProtobufCGrpcTokenResponseFn pending_fn;	/* NULL: none waiting */
+	ProtobufCGrpcTokenResponseFunc pending_func;	/* NULL: none waiting */
 	void *pending_data;
 	/* answer at once with this, if set */
 	int auto_status;
@@ -31,7 +31,7 @@ typedef struct Fake {
 
 static void
 fake_post(ProtobufCGrpcTokenTransport *self, const ProtobufCGrpcTokenRequest *r,
-	  ProtobufCGrpcTokenResponseFn done, void *data)
+	  ProtobufCGrpcTokenResponseFunc done, void *data)
 {
 	Fake *f = (Fake *) self;
 
@@ -49,8 +49,8 @@ fake_post(ProtobufCGrpcTokenTransport *self, const ProtobufCGrpcTokenRequest *r,
 		done(data, f->auto_status, strlen(f->auto_body), f->auto_body);
 		return;
 	}
-	test_assert(f->pending_fn == NULL);
-	f->pending_fn = done;
+	test_assert(f->pending_func == NULL);
+	f->pending_func = done;
 	f->pending_data = data;
 }
 
@@ -63,12 +63,12 @@ fake_destroy(ProtobufCGrpcTokenTransport *self)
 static void
 fake_answer(Fake *f, int status, const char *body)
 {
-	ProtobufCGrpcTokenResponseFn fn = f->pending_fn;
+	ProtobufCGrpcTokenResponseFunc func = f->pending_func;
 	void *data = f->pending_data;
 
-	test_assert(fn != NULL);
-	f->pending_fn = NULL;
-	fn(data, status, strlen(body), body);
+	test_assert(func != NULL);
+	f->pending_func = NULL;
+	func(data, status, strlen(body), body);
 }
 
 static Fake *

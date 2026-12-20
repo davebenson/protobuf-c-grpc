@@ -61,10 +61,10 @@ typedef enum {
  * Finds the message type of an `Any`: called with the type name, which is what
  * follows the last '/' of the type URL, and returns the descriptor of that
  * message (which must outlive its use), or NULL if the type is not known,
- * which fails the write. (The same signature as ProtobufCJsonResolveFn.)
+ * which fails the write. (The same signature as ProtobufCJsonResolveFunc.)
  */
 typedef const ProtobufCMessageDescriptor *
-(*ProtobufCYamlResolveFn)(void *user_data, const char *type_name);
+(*ProtobufCYamlResolveFunc)(void *user_data, const char *type_name);
 
 typedef struct {
 	size_t struct_size;	/**< set by ::PROTOBUF_C_YAML_PRINT_OPTIONS_INIT */
@@ -77,7 +77,7 @@ typedef struct {
 	 */
 	unsigned version_major;
 	unsigned version_minor;
-	ProtobufCYamlResolveFn resolve;		/**< for `Any` */
+	ProtobufCYamlResolveFunc resolve;		/**< for `Any` */
 	void *resolve_data;
 } ProtobufCYamlPrintOptions;
 

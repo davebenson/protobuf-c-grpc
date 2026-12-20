@@ -96,7 +96,7 @@ typedef struct ProtobufCGrpcTokenRequest {
  * had (connection refused, timeout, TLS failure...), `http_status` is 0 and
  * the body is a NUL terminated description of the problem.
  */
-typedef void (*ProtobufCGrpcTokenResponseFn)(void *done_data, int http_status,
+typedef void (*ProtobufCGrpcTokenResponseFunc)(void *done_data, int http_status,
 					      size_t body_len, const char *body);
 
 typedef struct ProtobufCGrpcTokenTransport ProtobufCGrpcTokenTransport;
@@ -107,7 +107,7 @@ struct ProtobufCGrpcTokenTransport {
 	 */
 	void (*post)(ProtobufCGrpcTokenTransport *self,
 		     const ProtobufCGrpcTokenRequest *request,
-		     ProtobufCGrpcTokenResponseFn done, void *done_data);
+		     ProtobufCGrpcTokenResponseFunc done, void *done_data);
 	/** Free it, after every request has been answered. */
 	void (*destroy)(ProtobufCGrpcTokenTransport *self);
 };

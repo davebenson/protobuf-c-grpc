@@ -184,7 +184,7 @@ protobuf_c_grpc_thread_pool_default(void)
 
 typedef struct {
 	ProtobufCGrpcIoSystem *io;
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *data;
 	void *hook;
 } Deferral;
@@ -193,27 +193,27 @@ static void
 deferral_fire(void *arg)
 {
 	Deferral *d = arg;
-	void (*fn)(void *) = d->fn;
+	void (*func)(void *) = d->func;
 	void *data = d->data;
 
 	d->io->remove_iteration_hook(d->io, d->hook);
 	free(d);
-	fn(data);
+	func(data);
 }
 
 int
-protobuf_c_grpc_io_defer(ProtobufCGrpcIoSystem *io, void (*fn)(void *),
+protobuf_c_grpc_io_defer(ProtobufCGrpcIoSystem *io, void (*func)(void *),
 			  void *data)
 {
 	Deferral *d;
 
 	if (io->defer != NULL)
-		return io->defer(io, fn, data);
+		return io->defer(io, func, data);
 	d = calloc(1, sizeof(*d));
 	if (d == NULL)
 		return -1;
 	d->io = io;
-	d->fn = fn;
+	d->func = func;
 	d->data = data;
 	d->hook = io->add_iteration_hook(io, deferral_fire, d);
 	if (d->hook == NULL) {

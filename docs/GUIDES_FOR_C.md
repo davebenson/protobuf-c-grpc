@@ -117,14 +117,14 @@ Clients can cancel a call, and handlers are told.
 * **Any handler**, through its call (`protobuf_c_grpc_current_call(request)`):
   `protobuf_c_grpc_server_call_is_cancelled(call)` is true, from any thread, once
   the client has cancelled the call, its deadline has passed or the connection
-  has gone; and `protobuf_c_grpc_server_call_on_end(call, fn, data)` calls
-  `fn(status, data)` once, on the loop thread, when the call is over however it
+  has gone; and `protobuf_c_grpc_server_call_on_end(call, func, data)` calls
+  `func(status, data)` once, on the loop thread, when the call is over however it
   ends. A unary handler that works after it has returned (it holds a reference
   to the call, see [Metadata](#metadata)) stops when `status->code` is
   `CANCELLED` or `DEADLINE_EXCEEDED`, and frees `data` there. A handler's answer
   to a call that is over is dropped; it must still call its closure.
 * **Passing it on:** a handler that makes a call of its own, with a client, tells
-  that call to stop from `fn`:
+  that call to stop from `func`:
 
         static void
         on_end(const ProtobufCGrpcCallStatus *status, void *data)

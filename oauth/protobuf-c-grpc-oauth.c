@@ -788,7 +788,7 @@ struct CurlJob {
 	bool get;
 	size_t n_header_lines;
 	char **header_lines;		/* "Name: value", n_header_lines of them */
-	ProtobufCGrpcTokenResponseFn done;
+	ProtobufCGrpcTokenResponseFunc done;
 	void *done_data;
 	int http_status;
 	size_t answer_len;
@@ -913,7 +913,7 @@ static void
 curl_job_answer(void *output, void *arg)
 {
 	CurlJob *job = arg;
-	ProtobufCGrpcTokenResponseFn done = job->done;
+	ProtobufCGrpcTokenResponseFunc done = job->done;
 	void *done_data = job->done_data;
 	static const char oom[] = "out of memory";
 
@@ -951,7 +951,7 @@ curl_job_background(void *arg)
 static void
 curl_transport_post(ProtobufCGrpcTokenTransport *self,
 		    const ProtobufCGrpcTokenRequest *request,
-		    ProtobufCGrpcTokenResponseFn done, void *done_data)
+		    ProtobufCGrpcTokenResponseFunc done, void *done_data)
 {
 	CurlPool *p = (CurlPool *) self;
 	CurlJob *job = calloc(1, sizeof(*job));
@@ -1031,7 +1031,7 @@ typedef struct {
 static void
 http1_transport_post(ProtobufCGrpcTokenTransport *self,
 		     const ProtobufCGrpcTokenRequest *request,
-		     ProtobufCGrpcTokenResponseFn done, void *done_data)
+		     ProtobufCGrpcTokenResponseFunc done, void *done_data)
 {
 	Http1Transport *t = (Http1Transport *) self;
 	ProtobufCGrpcHttp1Request r;

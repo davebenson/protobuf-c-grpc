@@ -932,14 +932,14 @@ protobuf_c_grpc__client_set_paused(ProtobufCGrpcClient *c, int64_t call_id,
 
 int
 protobuf_c_grpc__client_on_drained(ProtobufCGrpcClient *c, int64_t call_id,
-				    void (*fn)(void *), void *data)
+				    void (*func)(void *), void *data)
 {
 	Op *op = op_new(c, OP_DRAIN, NULL, NULL);
 
 	if (op == NULL)
 		return -1;
 	op->cancel_id = call_id;
-	op->drained = fn;
+	op->drained = func;
 	op->drained_data = data;
 	if (op_post(c, op) != 0) {
 		op_free(op);

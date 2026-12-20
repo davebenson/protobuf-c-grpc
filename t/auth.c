@@ -27,7 +27,7 @@ static ProtobufCGrpcIoSystem *tio;		/* only for the timers */
 
 typedef struct Later {
 	void *timer;
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 } Later;
 
@@ -35,20 +35,20 @@ static void
 later_fire(void *p)
 {
 	Later *l = p;
-	void (*fn)(void *) = l->fn;
+	void (*func)(void *) = l->func;
 	void *arg = l->arg;
 
 	tio->timer_free(tio, l->timer);
 	free(l);
-	fn(arg);
+	func(arg);
 }
 
 static void
-later(unsigned ms, void (*fn)(void *), void *arg)
+later(unsigned ms, void (*func)(void *), void *arg)
 {
 	Later *l = calloc(1, sizeof(*l));
 
-	l->fn = fn;
+	l->func = func;
 	l->arg = arg;
 	l->timer = tio->timer_new(tio, later_fire, l);
 	tio->timer_start(tio, l->timer, ms);

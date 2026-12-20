@@ -64,14 +64,14 @@ struct Chunk {
 
 struct ProtobufCTextParser {
 	const ProtobufCMessageDescriptor *desc;
-	ProtobufCTextMessageFn on_message;
+	ProtobufCTextMessageFunc on_message;
 	void *user_data;
 	unsigned flags;
 	unsigned max_depth;
 	size_t max_size;
 	ProtobufCAllocator *alloc;
 	int secure;
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 	ProtobufCTextError error;
 	int finished;

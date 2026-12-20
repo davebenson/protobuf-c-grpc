@@ -451,11 +451,11 @@ sync_target(ProtobufCSyncSvc *service, ProtobufCGrpc__Target *t)
 		t->timeout_ms = caller.timeout_ms;
 		t->begin_call = caller.begin_call;
 		t->begin_data = caller.data;
-		t->status_fn = caller.status;
+		t->status_func = caller.status;
 		t->status_data = caller.data;
 		t->request_headers = caller.request_headers;
 		t->n_request_headers = caller.n_request_headers;
-		t->headers_fn = caller.headers;
+		t->headers_func = caller.headers;
 		t->headers_data = caller.data;
 		t->compression = caller.compression;
 		return 0;
@@ -469,7 +469,7 @@ sync_target(ProtobufCSyncSvc *service, ProtobufCGrpc__Target *t)
 typedef struct {
 	bool done;			/* under the waiter's mu */
 	ProtobufCSyncCallResult result;
-	ProtobufCGrpcStatusFn status_fn;	/* the caller's own */
+	ProtobufCGrpcStatusFunc status_func;	/* the caller's own */
 	void *status_data;
 } Unary;
 
@@ -493,8 +493,8 @@ unary_status(const ProtobufCGrpcCallStatus *status, void *data)
 	ProtobufCErrorCode code = status->code;
 	const char *message = status->message;
 
-	if (u->status_fn != NULL)
-		u->status_fn(status, u->status_data);
+	if (u->status_func != NULL)
+		u->status_func(status, u->status_data);
 	if (code == PROTOBUF_C_ERROR_OK && response == NULL) {
 		code = PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
 		message = out_of_memory;
@@ -523,9 +523,9 @@ call_unary(ProtobufCGrpc__Target *t, unsigned method_index,
 	Unary u;
 
 	memset(&u, 0, sizeof u);
-	u.status_fn = t->status_fn;
+	u.status_func = t->status_func;
 	u.status_data = t->status_data;
-	t->status_fn = unary_status;
+	t->status_func = unary_status;
 	t->status_data = &u;
 	memset(&data, 0, sizeof data);
 	data.struct_size = sizeof data;
@@ -569,9 +569,9 @@ typedef struct {
 	ProtobufCGrpc__Waiter *waiter;
 	ProtobufCGrpcClient *client;	/* not to be used once `finished` */
 	size_t max_pending;
-	ProtobufCGrpcBeginCallFn begin_fn;	/* the caller's own */
+	ProtobufCGrpcBeginCallFunc begin_func;	/* the caller's own */
 	void *begin_data;
-	ProtobufCGrpcStatusFn status_fn;
+	ProtobufCGrpcStatusFunc status_func;
 	void *status_data;
 	ProtobufCPullStream *requests;	/* NULL once closed */
 	ProtobufCPushStream *up;	/* NULL once finished */
@@ -642,8 +642,8 @@ stream_begin(const ProtobufCGrpcBeginCallInfo *info, void *data)
 	pthread_mutex_lock(&s->waiter->mu);
 	s->call_id = info->call_id;
 	pthread_mutex_unlock(&s->waiter->mu);
-	if (s->begin_fn != NULL)
-		s->begin_fn(info, s->begin_data);
+	if (s->begin_func != NULL)
+		s->begin_func(info, s->begin_data);
 }
 
 /* ---- the loop's side ---- */
@@ -1037,7 +1037,7 @@ stream_start(ProtobufCGrpc__Target *t, const ProtobufCSvcMethodDescriptor *m,
 	}
 	s->client = t->client;
 	s->max_pending = protobuf_c_grpc__client_max_pending(t->client);
-	s->begin_fn = t->begin_call;
+	s->begin_func = t->begin_call;
 	s->begin_data = t->begin_data;
 	t->begin_call = stream_begin;
 	t->begin_data = s;
@@ -1142,8 +1142,8 @@ upload_status(const ProtobufCGrpcCallStatus *status, void *data)
 {
 	Stream *s = data;
 
-	if (s->status_fn != NULL)
-		s->status_fn(status, s->status_data);
+	if (s->status_func != NULL)
+		s->status_func(status, s->status_data);
 	if (status->code == PROTOBUF_C_ERROR_OK && s->response == NULL)
 		queue_finish(s, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			     out_of_memory, NULL);
@@ -1170,9 +1170,9 @@ call_streaming_input(ProtobufCGrpc__Target *t, unsigned method_index,
 		return result_error(PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 				    out_of_memory);
 	}
-	s->status_fn = t->status_fn;
+	s->status_func = t->status_func;
 	s->status_data = t->status_data;
-	t->status_fn = upload_status;
+	t->status_func = upload_status;
 	t->status_data = s;
 	data.closure = upload_response;
 	data.closure_data = s;

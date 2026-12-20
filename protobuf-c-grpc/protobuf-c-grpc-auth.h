@@ -206,7 +206,7 @@ ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_new_basic(
  * now or later. `token` and `info` are valid only until this function
  * returns, even if the answer comes later: copy what you need to keep.
  */
-typedef void (*ProtobufCGrpcBearerVerifyFn)(
+typedef void (*ProtobufCGrpcBearerVerifyFunc)(
 	void *user_data, const char *token, const ProtobufCGrpcAuthCallInfo *info,
 	ProtobufCGrpcAuthDone done, void *done_data);
 
@@ -215,7 +215,7 @@ typedef struct ProtobufCGrpcBearerAuthOptions {
 	/** sizeof(ProtobufCGrpcBearerAuthOptions). */
 	size_t struct_size;
 	/** Required. */
-	ProtobufCGrpcBearerVerifyFn verify;
+	ProtobufCGrpcBearerVerifyFunc verify;
 	void *user_data;
 	/** Optional: called with `user_data` when the authenticator is
 	 *  destroyed. */
@@ -250,7 +250,7 @@ ProtobufCGrpcServerAuth *protobuf_c_grpc_server_auth_new_bearer(
  * nothing extra. `info` is valid only until the function returns, like the
  * arguments of ProtobufCGrpcServerAuth::check.
  */
-typedef void (*ProtobufCGrpcAuthorizerFn)(
+typedef void (*ProtobufCGrpcAuthorizerFunc)(
 	const ProtobufCGrpcAuthCallInfo *info, void *authorizer_data,
 	ProtobufCGrpcAuthDone done, void *done_data);
 
@@ -304,7 +304,7 @@ typedef struct ProtobufCGrpcBasicAuthUser {
 	const char *hashed_password;
 	/** Optional: decides which calls this user may make, after the
 	 *  password is right. NULL allows every call. */
-	ProtobufCGrpcAuthorizerFn authorizer;
+	ProtobufCGrpcAuthorizerFunc authorizer;
 	/** Passed to `authorizer`. */
 	void *authorizer_data;
 	/** Optional: called with `authorizer_data` when the authenticator is

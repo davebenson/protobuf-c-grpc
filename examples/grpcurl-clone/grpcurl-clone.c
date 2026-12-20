@@ -619,7 +619,7 @@ split_address(const Opts *o, const char *address, char **host, unsigned *port)
 /* ================================================================== */
 /* one call, on either API */
 
-typedef void (*ResponseFn)(const ProtobufCMessage *response, void *data);
+typedef void (*ResponseFunc)(const ProtobufCMessage *response, void *data);
 
 typedef struct {
 	const Opts *o;
@@ -631,7 +631,7 @@ typedef struct {
 	unsigned method_index;
 	size_t n_requests;
 	ProtobufCMessage **requests;
-	ResponseFn on_response;
+	ResponseFunc on_response;
 	void *on_response_data;
 	/* the outcome */
 	ProtobufCGrpcStatus *status;		/* the details of a failure, if any */

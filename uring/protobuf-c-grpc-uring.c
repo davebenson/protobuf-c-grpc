@@ -60,7 +60,7 @@ struct Op {
 typedef struct Task Task;
 struct Task {
 	Task *next;
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 };
 
@@ -210,14 +210,14 @@ op_cancel(Loop *loop, Op *op)
 /* ---- tasks ---- */
 
 static int
-task_post(Loop *loop, void (*fn)(void *), void *arg)
+task_post(Loop *loop, void (*func)(void *), void *arg)
 {
 	Task *t = malloc(sizeof(*t));
 
 	if (t == NULL)
 		return -1;
 	t->next = NULL;
-	t->fn = fn;
+	t->func = func;
 	t->arg = arg;
 	if (loop->tasks_tail != NULL)
 		loop->tasks_tail->next = t;
@@ -236,7 +236,7 @@ tasks_run(Loop *loop)
 		loop->tasks = t->next;
 		if (loop->tasks == NULL)
 			loop->tasks_tail = NULL;
-		t->fn(t->arg);
+		t->func(t->arg);
 		free(t);
 	}
 }
@@ -244,7 +244,7 @@ tasks_run(Loop *loop)
 /* ---- posting from other threads ---- */
 
 static int
-uring_post(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *arg)
+uring_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *arg)
 {
 	Loop *loop = ((UringIo *) io)->loop;
 	Task *t = malloc(sizeof(*t));
@@ -253,7 +253,7 @@ uring_post(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *arg)
 	if (t == NULL)
 		return -1;
 	t->next = NULL;
-	t->fn = fn;
+	t->func = func;
 	t->arg = arg;
 	pthread_mutex_lock(&loop->post_mutex);
 	if (loop->posted_tail != NULL)

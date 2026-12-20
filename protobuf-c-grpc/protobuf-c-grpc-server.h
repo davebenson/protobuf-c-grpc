@@ -168,8 +168,8 @@ struct ProtobufCGrpcServerOptions {
 	uint64_t default_timeout_ms;
 	/** The longest deadline (ms) a client may ask for; 0 = unlimited. */
 	uint64_t max_timeout_ms;
-	/** Optional; see ProtobufCGrpcCallDoneFn. */
-	ProtobufCGrpcCallDoneFn on_call_done;
+	/** Optional; see ProtobufCGrpcCallDoneFunc. */
+	ProtobufCGrpcCallDoneFunc on_call_done;
 	void *user_data;
 	/**
 	 * Nonzero: a service handler may call its response closure from any
@@ -308,7 +308,7 @@ struct ProtobufCGrpcServerOptions {
 	 * The tracer is not owned: it must be there until `release_tracer` (or, without
 	 * one, for ever).
 	 */
-	ProtobufCGrpcGetTracerFn get_optional_tracer;
+	ProtobufCGrpcGetTracerFunc get_optional_tracer;
 	/** Optional: told when a call is done with the tracer that it was given (its
 	 *  last event has been delivered), to free one that was made for the call. */
 	void (*release_tracer)(void *tracer_data, ProtobufCGrpcObserver *tracer);
@@ -539,7 +539,7 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_set_compression(
 	ProtobufCGrpcServerCall *call, ProtobufCGrpcCompressionMode mode);
 
 /**
- * Be told when the call is over, however it ends: `fn(status, data)` is called
+ * Be told when the call is over, however it ends: `func(status, data)` is called
  * once, with the status it ends with: OK or the handler's own error when the
  * handler answered, CANCELLED when the client cancelled it or the connection was
  * lost, DEADLINE_EXCEEDED when its deadline passed. The status is valid only
@@ -559,7 +559,7 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_set_compression(
  * from inside the handler or with a reference. Returns OK, or FAILED_PRECONDITION.
  */
 ProtobufCErrorCode protobuf_c_grpc_server_call_on_end(
-	ProtobufCGrpcServerCall *call, ProtobufCGrpcStatusFn fn, void *data);
+	ProtobufCGrpcServerCall *call, ProtobufCGrpcStatusFunc func, void *data);
 
 /* ------------------------------------------------------------------ */
 /* Statistics (see protobuf-c-grpc-stats.h) */

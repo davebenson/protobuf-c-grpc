@@ -877,13 +877,13 @@ protobuf_c_registry_namespace_find_service(const ProtobufCRegistryNamespace *ns,
 /* ---- iterating ---- */
 
 typedef union {
-	ProtobufCRegistryMessageFn message;
-	ProtobufCRegistryEnumFn enumeration;
-	ProtobufCRegistryServiceFn service;
+	ProtobufCRegistryMessageFunc message;
+	ProtobufCRegistryEnumFunc enumeration;
+	ProtobufCRegistryServiceFunc service;
 } Callback;
 
 static protobuf_c_boolean
-foreach_in(const ProtobufCRegistryNamespace *ns, Kind kind, Callback fn, void *data)
+foreach_in(const ProtobufCRegistryNamespace *ns, Kind kind, Callback func, void *data)
 {
 	const Table *t = kind == K_MESSAGE ? &ns->messages
 			 : kind == K_ENUM ? &ns->enums : &ns->services;
@@ -894,49 +894,49 @@ foreach_in(const ProtobufCRegistryNamespace *ns, Kind kind, Callback fn, void *d
 		protobuf_c_boolean go;
 
 		if (kind == K_MESSAGE)
-			go = fn.message(item, data);
+			go = func.message(item, data);
 		else if (kind == K_ENUM)
-			go = fn.enumeration(item, data);
+			go = func.enumeration(item, data);
 		else
-			go = fn.service(item, data);
+			go = func.service(item, data);
 		if (!go)
 			return 0;
 	}
 	for (i = 0; i < ns->namespaces.n; i++)
-		if (!foreach_in(ns->namespaces.entries[i].item, kind, fn, data))
+		if (!foreach_in(ns->namespaces.entries[i].item, kind, func, data))
 			return 0;
 	return 1;
 }
 
 protobuf_c_boolean
 protobuf_c_registry_namespace_foreach_message(const ProtobufCRegistryNamespace *ns,
-					      ProtobufCRegistryMessageFn fn,
+					      ProtobufCRegistryMessageFunc func,
 					      void *user_data)
 {
 	Callback cb;
 
-	cb.message = fn;
+	cb.message = func;
 	return foreach_in(ns, K_MESSAGE, cb, user_data);
 }
 
 protobuf_c_boolean
 protobuf_c_registry_namespace_foreach_enum(const ProtobufCRegistryNamespace *ns,
-					   ProtobufCRegistryEnumFn fn, void *user_data)
+					   ProtobufCRegistryEnumFunc func, void *user_data)
 {
 	Callback cb;
 
-	cb.enumeration = fn;
+	cb.enumeration = func;
 	return foreach_in(ns, K_ENUM, cb, user_data);
 }
 
 protobuf_c_boolean
 protobuf_c_registry_namespace_foreach_service(const ProtobufCRegistryNamespace *ns,
-					      ProtobufCRegistryServiceFn fn,
+					      ProtobufCRegistryServiceFunc func,
 					      void *user_data)
 {
 	Callback cb;
 
-	cb.service = fn;
+	cb.service = func;
 	return foreach_in(ns, K_SERVICE, cb, user_data);
 }
 

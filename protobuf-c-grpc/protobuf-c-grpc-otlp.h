@@ -41,8 +41,8 @@ typedef struct ProtobufCGrpcOtlpAttribute {
 } ProtobufCGrpcOtlpAttribute;
 
 /** Told of the outcome of an export (see ProtobufCGrpcOtlpOptions::on_export). */
-typedef void (*ProtobufCGrpcOtlpResultFn)(void *data, ProtobufCErrorCode status,
-					  int64_t rejected_data_points, const char *message);
+typedef void (*ProtobufCGrpcOtlpResultFunc)(void *data, ProtobufCErrorCode status,
+					    int64_t rejected_data_points, const char *message);
 
 /** Options; see the note about options structs in protobuf-c-grpc.h. */
 typedef struct ProtobufCGrpcOtlpOptions {
@@ -76,7 +76,7 @@ typedef struct ProtobufCGrpcOtlpOptions {
 	/** Optional: called when an export ends, with its status, the number of
 	 *  data points that the collector rejected (a partial success) and the
 	 *  collector's message, if any. */
-	ProtobufCGrpcOtlpResultFn on_export;
+	ProtobufCGrpcOtlpResultFunc on_export;
 	void *data;
 	/**
 	 * The standard attributes of a service, `service.namespace`, `service.instance.id` and
@@ -107,7 +107,7 @@ ProtobufCGrpcOtlpExporter *protobuf_c_grpc_otlp_exporter_new(
  * freed).
  */
 int protobuf_c_grpc_otlp_exporter_flush(ProtobufCGrpcOtlpExporter *exporter,
-					ProtobufCGrpcOtlpResultFn done, void *data);
+					ProtobufCGrpcOtlpResultFunc done, void *data);
 
 /** How the exports went so far. */
 typedef struct ProtobufCGrpcOtlpExporterStats {

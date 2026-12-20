@@ -2960,7 +2960,7 @@ typedef enum {
 } NumState;
 
 struct ProtobufCJsonParser {
-	ProtobufCJsonMessageFn on_message;
+	ProtobufCJsonMessageFunc on_message;
 	void *user_data;
 	unsigned flags;
 	unsigned max_depth;

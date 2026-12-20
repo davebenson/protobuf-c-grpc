@@ -143,7 +143,7 @@ from_json(const ProtobufCMessageDescriptor *desc, const char *json)
 	ProtobufCJsonParser *r;
 
 	o.descriptor = desc;
-	o.on_message = (ProtobufCJsonMessageFn) keep_packed;
+	o.on_message = (ProtobufCJsonMessageFunc) keep_packed;
 	o.user_data = &p;
 	r = protobuf_c_json_parser_new(&o);
 	test_assert(protobuf_c_json_parser_feed(r, strlen(json), json) && protobuf_c_json_parser_finish(r));

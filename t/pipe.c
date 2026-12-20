@@ -16,19 +16,19 @@
 
 #define MAX_TASKS 64
 static struct {
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 } tasks[MAX_TASKS];
 static int n_tasks, refuse;
 
 static int
-schedule(void *data, void (*fn)(void *), void *arg)
+schedule(void *data, void (*func)(void *), void *arg)
 {
 	test_assert(data == tasks);
 	if (refuse)
 		return -1;
 	test_assert(n_tasks < MAX_TASKS);
-	tasks[n_tasks].fn = fn;
+	tasks[n_tasks].func = func;
 	tasks[n_tasks++].arg = arg;
 	return 0;
 }
@@ -37,15 +37,15 @@ schedule(void *data, void (*fn)(void *), void *arg)
 static int
 run_one(void)
 {
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 
 	if (n_tasks == 0)
 		return 0;
-	fn = tasks[0].fn;
+	func = tasks[0].func;
 	arg = tasks[0].arg;
 	memmove(tasks, tasks + 1, (size_t) --n_tasks * sizeof tasks[0]);
-	fn(arg);
+	func(arg);
 	return 1;
 }
 

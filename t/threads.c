@@ -242,9 +242,9 @@ on_sum(const Example__HelloReply *r, const ProtobufCError *error, void *d)
 }
 
 static ProtobufCPushStream *
-replies_to(ProtobufCAsyncSvcClosure fn, void *data)
+replies_to(ProtobufCAsyncSvcClosure func, void *data)
 {
-	return test_responses(&example__hello_reply__descriptor, fn, data);
+	return test_responses(&example__hello_reply__descriptor, func, data);
 }
 
 static ProtobufCAsyncSvc *svc;	/* obtained on the loop thread */

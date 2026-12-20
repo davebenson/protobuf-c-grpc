@@ -255,19 +255,19 @@ struct ProtobufCGrpcIoSystem {
 
 	/**
 	 * Optional, and the one member that may be called from any thread:
-	 * arrange for `fn(data)` to be called from the event loop's thread,
-	 * and wake the loop if it is waiting. `fn` is never called from inside
+	 * arrange for `func(data)` to be called from the event loop's thread,
+	 * and wake the loop if it is waiting. `func` is never called from inside
 	 * this call (not even when it is made from the loop's thread), and
 	 * posted functions run in the order they were posted. Returns 0, or -1
-	 * (and then `fn` will not be called).
+	 * (and then `func` will not be called).
 	 *
-	 * The caller must keep the system alive until `fn` has run. Posted
+	 * The caller must keep the system alive until `func` has run. Posted
 	 * functions do not keep the loop running: a program that expects
 	 * them must keep the loop alive itself, as it would to wait for a
 	 * network event. A system without `post` cannot serve clients created
 	 * with `thread_safe`.
 	 */
-	int (*post)(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *data);
+	int (*post)(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *data);
 
 	/**
 	 * Optional: run one iteration of the loop, dispatching what is due and
@@ -283,19 +283,19 @@ struct ProtobufCGrpcIoSystem {
 	int (*run_once)(ProtobufCGrpcIoSystem *io, int timeout_ms);
 
 	/**
-	 * Optional: call `fn(data)` once, from the loop's thread, at the next
+	 * Optional: call `func(data)` once, from the loop's thread, at the next
 	 * iteration hook (see add_iteration_hook): a one-shot hook. Called
-	 * from the loop's thread, and `fn` never runs inside this call. `fn`
+	 * from the loop's thread, and `func` never runs inside this call. `func`
 	 * may defer again, which takes effect at the next iteration, not this
 	 * one. The order of several deferrals is not specified. Like
 	 * `post`, a deferral does not keep the loop running. The caller keeps
-	 * the system alive until `fn` has run. Returns 0, or -1 (and then
-	 * `fn` will not be called).
+	 * the system alive until `func` has run. Returns 0, or -1 (and then
+	 * `func` will not be called).
 	 *
 	 * Call protobuf_c_grpc_io_defer(), not this member: it makes do with
 	 * add_iteration_hook() for a system that has none.
 	 */
-	int (*defer)(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *data);
+	int (*defer)(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *data);
 
 	/**
 	 * Optional: call `run(data)` on another thread, not the loop's, then
@@ -348,10 +348,10 @@ int protobuf_c_grpc_io_fd_peer_address(int fd, struct sockaddr_storage *addr,
 					socklen_t *len);
 
 /**
- * Call `fn(data)` once from the loop's thread at the next iteration hook, as
+ * Call `func(data)` once from the loop's thread at the next iteration hook, as
  * the `defer` member describes. Works on every system. Returns 0 or -1.
  */
-int protobuf_c_grpc_io_defer(ProtobufCGrpcIoSystem *io, void (*fn)(void *),
+int protobuf_c_grpc_io_defer(ProtobufCGrpcIoSystem *io, void (*func)(void *),
 			      void *data);
 
 /**

@@ -246,7 +246,7 @@ struct Call {
 	int cancel_code;		/* what `cancelled` ends with */
 	const char *cancel_message;
 	char *cancel_text;		/* its copy, if it was the program's */
-	ProtobufCGrpcStatusFn status_fn;	/* NULL: nobody asked */
+	ProtobufCGrpcStatusFunc status_func;	/* NULL: nobody asked */
 	void *status_data;
 	int64_t call_id;		/* client calls; 0: none */
 	bool cancelled;			/* by the program; not yet or just done */
@@ -266,7 +266,7 @@ struct Call {
 	/* client: the headers of the request, and of the response */
 	size_t n_req_headers;
 	ProtobufCGrpcHeader *req_headers;	/* one allocation; NULL: none */
-	ProtobufCGrpcHeadersFn headers_fn;	/* NULL: nobody asked */
+	ProtobufCGrpcHeadersFunc headers_func;	/* NULL: nobody asked */
 	void *headers_data;
 	ProtobufCGrpcHeader *rcv;	/* the part of the response arriving: */
 	size_t n_rcv, cap_rcv, rcv_bytes;	/* (strings owned, one each) */
@@ -311,7 +311,7 @@ struct ProtobufCGrpcServerCall {
 	ProtobufCGrpcCompressionMode compression;	/* set_compression() */
 	bool set_compression_called;
 	bool compression_decided;	/* too late for set_compression() */
-	ProtobufCGrpcStatusFn end_fn;	/* told when it ends; then NULL */
+	ProtobufCGrpcStatusFunc end_func;	/* told when it ends; then NULL */
 	void *end_data;
 };
 
@@ -344,7 +344,7 @@ static void
 server_call_ended(Call *c, int status)
 {
 	ProtobufCGrpcServerCall *m = c->meta;
-	ProtobufCGrpcStatusFn fn;
+	ProtobufCGrpcStatusFunc func;
 	void *data;
 
 	if (m == NULL)
@@ -352,18 +352,18 @@ server_call_ended(Call *c, int status)
 	pthread_mutex_lock(&m->mu);
 	m->ended = true;
 	m->end_status = status;
-	fn = m->end_fn;
+	func = m->end_func;
 	data = m->end_data;
-	m->end_fn = NULL;
+	m->end_func = NULL;
 	pthread_mutex_unlock(&m->mu);
-	if (fn != NULL) {
+	if (func != NULL) {
 		ProtobufCGrpcCallStatus st;
 
 		memset(&st, 0, sizeof st);
 		st.struct_size = sizeof st;
 		st.code = (ProtobufCErrorCode) status;
 		c->refs++;		/* it may do anything */
-		fn(&st, data);
+		func(&st, data);
 		call_unref(c);
 	}
 }
@@ -575,7 +575,7 @@ nv_lit(const char *name, const char *value)
 }
 
 void
-protobuf_c_grpc__tell_status(ProtobufCGrpcStatusFn fn, int code,
+protobuf_c_grpc__tell_status(ProtobufCGrpcStatusFunc func, int code,
 			      const char *message, const ProtobufCError *error,
 			      void *data)
 {
@@ -583,11 +583,11 @@ protobuf_c_grpc__tell_status(ProtobufCGrpcStatusFn fn, int code,
 		sizeof st, (ProtobufCErrorCode) code, message, error
 	};
 
-	fn(&st, data);
+	func(&st, data);
 }
 
 void
-protobuf_c_grpc__call_done(ProtobufCGrpcCallDoneFn fn,
+protobuf_c_grpc__call_done(ProtobufCGrpcCallDoneFunc func,
 			    const ProtobufCSvcMethodDescriptor *method, int code,
 			    const char *message, const ProtobufCError *error,
 			    void *user_data)
@@ -596,7 +596,7 @@ protobuf_c_grpc__call_done(ProtobufCGrpcCallDoneFn fn,
 		sizeof st, (ProtobufCErrorCode) code, message, error
 	};
 
-	fn(method, &st, user_data);
+	func(method, &st, user_data);
 }
 
 static void conn_note_streams(ProtobufCGrpcConn *conn);
@@ -1418,19 +1418,19 @@ read_data_cb(nghttp2_conn *ng, int64_t stream_id, nghttp2_vec *vec,
 static void
 call_drained(Call *c)
 {
-	void (*fn)(void *) = c->drained;
+	void (*func)(void *) = c->drained;
 
-	if (fn != NULL) {
+	if (func != NULL) {
 		c->drained = NULL;
-		fn(c->drained_data);
+		func(c->drained_data);
 	}
 }
 
 void
-protobuf_c_grpc__call_on_drained(Call *c, void (*fn)(void *), void *data)
+protobuf_c_grpc__call_on_drained(Call *c, void (*func)(void *), void *data)
 {
 	call_drained(c);		/* one at a time */
-	c->drained = fn;
+	c->drained = func;
 	c->drained_data = data;
 	if (c->done || c->conn == NULL ||
 	    (c->stream_id >= 0 && c->pend_len == 0 && c->infl == NULL))
@@ -1463,14 +1463,14 @@ write_stream_data_offset_cb(nghttp2_conn *ng, int64_t stream_id,
 /* ------------------------------------------------------------------ */
 /* message framing (both directions) */
 
-typedef int (*MessageFn)(Call *c, size_t len, const uint8_t *data);
+typedef int (*MessageFunc)(Call *c, size_t len, const uint8_t *data);
 
 /*
- * Feed body bytes; calls `fn` for each complete message. Returns 0 or a
+ * Feed body bytes; calls `func` for each complete message. Returns 0 or a
  * gRPC status code describing a framing problem.
  */
 static int
-call_feed(Call *c, size_t len, const uint8_t *data, MessageFn fn)
+call_feed(Call *c, size_t len, const uint8_t *data, MessageFunc func)
 {
 	while (len > 0) {
 		if (!c->in_msg) {
@@ -1543,10 +1543,10 @@ call_feed(Call *c, size_t len, const uint8_t *data, MessageFn fn)
 					c->err_why = "message did not decompress";
 					return PROTOBUF_C_ERROR_INTERNAL;
 				}
-				rv = fn(c, plain_len, plain);
+				rv = func(c, plain_len, plain);
 				free(plain);
 			} else {
-				rv = fn(c, c->msg_len, c->msg);
+				rv = func(c, c->msg_len, c->msg);
 				free(c->msg);
 				c->msg = NULL;
 			}
@@ -2284,12 +2284,12 @@ protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call)
 
 ProtobufCErrorCode
 protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
-				    ProtobufCGrpcStatusFn fn, void *data)
+				    ProtobufCGrpcStatusFunc func, void *data)
 {
 	bool ended;
 	int status;
 
-	if (m == NULL || fn == NULL)
+	if (m == NULL || func == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	pthread_mutex_lock(&m->mu);
 	if (!server_call_usable(m) || m->on_end_called ||
@@ -2301,7 +2301,7 @@ protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
 	ended = m->ended;
 	status = m->end_status;
 	if (!ended) {
-		m->end_fn = fn;
+		m->end_func = func;
 		m->end_data = data;
 	}
 	pthread_mutex_unlock(&m->mu);
@@ -2311,7 +2311,7 @@ protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *m,
 		memset(&st, 0, sizeof st);
 		st.struct_size = sizeof st;
 		st.code = (ProtobufCErrorCode) status;
-		fn(&st, data);
+		func(&st, data);
 	}
 	return PROTOBUF_C_ERROR_OK;
 }
@@ -3033,8 +3033,8 @@ client_complete_fail(Call *c, int status, const char *message,
 				closure(NULL, &error, c->closure_data);
 		}
 	}
-	if (c->status_fn != NULL)	/* the very last thing */
-		protobuf_c_grpc__tell_status(c->status_fn, status, message,
+	if (c->status_func != NULL)	/* the very last thing */
+		protobuf_c_grpc__tell_status(c->status_func, status, message,
 					      &error, c->status_data);
 	protobuf_c_error_clear(&error);	/* the details' list: the data is not ours */
 	call_unref(c);
@@ -3411,7 +3411,7 @@ protobuf_c_grpc__refuse_requests(ProtobufCPushStream *requests)
 
 void
 protobuf_c_grpc__fail_unstarted_why(const ProtobufCGrpc__Target *t,
-				     ProtobufCGrpcCallDoneFn on_call_done,
+				     ProtobufCGrpcCallDoneFunc on_call_done,
 				     void *user_data,
 				     const ProtobufCSvcMethodDescriptor *method,
 				     const ProtobufCAsyncInvokeData *data,
@@ -3443,15 +3443,15 @@ protobuf_c_grpc__fail_unstarted_why(const ProtobufCGrpc__Target *t,
 		protobuf_c_push_stream_error(data->responses, &error);
 	else if (data->closure != NULL)
 		data->closure(NULL, &error, data->closure_data);
-	if (t->status_fn != NULL)
-		protobuf_c_grpc__tell_status(t->status_fn, code, message, &error,
+	if (t->status_func != NULL)
+		protobuf_c_grpc__tell_status(t->status_func, code, message, &error,
 					      t->status_data);
 	protobuf_c_error_clear(&error);
 }
 
 void
 protobuf_c_grpc__fail_unstarted(const ProtobufCGrpc__Target *t,
-				 ProtobufCGrpcCallDoneFn on_call_done,
+				 ProtobufCGrpcCallDoneFunc on_call_done,
 				 void *user_data,
 				 const ProtobufCSvcMethodDescriptor *method,
 				 const ProtobufCAsyncInvokeData *data,
@@ -3616,11 +3616,11 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		c->vresp = cs->validators[index].resp;
 	}
 	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
-	c->status_fn = t->status_fn;
+	c->status_func = t->status_func;
 	c->status_data = t->status_data;
 	c->out_comp = choose_compressor(conn, t->compression, conn->accept->known,
 					conn->accept->mask);
-	c->headers_fn = t->headers_fn;
+	c->headers_func = t->headers_func;
 	c->headers_data = t->headers_data;
 	if (t->n_request_headers > 0) {
 		bool nomem;
@@ -3777,11 +3777,11 @@ protobuf_c_grpc__resolve(ProtobufCAsyncSvc *service, ProtobufCGrpc__Target *t)
 		t->timeout_ms = caller.timeout_ms;
 		t->begin_call = caller.begin_call;
 		t->begin_data = caller.data;
-		t->status_fn = caller.status;
+		t->status_func = caller.status;
 		t->status_data = caller.data;
 		t->request_headers = caller.request_headers;
 		t->n_request_headers = caller.n_request_headers;
-		t->headers_fn = caller.headers;
+		t->headers_func = caller.headers;
 		t->headers_data = caller.data;
 		t->compression = caller.compression;
 	} else if (service->invoke == client_invoke) {
@@ -3988,7 +3988,7 @@ client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
 {
 	char *name, *value;
 
-	if ((c->headers_fn == NULL &&
+	if ((c->headers_func == NULL &&
 	     !call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS, PROTOBUF_C_GRPC_LOG_DEBUG)) ||
 	    c->done || c->cancelled || header_is_ours(n))
 		return;
@@ -4040,7 +4040,7 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 	if (c->n_rcv > 0 && !c->done && !c->cancelled && !c->rcv_informational)
 		call_note_headers(c, kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "initial" : "trailers",
 				  c->n_rcv, c->rcv);
-	if (c->n_rcv > 0 && c->headers_fn != NULL && !c->done && !c->cancelled &&
+	if (c->n_rcv > 0 && c->headers_func != NULL && !c->done && !c->cancelled &&
 	    !c->rcv_informational) {
 		ProtobufCGrpcHeadersInfo info;
 
@@ -4051,7 +4051,7 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 		info.headers = c->rcv;
 		info.n_headers = c->n_rcv;
 		c->refs++;		/* it may cancel the call, or free the client */
-		c->headers_fn(&info, c->headers_data);
+		c->headers_func(&info, c->headers_data);
 		call_unref(c);
 	}
 	rcv_clear(c);

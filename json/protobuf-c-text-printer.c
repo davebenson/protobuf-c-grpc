@@ -47,7 +47,7 @@ typedef struct {
 	ProtobufCBuffer *buffer;
 	unsigned flags;
 	unsigned depth;
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 	size_t n_fields;		/* written so far */
 	size_t n;

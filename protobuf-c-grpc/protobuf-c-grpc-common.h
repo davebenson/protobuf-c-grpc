@@ -52,7 +52,7 @@ const char *protobuf_c_grpc_status_name(ProtobufCErrorCode status);
  * `status` is only valid during the callback. `method` is NULL on the server when the request
  * named no known method (or was not gRPC).
  */
-typedef void (*ProtobufCGrpcCallDoneFn)(const ProtobufCSvcMethodDescriptor *method,
+typedef void (*ProtobufCGrpcCallDoneFunc)(const ProtobufCSvcMethodDescriptor *method,
 					 const ProtobufCGrpcCallStatus *status,
 					 void *user_data);
 
@@ -69,7 +69,7 @@ typedef void (*ProtobufCGrpcCallDoneFn)(const ProtobufCSvcMethodDescriptor *meth
 /* Per-call settings and status */
 
 /** The final status of one call; `status` is only valid during it. */
-typedef void (*ProtobufCGrpcStatusFn)(const ProtobufCGrpcCallStatus *status,
+typedef void (*ProtobufCGrpcStatusFunc)(const ProtobufCGrpcCallStatus *status,
 				       void *data);
 
 /**

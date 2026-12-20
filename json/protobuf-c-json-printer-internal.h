@@ -68,7 +68,7 @@ typedef struct {
 	JsonPrinter *w;
 	unsigned flags;			/* ProtobufCJsonPrintFlag */
 	unsigned depth;			/* of the containers that are open */
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 	size_t total;			/* bytes that were passed to the buffer */
 	size_t n;			/* bytes in buf */

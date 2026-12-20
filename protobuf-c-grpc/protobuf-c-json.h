@@ -110,7 +110,7 @@ protobuf_c_json_parser_free(r);
  * camelCase paths, the wrappers (`Int32Value`...) the bare value or `null`,
  * `Struct`, `Value` and `ListValue` any JSON object, value and array (a `null`
  * where a `Value` is expected is its `null_value`), and `Any` an object with
- * an `"@type"` member (see ::ProtobufCJsonResolveFn for how its type is found).
+ * an `"@type"` member (see ::ProtobufCJsonResolveFunc for how its type is found).
  * These forms are not objects, with the exception of `Struct` and `Any`, so
  * apart from those two they work as fields, elements and map values, not as the
  * type of the parser's top-level messages. Extensions are not supported.
@@ -128,7 +128,7 @@ protobuf_c_json_parser_free(r);
  * the read or the write. protobuf_c_json_resolve_in_list() is a ready-made one.
  */
 typedef const ProtobufCMessageDescriptor *
-(*ProtobufCJsonResolveFn)(void *user_data, const char *type_name);
+(*ProtobufCJsonResolveFunc)(void *user_data, const char *type_name);
 
 /** The data for protobuf_c_json_resolve_in_list(). */
 typedef struct {
@@ -137,7 +137,7 @@ typedef struct {
 } ProtobufCJsonDescriptorList;
 
 /**
- * A ProtobufCJsonResolveFn that looks the name up in a
+ * A ProtobufCJsonResolveFunc that looks the name up in a
  * ProtobufCJsonDescriptorList, which is passed as `user_data`:
  *
 ~~~{.c}
@@ -217,8 +217,8 @@ struct ProtobufCJsonError {
  * error ::PROTOBUF_C_JSON_ERROR_ABORTED. The callback must not call functions
  * of the parser that is calling it.
  */
-typedef protobuf_c_boolean (*ProtobufCJsonMessageFn)(const ProtobufCMessage *message,
-						     void *user_data);
+typedef protobuf_c_boolean (*ProtobufCJsonMessageFunc)(const ProtobufCMessage *message,
+						       void *user_data);
 
 typedef enum {
 	/**
@@ -256,7 +256,7 @@ struct ProtobufCJsonParserOptions {
 	/** Required: the type of the messages the input holds. */
 	const ProtobufCMessageDescriptor *descriptor;
 	/** Required: called with each message. */
-	ProtobufCJsonMessageFn on_message;
+	ProtobufCJsonMessageFunc on_message;
 	/** Passed to `on_message`. */
 	void *user_data;
 	/** Zero or more ::ProtobufCJsonParserFlag. */
@@ -273,7 +273,7 @@ struct ProtobufCJsonParserOptions {
 	ProtobufCAllocator *allocator;
 	/** Finds the types of `Any` messages; without it, an `Any` that has
 	 *  an "@type" cannot be read. */
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 };
 
@@ -575,9 +575,9 @@ typedef struct {
 	ProtobufCJsonPrintFormat format;
 	/** Settings of ::PROTOBUF_C_JSON_PRINT_FORMAT_FRACTURED; NULL for the defaults. */
 	const ProtobufCJsonFracturedOptions *fractured;
-	/** Finds the types of `Any` messages (see ::ProtobufCJsonResolveFn);
+	/** Finds the types of `Any` messages (see ::ProtobufCJsonResolveFunc);
 	 *  without it, an `Any` that holds something cannot be written. */
-	ProtobufCJsonResolveFn resolve;
+	ProtobufCJsonResolveFunc resolve;
 	void *resolve_data;
 	/** If not NULL, color the output. */
 	const ProtobufCJsonColors *colors;

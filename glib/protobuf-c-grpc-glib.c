@@ -129,7 +129,7 @@ typedef struct {
 /* ---- tasks ---- */
 
 typedef struct {
-	void (*fn)(void *);
+	void (*func)(void *);
 	void *arg;
 } Task;
 
@@ -137,23 +137,23 @@ static gboolean
 task_run(gpointer data)
 {
 	Task *t = data;
-	void (*fn)(void *) = t->fn;
+	void (*func)(void *) = t->func;
 	void *arg = t->arg;
 
 	free(t);
-	fn(arg);
+	func(arg);
 	return G_SOURCE_REMOVE;
 }
 
 static int
-task_post(GMainContext *ctx, void (*fn)(void *), void *arg)
+task_post(GMainContext *ctx, void (*func)(void *), void *arg)
 {
 	Task *t = malloc(sizeof(*t));
 	GSource *s;
 
 	if (t == NULL)
 		return -1;
-	t->fn = fn;
+	t->func = func;
 	t->arg = arg;
 	s = g_idle_source_new();
 	g_source_set_priority(s, G_PRIORITY_DEFAULT);
@@ -1017,9 +1017,9 @@ glib_remove_hook(ProtobufCGrpcIoSystem *io, void *hook)
 /* Sources may be attached to a context from any thread, which wakes it up, and
  * idle sources of one priority run in the order they were attached. */
 static int
-glib_post(ProtobufCGrpcIoSystem *io, void (*fn)(void *), void *data)
+glib_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *data)
 {
-	return task_post(((GlibIo *) io)->ctx, fn, data);
+	return task_post(((GlibIo *) io)->ctx, func, data);
 }
 
 /* ---- background work: a GThreadPool ---- */
