@@ -212,7 +212,8 @@ resource has `service.name` (`service_name`, else `unknown_service`), the standa
 instance id** when you run several replicas of one service (a host or pod name, a UUID): with none, the backend cannot tell them apart,
 and may merge their series or let them overwrite each other; `headers` go with every export (an API key).
 The temporality is cumulative, so an export that is lost, or skipped because
-the last one is still going, costs nothing: the next one has it all. The
+the last one is still going, costs nothing while the process lives: the next one
+has it all (see "Restarts" below). The
 metrics are those listed above, with OpenTelemetry's own names (`grpc.server.call.duration`,
 unit `s`), as `Sum` and `Histogram` data points with the attributes `grpc.method`,
 `grpc.status` and, for a client, `grpc.target`.
@@ -224,6 +225,20 @@ that succeeded and failed, those skipped, and the data points that a collector
 rejected (a partial success); `on_export` is told of each. It was checked
 against the OpenTelemetry Collector (v0.167), which parsed everything, with and
 without gzip.
+
+**Restarts.** The totals are of one run of the process: each data point says
+when its count started (`start_time_unix_nano`, when the registry was made).
+After a restart they begin again at zero with a new start time, which OTLP takes
+for a new count, not for a total that went down. Two things to know:
+
+* What was counted after the last export is lost with the process: up to
+  `interval_ms`. Before a planned stop, call
+  `protobuf_c_grpc_otlp_exporter_flush()` and wait for it.
+* A backend that ignores start times sees a reset only as a value that dropped
+  (as Prometheus's `rate()` does without them). If the new count has passed the
+  old one by the next sample, it is missed and the increase is under-counted.
+  A `service_instance_id` of its own for each run (a UUID) avoids that, at the
+  price of a new series at every restart.
 
 It needs protobuf-c 1.5.3 (the OTLP protos have proto3 `optional`, which
 protoc-gen-c 1.5.2 cannot make code for), and the OTLP protos are in `otlp/`.

@@ -29,7 +29,7 @@ was found by reading it and has not been tested.
 | [Keepalive](#keepalive) | Supported (off by default) |
 | [Load Balancing](#load-balancing) | Supported (optional library): DNS and `round_robin` |
 | [Metadata](#metadata) | Supported (headers and trailers, both ends) |
-| [OpenTelemetry Metrics](#opentelemetry-metrics) | By writing a stats observer |
+| [OpenTelemetry Metrics](#opentelemetry-metrics) | Supported (optional libraries): gRPC's names, pushed over OTLP |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
 | [Request Hedging](#request-hedging) | Missing |
@@ -859,16 +859,34 @@ should be designed together.
 
 [Guide](https://grpc.io/docs/guides/opentelemetry-metrics/)
 
-There is no OpenTelemetry plugin. You can write an *observer*
-([METRICS.md](METRICS.md)) that records into your OpenTelemetry meter: it is
-told when each call starts, sends or receives a message, and ends, with status
-and duration. That covers the call-started counters and duration histograms.
+gRPC's OpenTelemetry metrics (gRFC A66), under their own names (`grpc.server.call.duration`,
+`grpc.client.attempt.duration` and so on), come from the Prometheus library's registry with the
+`GRPC_OTEL` style, and `libprotobuf-c-grpc-otlp` pushes them to a collector over OTLP/gRPC:
+
+```c
+ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;
+ProtobufCGrpcPrometheus *prom = protobuf_c_grpc_prometheus_new(&po);
+/* prom's observers go in the `observers` of the server's or client's options */
+
+ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+co.host = "collector.example.com";      /* port 4317 */
+co.io = io;                             /* the loop it runs on */
+
+ProtobufCGrpcOtlpOptions oo = PROTOBUF_C_GRPC_OTLP_OPTIONS_INIT;
+oo.registry = prom;
+oo.client = &co;
+oo.service_name = "my-service";
+ProtobufCGrpcOtlpExporter *ex = protobuf_c_grpc_otlp_exporter_new(&oo);
+```
+
+See [METRICS.md](METRICS.md) for what is sent, and what happens on a restart. To record into an
+OpenTelemetry SDK's own meter instead, write an observer.
 
 **To improve**
 
-* An optional library implementing an observer with the standard instrument
-  names (`grpc.client.attempt.duration` and so on).
-* Tracing needs [metadata](#metadata), to carry the trace context.
+* Tracing: there are no spans. A `traceparent` header can be carried as [metadata](#metadata), and
+  an observer sees it, but nothing makes or exports spans.
 
 ## Performance Best Practices
 
