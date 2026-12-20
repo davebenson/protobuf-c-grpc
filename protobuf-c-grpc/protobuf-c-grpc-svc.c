@@ -72,8 +72,7 @@ protobuf_c_async_svc_invoke_internal(ProtobufCAsyncSvc *service,
 	 */
 	assert(data->method_index < service->descriptor->n_methods);
 	method = &service->descriptor->methods[data->method_index];
-	flags = protobuf_c_svc_descriptor_method_flags(service->descriptor,
-						       data->method_index);
+	flags = service->descriptor->methods[data->method_index].flags;
 	in = (flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) != 0;
 	out = (flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING) != 0;
 
@@ -214,8 +213,7 @@ protobuf_c_sync_svc_invoke_internal(ProtobufCSyncSvc *service,
 {
 	const ProtobufCSvcMethodDescriptor *method =
 		&service->descriptor->methods[data->method_index];
-	unsigned flags = protobuf_c_svc_descriptor_method_flags(
-		service->descriptor, data->method_index);
+	unsigned flags = service->descriptor->methods[data->method_index].flags;
 	SvcGenericHandler handler =
 		((SvcGenericHandler *) (service + 1))[data->method_index];
 	protobuf_c_boolean in = (flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) != 0;
@@ -298,8 +296,7 @@ protobuf_c_sync_svc_invoke(ProtobufCSyncSvc *service,
 
 	/* the kind of method is the one the caller means, whatever `service` is */
 	if (data->method_index < expected->n_methods) {
-		unsigned flags = protobuf_c_svc_descriptor_method_flags(
-			expected, data->method_index);
+		unsigned flags = expected->methods[data->method_index].flags;
 
 		method = &expected->methods[data->method_index];
 		in = (flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) != 0;

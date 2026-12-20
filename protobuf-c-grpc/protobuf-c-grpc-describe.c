@@ -956,7 +956,7 @@ fill_service(Arena *a, Google__Protobuf__ServiceDescriptorProto *p,
 		return NULL;
 	for (i = 0; i < d->n_methods; i++) {
 		const ProtobufCSvcMethodDescriptor *m = &d->methods[i];
-		unsigned flags = protobuf_c_svc_descriptor_method_flags(d, i);
+		unsigned flags = d->methods[i].flags;
 		Google__Protobuf__MethodDescriptorProto *mp = arena_alloc(a, sizeof *mp);
 
 		if (mp == NULL)

@@ -17,7 +17,7 @@ INPUT                  = README.md docs/USING.md docs/AUTH.md docs/TRANSPORTS.md
                          protobuf-c-grpc
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = NO
-EXCLUDE_PATTERNS       = *.pb-c.h */google/* */protobuf-c-grpc-internal.h */protobuf-c-grpc-subchannel.h */protobuf-c-grpc-idmap.h */*-helpers.h
+EXCLUDE_PATTERNS       = *.pb-c.h */google/* */protobuf-c-grpc-internal.h */protobuf-c-grpc-subchannel.h */protobuf-c-grpc-idmap.h */protobuf-c-grpc-svc.h */*-helpers.h
 USE_MDFILE_AS_MAINPAGE = README.md
 MARKDOWN_SUPPORT       = YES
 TOC_INCLUDE_HEADINGS   = 4

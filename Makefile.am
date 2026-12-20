@@ -173,6 +173,9 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc-error.h \
 	protobuf-c-grpc/protobuf-c-grpc-streams.h \
 	protobuf-c-grpc/protobuf-c-grpc-svc.h \
+	protobuf-c-grpc/protobuf-c-grpc-svc-descriptor.h \
+	protobuf-c-grpc/protobuf-c-grpc-async-svc.h \
+	protobuf-c-grpc/protobuf-c-grpc-sync-svc.h \
 	protobuf-c-grpc/protobuf-c-grpc-describe.h \
 	protobuf-c-grpc/protobuf-c-message-unpack.h \
 	protobuf-c-grpc/protobuf-c-json.h \

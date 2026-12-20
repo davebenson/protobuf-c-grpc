@@ -1036,7 +1036,7 @@ dispatch(Gateway *g)
 	}
 	if (d == NULL)
 		goto unknown;
-	if (protobuf_c_svc_descriptor_method_flags(d, (unsigned) mi) &
+	if (d->methods[mi].flags &
 	    (PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING | PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
 		send_error(g, PROTOBUF_C_ERROR_UNIMPLEMENTED, 501,
 			   "streaming methods are not available over HTTP/1.1", keep, NULL);

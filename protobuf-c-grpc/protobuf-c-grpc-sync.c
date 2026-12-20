@@ -1213,11 +1213,9 @@ sync_invoke(ProtobufCSyncSvc *service, const ProtobufCSyncInvokeData *data)
 	 * method, and the service is one of ours */
 	sync_target(service, &t);
 	m = &t.handle->descriptor->methods[data->method_index];
-	in = (protobuf_c_svc_descriptor_method_flags(t.handle->descriptor,
-				data->method_index) &
+	in = (t.handle->descriptor->methods[data->method_index].flags &
 	      PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) != 0;
-	out = (protobuf_c_svc_descriptor_method_flags(t.handle->descriptor,
-				data->method_index) &
+	out = (t.handle->descriptor->methods[data->method_index].flags &
 	       PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING) != 0;
 	if (!protobuf_c_grpc__client_is_foreign(t.client)) {
 		/* waiting here would be waiting for ourselves */

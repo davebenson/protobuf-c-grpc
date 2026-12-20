@@ -2897,8 +2897,7 @@ server_on_headers_end(Call *c, bool fin)
 					c->vreq = srv->validators[i][j].req;
 					c->vresp = srv->validators[i][j].resp;
 				}
-				c->stream_flags = protobuf_c_svc_descriptor_method_flags(
-					d, (unsigned) j);
+				c->stream_flags = d->methods[j].flags;
 				goto found;
 			}
 		}
@@ -3594,7 +3593,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		c->vreq = cs->validators[index].req;
 		c->vresp = cs->validators[index].resp;
 	}
-	c->stream_flags = protobuf_c_svc_descriptor_method_flags(d, index);
+	c->stream_flags = d->methods[index].flags;
 	c->status_func = t->status_func;
 	c->status_data = t->status_data;
 	c->out_comp = choose_compressor(conn, t->compression, conn->accept->known,
@@ -3792,7 +3791,7 @@ protobuf_c_grpc__invoke(const ProtobufCGrpc__Target *t,
 		? given->struct_size : sizeof data);
 	data.struct_size = sizeof data;
 	assert(data.method_index < d->n_methods);
-	flags = protobuf_c_svc_descriptor_method_flags(d, data.method_index);
+	flags = d->methods[data.method_index].flags;
 	if (flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) {
 		assert(data.requests != NULL);
 		data.input = NULL;
