@@ -575,7 +575,7 @@ turn.
 #include <protobuf-c-grpc/protobuf-c-grpc-poll.h>
 #include "greeter.svc.pb-c.h"
 
-static ProtobufCGrpcPollLoop *loop;
+static ProtobufCGrpcIoSystem *io;
 static int pending = 4;
 
 static void
@@ -587,19 +587,18 @@ on_reply(const Example__HelloReply *reply, const ProtobufCError *error, void *da
     else
         fprintf(stderr, "failed: %s\n", error->message ? error->message : "?");
     if (--pending == 0)        /* the resolver's timer keeps the loop alive: stop it */
-        protobuf_c_grpc_poll_loop_stop(loop);
+        protobuf_c_grpc_poll_stop(io);
 }
 
 int
 main(void)
 {
-    loop = protobuf_c_grpc_poll_loop_new();
-    ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
-    po.loop = loop;
+    io = protobuf_c_grpc_io_system_new_poll(NULL);
+    io->ref(io);               /* ours too: we run it after the client is gone */
 
     /* the client: what it calls itself (the service's name and port), and its I/O system */
     ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-    co.io = protobuf_c_grpc_io_system_new_poll(&po);
+    co.io = io;
     co.host = "greeter.example.com";
     co.port = 50051;
 
@@ -631,9 +630,9 @@ main(void)
     for (int i = 0; i < 4; i++)         /* the calls go to the servers in turn */
         example__greeter__async_svc__say_hello(greeter, &req, on_reply, NULL);
 
-    protobuf_c_grpc_poll_loop_run(loop);   /* until the last call is done */
+    protobuf_c_grpc_poll_run(io);   /* until the last call is done */
     protobuf_c_grpc_client_free(client);
-    protobuf_c_grpc_poll_loop_run(loop);   /* lets the resolver's lookup thread and the connections finish */
+    protobuf_c_grpc_poll_run(io);   /* lets the resolver's lookup thread and the connections finish */
     return 0;
 }
 ```

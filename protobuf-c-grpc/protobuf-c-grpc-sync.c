@@ -47,15 +47,9 @@ idle_timeout(void *data)
 static void
 shared_init(void)
 {
-	ProtobufCGrpcPollOptions o;
-	ProtobufCGrpcIoSystem *io;
+	ProtobufCGrpcIoSystem *io =
+		protobuf_c_grpc_io_system_try_new_poll(NULL, NULL);
 
-	memset(&o, 0, sizeof o);
-	o.struct_size = sizeof o;
-	o.loop = protobuf_c_grpc_poll_loop_try_new(NULL);
-	if (o.loop == NULL)
-		return;
-	io = protobuf_c_grpc_io_system_try_new_poll(&o, NULL);
 	if (io == NULL)
 		return;
 	io->ref(io);		/* claims the creation reference: the loop's own */

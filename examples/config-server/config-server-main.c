@@ -180,14 +180,13 @@ config_server_main_parse_command_line(int argc, char **argv)
 /* ---- running ---- */
 
 typedef struct {
-	ProtobufCGrpcPollLoop *loop;
 	ProtobufCGrpcIoSystem *io;
 } Stopper;
 
 static void
 stop_loop(void *data)
 {
-	protobuf_c_grpc_poll_loop_stop(((Stopper *) data)->loop);
+	protobuf_c_grpc_poll_stop(((Stopper *) data)->io);
 }
 
 /* Waits for SIGINT or SIGTERM (which are blocked in every thread), and tells the loop. */
@@ -221,12 +220,10 @@ config_server_main_run(void)
 {
 	ProtobufCAsyncSvc **services = NULL;
 	size_t n_services = 0, i;
-	ProtobufCGrpcPollLoop *loop = NULL;
 	ProtobufCGrpcIoSystem *io = NULL;
 	ProtobufCGrpcServer *server = NULL;
 	ProtobufCGrpcObserver *log = NULL;
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 	Stopper stopper;
 	pthread_t thread;
 	sigset_t set;
@@ -299,9 +296,7 @@ config_server_main_run(void)
 		n_services++;
 	}
 
-	loop = protobuf_c_grpc_poll_loop_new();
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	io->ref(io);				/* ours, besides the server's */
 	so.io = io;
 	if (g.verbose) {
@@ -329,13 +324,12 @@ config_server_main_run(void)
 			g.data_dir != NULL ? ", values kept in " : ", in memory only",
 			g.data_dir != NULL ? g.data_dir : "");
 
-	stopper.loop = loop;
 	stopper.io = io;
 	if (pthread_create(&thread, NULL, signal_thread, &stopper) != 0) {
 		fprintf(stderr, "%s: cannot make a thread\n", prog);
 		goto done;
 	}
-	protobuf_c_grpc_poll_loop_run(loop);	/* until a signal */
+	protobuf_c_grpc_poll_run(io);	/* until a signal */
 	pthread_join(thread, NULL);
 	fprintf(stderr, "%s: shutting down\n", prog);
 	status = 0;
@@ -343,16 +337,16 @@ config_server_main_run(void)
 done:
 	if (server != NULL) {
 		protobuf_c_grpc_server_free(server);	/* closes its connections */
-		protobuf_c_grpc_poll_loop_run(loop);
+		protobuf_c_grpc_poll_run(io);
 	}
 	for (i = 0; i < n_services; i++)		/* ends the streams that are left */
 		protobuf_c_async_svc_destroy(services[i]);
-	if (loop != NULL) {
-		protobuf_c_grpc_poll_loop_run(loop);
+	if (io != NULL) {
+		protobuf_c_grpc_poll_run(io);
 		if (io != NULL)
 			io->destroy(io);
-		protobuf_c_grpc_poll_loop_run(loop);
-		protobuf_c_grpc_poll_loop_close(loop);
+		protobuf_c_grpc_poll_run(io);
+		protobuf_c_grpc_poll_close(io);
 	}
 	if (log != NULL)
 		protobuf_c_grpc_log_observer_free(log);

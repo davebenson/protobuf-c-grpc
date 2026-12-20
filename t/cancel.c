@@ -312,20 +312,31 @@ say_hello(ProtobufCAsyncSvc *handle, const char *name, Record *r,
 
 /* ---- an I/O system that never connects, and credentials that never come */
 
+/* Connections to `stuck_port` never complete; the rest are the system's.  The
+ * clients share the system, so it is the port that tells them apart. */
+static unsigned stuck_port;
+static int never_handle;
+static int (*real_connect)(ProtobufCGrpcIoSystem *io, const char *host,
+			   unsigned port,
+			   void (*connected)(void *, void *, int), void *data,
+			   void **handle);
+static void (*real_cancel_connect)(ProtobufCGrpcIoSystem *io, void *handle);
+
 static int
 never_connect(ProtobufCGrpcIoSystem *io, const char *host, unsigned port,
 	      void (*connected)(void *, void *, int), void *data, void **handle)
 {
-	static int dummy;
-	(void) io; (void) host; (void) port; (void) connected; (void) data;
-	*handle = &dummy;
+	if (port != stuck_port)
+		return real_connect(io, host, port, connected, data, handle);
+	*handle = &never_handle;
 	return 0;
 }
 
 static void
 never_cancel_connect(ProtobufCGrpcIoSystem *io, void *handle)
 {
-	(void) io; (void) handle;
+	if (handle != &never_handle)
+		real_cancel_connect(io, handle);
 }
 
 static int64_t creds_call_id(void);
@@ -510,10 +521,13 @@ main(void)
 	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 
 	client = new_client(port, test_loop_new_io(loop), NULL, &svc);
+	stuck_port = test_free_port();
 	stuck_io = test_loop_new_io(loop);
+	real_connect = stuck_io->connect;
+	real_cancel_connect = stuck_io->cancel_connect;
 	stuck_io->connect = never_connect;
 	stuck_io->cancel_connect = never_cancel_connect;
-	stuck = new_client(port, stuck_io, NULL, &stuck_svc);
+	stuck = new_client(stuck_port, stuck_io, NULL, &stuck_svc);
 	slow_creds = new_client(port, test_loop_new_io(loop), &held_creds,
 				&creds_svc);
 	dead = new_client(test_free_port(), test_loop_new_io(loop), NULL,

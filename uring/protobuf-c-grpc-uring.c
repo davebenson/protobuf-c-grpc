@@ -52,6 +52,7 @@
 #include "protobuf-c-grpc-threadpool.h"
 
 /* What the kernel reports back for one operation: `done(obj, result)`. */
+typedef struct UringLoop UringLoop;
 typedef struct Op Op;
 struct Op {
 	void (*done)(void *obj, int res);
@@ -83,7 +84,7 @@ struct Hook {
 	bool removed;
 };
 
-struct ProtobufCGrpcUringLoop {
+struct UringLoop {
 	struct io_uring ring;
 
 	/* post(): the only thing other threads touch */
@@ -105,7 +106,7 @@ struct ProtobufCGrpcUringLoop {
 	uint64_t pass;
 };
 
-typedef ProtobufCGrpcUringLoop Loop;
+typedef struct UringLoop Loop;
 
 typedef struct {
 	ProtobufCGrpcIoSystem base;	/* must be first */
@@ -1163,8 +1164,8 @@ reap(Loop *loop)
 	}
 }
 
-int
-protobuf_c_grpc_uring_loop_run_once(ProtobufCGrpcUringLoop *loop,
+static int
+loop_run_once(UringLoop *loop,
 				     int timeout_ms)
 {
 	int64_t wait, tn;
@@ -1208,25 +1209,9 @@ protobuf_c_grpc_uring_loop_run_once(ProtobufCGrpcUringLoop *loop,
 	return loop_alive(loop);
 }
 
-void
-protobuf_c_grpc_uring_loop_run(ProtobufCGrpcUringLoop *loop)
+static UringLoop *
+loop_try_new(unsigned entries, ProtobufCError *error)
 {
-	while (!loop->stopped && protobuf_c_grpc_uring_loop_run_once(loop, -1))
-		;
-	loop->stopped = false;
-}
-
-void
-protobuf_c_grpc_uring_loop_stop(ProtobufCGrpcUringLoop *loop)
-{
-	loop->stopped = true;
-}
-
-ProtobufCGrpcUringLoop *
-protobuf_c_grpc_uring_loop_try_new(const ProtobufCGrpcUringLoopOptions *options,
-			ProtobufCError *error)
-{
-	ProtobufCGrpcUringLoopOptions o;
 	Loop *loop;
 	struct io_uring_probe *probe;
 	int rv, i;
@@ -1235,19 +1220,13 @@ protobuf_c_grpc_uring_loop_try_new(const ProtobufCGrpcUringLoopOptions *options,
 		IORING_OP_SEND, IORING_OP_ASYNC_CANCEL, IORING_OP_READ
 	};
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
-		errno = EINVAL;
-		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
-			"bad options: none, or struct_size is not set");
-		return NULL;
-	}
 	loop = calloc(1, sizeof(*loop));
 	if (loop == NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");
 		return NULL;
 	}
-	rv = io_uring_queue_init(o.entries != 0 ? o.entries : 256, &loop->ring, 0);
+	rv = io_uring_queue_init(entries != 0 ? entries : 256, &loop->ring, 0);
 	if (rv < 0) {
 		free(loop);
 		errno = -rv;
@@ -1290,20 +1269,8 @@ protobuf_c_grpc_uring_loop_try_new(const ProtobufCGrpcUringLoopOptions *options,
 	return loop;
 }
 
-ProtobufCGrpcUringLoop *
-protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options)
-{
-	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
-	ProtobufCGrpcUringLoop *made =
-		protobuf_c_grpc_uring_loop_try_new(options, &error);
-
-	if (made == NULL)
-		protobuf_c_grpc__fatal("uring_loop_new", &error);
-	return made;
-}
-
-int
-protobuf_c_grpc_uring_loop_close(ProtobufCGrpcUringLoop *loop)
+static int
+loop_close(UringLoop *loop)
 {
 	if (loop->n_objects != 0 || loop->tasks != NULL || loop->n_ops != 0)
 		return -1;
@@ -1350,11 +1317,18 @@ uring_destroy(ProtobufCGrpcIoSystem *io)
 {
 	UringIo *p = (UringIo *) io;
 
-	if (--p->refs > 0)
+	/* what is freed here is what is made again if the object is used again;
+	 * the object itself goes with protobuf_c_grpc_uring_close() */
+	if (p->floating) {
+		p->floating = false;
+		p->refs = 0;
+	} else if (p->refs > 0) {
+		p->refs--;
+	}
+	if (p->refs > 0)
 		return;
-	p->loop->n_objects--;
 	protobuf_c_grpc_thread_pool_free(p->pool);
-	free(p);
+	p->pool = NULL;
 }
 
 static int
@@ -1388,20 +1362,24 @@ protobuf_c_grpc_io_system_try_new_uring(const ProtobufCGrpcUringOptions *options
 {
 	ProtobufCGrpcUringOptions o;
 	UringIo *io;
+	UringLoop *loop;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.loop == NULL) {
+	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
-			"the options need a loop");
+			"bad options: struct_size is not set");
 		return NULL;
 	}
+	loop = loop_try_new(o.entries, error);
+	if (loop == NULL)
+		return NULL;
 	io = calloc(1, sizeof(*io));
 	if (io == NULL) {
+		loop_close(loop);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");
 		return NULL;
 	}
-	io->loop = o.loop;
+	io->loop = loop;
 	io->base.listen = uring_listen;
 	io->base.unlisten = uring_unlisten;
 	io->base.connect = uring_connect;
@@ -1424,7 +1402,6 @@ protobuf_c_grpc_io_system_try_new_uring(const ProtobufCGrpcUringOptions *options
 	io->pool_size = o.thread_pool_size;
 	io->refs = 1;
 	io->floating = true;
-	o.loop->n_objects++;
 	return &io->base;
 }
 
@@ -1438,4 +1415,41 @@ protobuf_c_grpc_io_system_new_uring(const ProtobufCGrpcUringOptions *options)
 	if (made == NULL)
 		protobuf_c_grpc__fatal("io_system_new_uring", &error);
 	return made;
+}
+
+void
+protobuf_c_grpc_uring_run(ProtobufCGrpcIoSystem *io)
+{
+	UringLoop *loop = ((UringIo *) io)->loop;
+
+	while (!loop->stopped && loop_run_once(loop, -1))
+		;
+	loop->stopped = false;
+}
+
+int
+protobuf_c_grpc_uring_run_once(ProtobufCGrpcIoSystem *io, int timeout_ms)
+{
+	return loop_run_once(((UringIo *) io)->loop, timeout_ms);
+}
+
+void
+protobuf_c_grpc_uring_stop(ProtobufCGrpcIoSystem *io)
+{
+	((UringIo *) io)->loop->stopped = true;
+}
+
+int
+protobuf_c_grpc_uring_close(ProtobufCGrpcIoSystem *io)
+{
+	UringIo *p = (UringIo *) io;
+
+	if (!p->floating && p->refs > 0)
+		return -1;
+	protobuf_c_grpc_thread_pool_free(p->pool);	/* it posts to the loop */
+	p->pool = NULL;
+	if (loop_close(p->loop) != 0)
+		return -1;
+	free(p);
+	return 0;
 }

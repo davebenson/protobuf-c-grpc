@@ -54,7 +54,6 @@
 
 static ProtobufCGrpcClient *client;
 static ProtobufCGrpcIoSystem *io;
-static ProtobufCGrpcPollLoop *loop;
 static int failed = 1;
 static ProtobufCAsyncSvc *auth_svc;
 static uint64_t deadline_ms;
@@ -582,7 +581,6 @@ int
 main(int argc, char **argv)
 {
 	ProtobufCGrpcClientOptions o = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 	const char *host = "127.0.0.1", *ca = NULL, *cert = NULL, *key = NULL, *user = NULL;
 	unsigned port = 2379;
 	uint64_t timeout_ms = 0;
@@ -612,9 +610,7 @@ main(int argc, char **argv)
 	}
 	if (argc < 2 || (cert != NULL) != (key != NULL) || (cert != NULL && ca == NULL))
 		usage();
-	loop = protobuf_c_grpc_poll_loop_new();
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	io->ref(io);			/* ours, to post with */
 	o.host = host;
 	o.port = port;
@@ -649,9 +645,9 @@ main(int argc, char **argv)
 		login->auth = auth_svc;
 	deadline_ms = timeout_ms;
 	run(argv[1], argc - 2, argv + 2);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	io->destroy(io);
-	protobuf_c_grpc_poll_loop_run_once(loop, 0);
-	protobuf_c_grpc_poll_loop_close(loop);
+	protobuf_c_grpc_poll_run_once(io, 0);
+	protobuf_c_grpc_poll_close(io);
 	return failed;
 }

@@ -52,6 +52,7 @@
 
 enum { K_STREAM, K_LISTENER, K_CONNECT };
 
+typedef struct EpollLoop EpollLoop;
 typedef struct Entry Entry;
 struct Entry {
 	int kind;
@@ -85,7 +86,7 @@ struct Hook {
 	bool removed;
 };
 
-struct ProtobufCGrpcEpollLoop {
+struct EpollLoop {
 	/* post(): the only thing other threads touch */
 	pthread_mutex_t post_mutex;
 	Task *posted, *posted_tail;
@@ -106,7 +107,7 @@ struct ProtobufCGrpcEpollLoop {
 
 typedef struct {
 	ProtobufCGrpcIoSystem base;	/* must be first */
-	ProtobufCGrpcEpollLoop *loop;
+	EpollLoop *loop;
 	int refs;
 	bool floating;		/* the creation reference is not yet claimed */
 	unsigned pool_size;
@@ -115,7 +116,7 @@ typedef struct {
 
 typedef struct {
 	Entry e;			/* must be first */
-	ProtobufCGrpcEpollLoop *loop;
+	EpollLoop *loop;
 	ProtobufCGrpcIoHandler handler;
 	bool started;
 	bool eof_seen;
@@ -126,7 +127,7 @@ typedef struct {
 
 typedef struct {
 	Entry e;			/* must be first */
-	ProtobufCGrpcEpollLoop *loop;
+	EpollLoop *loop;
 	void (*accepted)(void *, void *);
 	void *accepted_data;
 	char *unix_path;		/* of a socket file to remove when it stops */
@@ -134,7 +135,7 @@ typedef struct {
 
 typedef struct {
 	Entry e;			/* must be first; fd: current attempt */
-	ProtobufCGrpcEpollLoop *loop;
+	EpollLoop *loop;
 	struct addrinfo *res, *cur;
 	unsigned port;
 	void (*connected)(void *, void *, int);
@@ -155,7 +156,7 @@ now_ms(void)
 /* ---- tasks ---- */
 
 static int
-task_post(ProtobufCGrpcEpollLoop *loop, void (*func)(void *), void *arg)
+task_post(EpollLoop *loop, void (*func)(void *), void *arg)
 {
 	Task *t = malloc(sizeof(*t));
 
@@ -173,7 +174,7 @@ task_post(ProtobufCGrpcEpollLoop *loop, void (*func)(void *), void *arg)
 }
 
 static void
-tasks_run(ProtobufCGrpcEpollLoop *loop)
+tasks_run(EpollLoop *loop)
 {
 	while (loop->tasks != NULL) {
 		Task *t = loop->tasks;
@@ -191,7 +192,7 @@ tasks_run(ProtobufCGrpcEpollLoop *loop)
 static int
 epoll_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *arg)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	Task *t = malloc(sizeof(*t));
 	uint64_t one = 1;
 
@@ -216,7 +217,7 @@ epoll_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *arg)
 
 /* Move what other threads posted to the end of the deferred tasks. */
 static void
-posted_collect(ProtobufCGrpcEpollLoop *loop)
+posted_collect(EpollLoop *loop)
 {
 	Task *list, *tail;
 
@@ -235,7 +236,7 @@ posted_collect(ProtobufCGrpcEpollLoop *loop)
 }
 
 static void
-wake_drain(ProtobufCGrpcEpollLoop *loop)
+wake_drain(EpollLoop *loop)
 {
 	uint64_t n;
 
@@ -258,7 +259,7 @@ entry_init(Entry *e, int kind, int fd)
 /* Change what the entry waits for. An entry that waits for nothing is not in
  * the epoll set at all, since epoll reports hang-ups unasked. */
 static void
-entry_watch(ProtobufCGrpcEpollLoop *loop, Entry *e, uint32_t events)
+entry_watch(EpollLoop *loop, Entry *e, uint32_t events)
 {
 	struct epoll_event ev;
 	int op;
@@ -282,7 +283,7 @@ entry_watch(ProtobufCGrpcEpollLoop *loop, Entry *e, uint32_t events)
 /* Stop watching the entry and close its descriptor. The memory stays valid
  * until the task that frees it runs. */
 static void
-entry_close(ProtobufCGrpcEpollLoop *loop, Entry *e)
+entry_close(EpollLoop *loop, Entry *e)
 {
 	if (e->closing)
 		return;
@@ -321,7 +322,7 @@ socket_setup(int fd)
 /* ---- streams ---- */
 
 static Stream *
-stream_new(ProtobufCGrpcEpollLoop *loop, int fd)
+stream_new(EpollLoop *loop, int fd)
 {
 	Stream *s = calloc(1, sizeof(*s));
 
@@ -439,7 +440,7 @@ static void
 stream_closed_task(void *arg)
 {
 	Stream *s = arg;
-	ProtobufCGrpcEpollLoop *loop = s->loop;
+	EpollLoop *loop = s->loop;
 	void (*closed)(void *) = s->handler.closed;
 	void *data = s->handler.data;
 	bool started = s->started;
@@ -508,7 +509,7 @@ static int
 epoll_listen(ProtobufCGrpcIoSystem *io, const char *host, unsigned port,
 	    void (*accepted)(void *, void *), void *accepted_data, void **out)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	struct sockaddr_storage addr;
 	socklen_t alen;
 	Listener *l;
@@ -686,7 +687,7 @@ static int
 epoll_connect(ProtobufCGrpcIoSystem *io, const char *host, unsigned port,
 	     void (*connected)(void *, void *, int), void *data, void **handle)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	struct addrinfo hints;
 	char portstr[16];
 	Connect *c;
@@ -795,7 +796,7 @@ timer_before(const Timer *a, const Timer *b)
 }
 
 static void
-heap_put(ProtobufCGrpcEpollLoop *loop, size_t i, Timer *t)
+heap_put(EpollLoop *loop, size_t i, Timer *t)
 {
 	loop->heap[i] = t;
 	t->slot = i + 1;
@@ -803,7 +804,7 @@ heap_put(ProtobufCGrpcEpollLoop *loop, size_t i, Timer *t)
 
 /* Move the timer at `i`, whose key may have changed, to where it belongs. */
 static void
-heap_settle(ProtobufCGrpcEpollLoop *loop, size_t i)
+heap_settle(EpollLoop *loop, size_t i)
 {
 	Timer *t = loop->heap[i];
 
@@ -828,7 +829,7 @@ heap_settle(ProtobufCGrpcEpollLoop *loop, size_t i)
 }
 
 static void
-heap_remove(ProtobufCGrpcEpollLoop *loop, Timer *t)
+heap_remove(EpollLoop *loop, Timer *t)
 {
 	size_t i = t->slot - 1;
 	Timer *last = loop->heap[--loop->n_active];
@@ -843,7 +844,7 @@ heap_remove(ProtobufCGrpcEpollLoop *loop, Timer *t)
 static void *
 epoll_timer_new(ProtobufCGrpcIoSystem *io, void (*cb)(void *), void *data)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	Timer *t;
 
 	/* room for every timer, so that starting one cannot fail */
@@ -869,7 +870,7 @@ epoll_timer_new(ProtobufCGrpcIoSystem *io, void (*cb)(void *), void *data)
 static void
 epoll_timer_start(ProtobufCGrpcIoSystem *io, void *timer, uint64_t ms)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	Timer *t = timer;
 
 	t->deadline = now_ms() + ms;
@@ -891,7 +892,7 @@ epoll_timer_stop(ProtobufCGrpcIoSystem *io, void *timer)
 static void
 epoll_timer_free(ProtobufCGrpcIoSystem *io, void *timer)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 
 	epoll_timer_stop(io, timer);
 	loop->n_timers--;
@@ -904,7 +905,7 @@ epoll_timer_free(ProtobufCGrpcIoSystem *io, void *timer)
  * once per pass: one that restarts itself with 0 ms goes behind the others
  * that are due, and ends the pass when its turn comes again. */
 static void
-timers_run(ProtobufCGrpcEpollLoop *loop)
+timers_run(EpollLoop *loop)
 {
 	uint64_t now = now_ms();
 	uint64_t pass = ++loop->pass;
@@ -922,7 +923,7 @@ timers_run(ProtobufCGrpcEpollLoop *loop)
 
 /* ms until the first active timer, or -1 */
 static int64_t
-timers_next_ms(ProtobufCGrpcEpollLoop *loop)
+timers_next_ms(EpollLoop *loop)
 {
 	uint64_t now = now_ms();
 
@@ -937,7 +938,7 @@ timers_next_ms(ProtobufCGrpcEpollLoop *loop)
 static void *
 epoll_add_hook(ProtobufCGrpcIoSystem *io, void (*hook)(void *), void *data)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	Hook *h = calloc(1, sizeof(*h));
 
 	if (h == NULL)
@@ -951,7 +952,7 @@ epoll_add_hook(ProtobufCGrpcIoSystem *io, void (*hook)(void *), void *data)
 }
 
 static void
-hooks_sweep(ProtobufCGrpcEpollLoop *loop)
+hooks_sweep(EpollLoop *loop)
 {
 	Hook **pp = &loop->hooks;
 
@@ -971,7 +972,7 @@ hooks_sweep(ProtobufCGrpcEpollLoop *loop)
 static void
 epoll_remove_hook(ProtobufCGrpcIoSystem *io, void *hook)
 {
-	ProtobufCGrpcEpollLoop *loop = ((EpollIo *) io)->loop;
+	EpollLoop *loop = ((EpollIo *) io)->loop;
 	Hook *h = hook;
 
 	h->removed = true;
@@ -980,7 +981,7 @@ epoll_remove_hook(ProtobufCGrpcIoSystem *io, void *hook)
 }
 
 static void
-hooks_run(ProtobufCGrpcEpollLoop *loop)
+hooks_run(EpollLoop *loop)
 {
 	Hook *h;
 
@@ -996,7 +997,7 @@ hooks_run(ProtobufCGrpcEpollLoop *loop)
 /* ---- the loop ---- */
 
 static int
-loop_alive(ProtobufCGrpcEpollLoop *loop)
+loop_alive(EpollLoop *loop)
 {
 	bool posted;
 
@@ -1025,8 +1026,8 @@ dispatch(Entry *e, uint32_t events)
 	}
 }
 
-int
-protobuf_c_grpc_epoll_loop_run_once(ProtobufCGrpcEpollLoop *loop,
+static int
+loop_run_once(EpollLoop *loop,
 				    int timeout_ms)
 {
 	struct epoll_event events[MAX_EVENTS];
@@ -1061,24 +1062,10 @@ protobuf_c_grpc_epoll_loop_run_once(ProtobufCGrpcEpollLoop *loop,
 	return loop_alive(loop);
 }
 
-void
-protobuf_c_grpc_epoll_loop_run(ProtobufCGrpcEpollLoop *loop)
+static EpollLoop *
+loop_try_new(ProtobufCError *error)
 {
-	while (!loop->stopped && protobuf_c_grpc_epoll_loop_run_once(loop, -1))
-		;
-	loop->stopped = false;
-}
-
-void
-protobuf_c_grpc_epoll_loop_stop(ProtobufCGrpcEpollLoop *loop)
-{
-	loop->stopped = true;
-}
-
-ProtobufCGrpcEpollLoop *
-protobuf_c_grpc_epoll_loop_try_new(ProtobufCError *error)
-{
-	ProtobufCGrpcEpollLoop *loop = calloc(1, sizeof(*loop));
+	EpollLoop *loop = calloc(1, sizeof(*loop));
 	struct epoll_event ev;
 
 	if (loop == NULL) {
@@ -1106,20 +1093,8 @@ protobuf_c_grpc_epoll_loop_try_new(ProtobufCError *error)
 	return loop;
 }
 
-ProtobufCGrpcEpollLoop *
-protobuf_c_grpc_epoll_loop_new(void)
-{
-	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
-	ProtobufCGrpcEpollLoop *made =
-		protobuf_c_grpc_epoll_loop_try_new(&error);
-
-	if (made == NULL)
-		protobuf_c_grpc__fatal("epoll_loop_new", &error);
-	return made;
-}
-
-int
-protobuf_c_grpc_epoll_loop_close(ProtobufCGrpcEpollLoop *loop)
+static int
+loop_close(EpollLoop *loop)
 {
 	if (loop->n_objects != 0 || loop->tasks != NULL)
 		return -1;
@@ -1157,17 +1132,24 @@ epoll_destroy(ProtobufCGrpcIoSystem *io)
 {
 	EpollIo *p = (EpollIo *) io;
 
-	if (--p->refs > 0)
+	/* what is freed here is what is made again if the object is used again;
+	 * the object itself goes with protobuf_c_grpc_epoll_close() */
+	if (p->floating) {
+		p->floating = false;
+		p->refs = 0;
+	} else if (p->refs > 0) {
+		p->refs--;
+	}
+	if (p->refs > 0)
 		return;
-	p->loop->n_objects--;
 	protobuf_c_grpc_thread_pool_free(p->pool);
-	free(p);
+	p->pool = NULL;
 }
 
 static int
 epoll_io_run_once(ProtobufCGrpcIoSystem *io, int timeout_ms)
 {
-	return protobuf_c_grpc_epoll_loop_run_once(((EpollIo *) io)->loop,
+	return loop_run_once(((EpollIo *) io)->loop,
 						   timeout_ms);
 }
 
@@ -1201,19 +1183,20 @@ protobuf_c_grpc_io_system_try_new_epoll(const ProtobufCGrpcEpollOptions *options
 			ProtobufCError *error)
 {
 	ProtobufCGrpcEpollOptions o;
-	ProtobufCGrpcEpollLoop *loop;
 	EpollIo *io;
+	EpollLoop *loop;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.loop == NULL) {
+	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
-			"the options need a loop");
+			"bad options: struct_size is not set");
 		return NULL;
 	}
-	loop = o.loop;
+	loop = loop_try_new(error);
+	if (loop == NULL)
+		return NULL;
 	io = calloc(1, sizeof(*io));
-
 	if (io == NULL) {
+		loop_close(loop);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");
 		return NULL;
@@ -1242,7 +1225,6 @@ protobuf_c_grpc_io_system_try_new_epoll(const ProtobufCGrpcEpollOptions *options
 	io->base.run_once = epoll_io_run_once;
 	io->refs = 1;
 	io->floating = true;
-	loop->n_objects++;
 	return &io->base;
 }
 
@@ -1256,4 +1238,41 @@ protobuf_c_grpc_io_system_new_epoll(const ProtobufCGrpcEpollOptions *options)
 	if (made == NULL)
 		protobuf_c_grpc__fatal("io_system_new_epoll", &error);
 	return made;
+}
+
+void
+protobuf_c_grpc_epoll_run(ProtobufCGrpcIoSystem *io)
+{
+	EpollLoop *loop = ((EpollIo *) io)->loop;
+
+	while (!loop->stopped && loop_run_once(loop, -1))
+		;
+	loop->stopped = false;
+}
+
+int
+protobuf_c_grpc_epoll_run_once(ProtobufCGrpcIoSystem *io, int timeout_ms)
+{
+	return loop_run_once(((EpollIo *) io)->loop, timeout_ms);
+}
+
+void
+protobuf_c_grpc_epoll_stop(ProtobufCGrpcIoSystem *io)
+{
+	((EpollIo *) io)->loop->stopped = true;
+}
+
+int
+protobuf_c_grpc_epoll_close(ProtobufCGrpcIoSystem *io)
+{
+	EpollIo *p = (EpollIo *) io;
+
+	if (!p->floating && p->refs > 0)
+		return -1;
+	protobuf_c_grpc_thread_pool_free(p->pool);	/* it posts to the loop */
+	p->pool = NULL;
+	if (loop_close(p->loop) != 0)
+		return -1;
+	free(p);
+	return 0;
 }

@@ -41,7 +41,6 @@ on_done(void *data, bool matches)
 	outstanding--;
 }
 
-static ProtobufCGrpcPollLoop *loop;
 static ProtobufCGrpcIoSystem *io;
 static ProtobufCGrpcIoSystem *timer_io;
 static void *poll_timer;
@@ -68,7 +67,7 @@ run_checks(ProtobufCGrpcPasswordChecker *c, const char *hash,
 		c->check(c, ex[i].want ? good : bad, hash, on_done, &ex[i]);
 	}
 	timer_io->timer_start(timer_io, poll_timer, 5);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	test_assert(outstanding == 0);
 	for (i = 0; i < n; i++)
 		test_assert(ex[i].answered == 1 && ex[i].right_thread);
@@ -130,7 +129,7 @@ test_crypt(void)
 			c->check(c, "x", "*0", on_done, &e2);
 			c->check(c, "x", "not a hash", on_done, &e3);
 			timer_io->timer_start(timer_io, poll_timer, 5);
-			protobuf_c_grpc_poll_loop_run(loop);
+			protobuf_c_grpc_poll_run(io);
 			test_assert(e.answered && e2.answered && e3.answered);
 		}
 	}
@@ -169,7 +168,7 @@ test_sodium(void)
 		c->check(c, "a", "$2b$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW",
 			 on_done, &e);
 		timer_io->timer_start(timer_io, poll_timer, 5);
-		protobuf_c_grpc_poll_loop_run(loop);
+		protobuf_c_grpc_poll_run(io);
 		test_assert(e.answered);
 	}
 	c->destroy(c);
@@ -182,12 +181,9 @@ main(void)
 {
 	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 
-	po.thread_pool_size = 2;		/* many checks, few threads */
 
 	loop_thread = pthread_self();
-	loop = protobuf_c_grpc_poll_loop_new();
-	test_assert(loop != NULL);
-	po.loop = loop;
+	po.thread_pool_size = 2;		/* many checks, few threads */
 	io = protobuf_c_grpc_io_system_new_poll(&po);
 	test_assert(io != NULL);
 	io->ref(io);			/* ours: claims the creation reference */
@@ -204,7 +200,7 @@ main(void)
 
 	io->timer_free(io, poll_timer);
 	io->destroy(io);
-	test_assert(protobuf_c_grpc_poll_loop_close(loop) == 0);
+	test_assert(protobuf_c_grpc_poll_close(io) == 0);
 	puts("password: ok");
 	return 0;
 }

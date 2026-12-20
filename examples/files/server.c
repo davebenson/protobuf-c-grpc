@@ -365,8 +365,6 @@ main(int argc, char **argv)
 	static Files__FileStore__AsyncSvc store =
 		FILES__FILE_STORE__ASYNC_SVC_INIT(store_);
 	ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
-	ProtobufCGrpcPollLoop *loop;
 	ProtobufCGrpcServer *server;
 
 	if (argc > 1 && strcmp(argv[1], "-t") == 0) {
@@ -379,9 +377,7 @@ main(int argc, char **argv)
 		return 2;
 	}
 	directory = argv[2];
-	loop = protobuf_c_grpc_poll_loop_new();
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	o.io = io;
 	o.thread_safe = threaded;	/* handlers' threads may answer */
 	server = protobuf_c_grpc_server_new(&o);
@@ -389,6 +385,6 @@ main(int argc, char **argv)
 	protobuf_c_grpc_server_listen(server, "127.0.0.1", (unsigned) atoi(argv[1]));
 	fprintf(stderr, "files-server: serving %s on port %s%s\n", directory,
 		argv[1], threaded ? " (a thread for each download)" : "");
-	protobuf_c_grpc_poll_loop_run(loop);	/* until killed */
+	protobuf_c_grpc_poll_run(io);	/* until killed */
 	return 0;
 }

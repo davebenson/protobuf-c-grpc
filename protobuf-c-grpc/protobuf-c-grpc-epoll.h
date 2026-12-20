@@ -24,28 +24,14 @@
 extern "C" {
 #endif
 
-typedef struct ProtobufCGrpcEpollLoop ProtobufCGrpcEpollLoop;
-
-/** Create an event loop. Stops the program if it cannot. */
-ProtobufCGrpcEpollLoop *protobuf_c_grpc_epoll_loop_new(void);
-/** protobuf_c_grpc_epoll_loop_new(), but a failure is returned: NULL,
- *  with the reason in `error` (may be NULL). */
-ProtobufCGrpcEpollLoop *protobuf_c_grpc_epoll_loop_try_new(ProtobufCError *error);
-
 /**
  * Options for protobuf_c_grpc_io_system_new_epoll(). Like the other options
  * structs of this library, set `struct_size` to sizeof the struct (the _INIT
  * macro does) and leave the fields you do not use zeroed.
- *
- *   ProtobufCGrpcEpollOptions o = PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT;
- *   o.loop = loop;
- *   io = protobuf_c_grpc_io_system_new_epoll(&o);
  */
 typedef struct ProtobufCGrpcEpollOptions {
 	/** sizeof(ProtobufCGrpcEpollOptions). */
 	size_t struct_size;
-	/** Required: the loop to run on. */
-	ProtobufCGrpcEpollLoop *loop;
 	/** How many jobs of run_in_background() run at once, on threads of a
 	 *  pool of this I/O system's own; 0 means 4. Further jobs wait. */
 	unsigned thread_pool_size;
@@ -54,10 +40,13 @@ typedef struct ProtobufCGrpcEpollOptions {
 #define PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT { sizeof(ProtobufCGrpcEpollOptions) }
 
 /**
- * An I/O system that runs on `options->loop`. It is created floating: the first
- * server or client to take it claims the creation reference, and further ones
- * share it. If you use it without one, call `ref` and later `destroy`.
- * The loop must outlive it.
+ * An I/O system with an event loop of its own. `options` may be NULL. Stops the
+ * program if it cannot.
+ *
+ * Any number of servers and clients may share one. It is created floating: the
+ * first to take it claims the creation reference, and further ones add theirs.
+ * If you go on using it after giving it to them (to run it, say), that is
+ * fine: it is only freed by protobuf_c_grpc_epoll_close().
  */
 ProtobufCGrpcIoSystem *
 protobuf_c_grpc_io_system_new_epoll(const ProtobufCGrpcEpollOptions *options);
@@ -68,9 +57,10 @@ ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_epoll(
 
 /**
  * Run the loop until nothing is left to wait for (no active connection,
- * listener or timer) or protobuf_c_grpc_epoll_loop_stop() is called.
+ * listener or timer) or protobuf_c_grpc_epoll_stop() is called. `io`, here and
+ * below, is one made by protobuf_c_grpc_io_system_new_epoll().
  */
-void protobuf_c_grpc_epoll_loop_run(ProtobufCGrpcEpollLoop *loop);
+void protobuf_c_grpc_epoll_run(ProtobufCGrpcIoSystem *io);
 
 /**
  * Run one iteration: dispatch whatever is due and ready, waiting at most
@@ -78,18 +68,19 @@ void protobuf_c_grpc_epoll_loop_run(ProtobufCGrpcEpollLoop *loop);
  * wait as long as it takes). Returns nonzero if the loop still has something
  * to wait for. Useful to drive the loop from another one.
  */
-int protobuf_c_grpc_epoll_loop_run_once(ProtobufCGrpcEpollLoop *loop,
-					int timeout_ms);
+int protobuf_c_grpc_epoll_run_once(ProtobufCGrpcIoSystem *io, int timeout_ms);
 
-/** Make a running protobuf_c_grpc_epoll_loop_run() return. */
-void protobuf_c_grpc_epoll_loop_stop(ProtobufCGrpcEpollLoop *loop);
+/** Make a running protobuf_c_grpc_epoll_run() return. */
+void protobuf_c_grpc_epoll_stop(ProtobufCGrpcIoSystem *io);
 
 /**
- * Free the loop. Returns 0, or -1 (and does nothing) if I/O systems,
- * streams, listeners or timers created on it are still alive, as for
- * uv_loop_close().
+ * Free the I/O system and its loop, once everything on it is gone: run the loop
+ * after freeing the servers and clients, so that their connections finish
+ * closing, and release any reference you took. Returns 0, or -1 (and does
+ * nothing) if it is still in use, as uv_loop_close() does. A program that is
+ * about to exit need not call it.
  */
-int protobuf_c_grpc_epoll_loop_close(ProtobufCGrpcEpollLoop *loop);
+int protobuf_c_grpc_epoll_close(ProtobufCGrpcIoSystem *io);
 
 #ifdef __cplusplus
 }

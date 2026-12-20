@@ -140,20 +140,18 @@ the optional `failure` member of its session vtable (see
 
 ## Without an event loop: the poll adapter
 
-`protobuf-c-grpc-poll.h` provides a single-threaded loop that you run
-yourself. The loop is separate from the I/O systems on it, so a server and a
-client can share one:
+`protobuf-c-grpc-poll.h` provides an I/O system with a single-threaded loop of
+its own, which you run yourself. Any number of servers and clients can share
+it:
 
-    ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
-    ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
-    po.loop = loop;
-    o.io = protobuf_c_grpc_io_system_new_poll(&po);
+    ProtobufCGrpcIoSystem *io = protobuf_c_grpc_io_system_new_poll(NULL);
+    so.io = io;                 /* and co.io, for a client on the same loop */
     ...
-    protobuf_c_grpc_poll_loop_run(loop);   /* until idle or _stop(loop) */
+    protobuf_c_grpc_poll_run(io);      /* until idle or _stop(io) */
 
-`protobuf_c_grpc_poll_loop_run_once(loop, timeout_ms)` runs one iteration, to
-drive the loop from another one, and `protobuf_c_grpc_poll_loop_close()` frees
-it (failing if anything created on it is still alive). Host names given to
+`protobuf_c_grpc_poll_run_once(io, timeout_ms)` runs one iteration, to drive
+the loop from another one, and `protobuf_c_grpc_poll_close()` frees it, once
+what was on it has gone (it fails while anything is still alive). Host names given to
 `connect` are resolved with a blocking `getaddrinfo()`; numeric addresses
 never block. `poll(2)` is linear in the number of descriptors, which is fine
 for thousands of connections but not for far more.
@@ -167,37 +165,31 @@ used. `protobuf_c_grpc_main_add_periodic()` calls a function at a fixed interval
 
 ## On epoll: the epoll adapter
 
-`protobuf-c-grpc-epoll.h` is the poll adapter's loop on Linux's `epoll`, with
-the same functions under `epoll` names:
+`protobuf-c-grpc-epoll.h` is the poll adapter on Linux's `epoll`, with the same
+functions under `epoll` names:
 
-    ProtobufCGrpcEpollLoop *loop = protobuf_c_grpc_epoll_loop_new();
-    ProtobufCGrpcEpollOptions eo = PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT;
-    eo.loop = loop;
-    o.io = protobuf_c_grpc_io_system_new_epoll(&eo);
+    o.io = protobuf_c_grpc_io_system_new_epoll(NULL);
     ...
-    protobuf_c_grpc_epoll_loop_run(loop);
+    protobuf_c_grpc_epoll_run(o.io);
 
 Use it where there are many connections: what the loop does on its own account
 does not grow with their number, as it does for `poll(2)`.
 
 ## On io_uring: the uring adapter
 
-`protobuf-c-grpc-uring.h` is the same kind of loop as the poll adapter (you
-run it yourself, and a server and a client can share it) on Linux's io_uring,
+`protobuf-c-grpc-uring.h` is the same kind of I/O system as the poll adapter (you
+run its loop yourself, and a server and a client can share it) on Linux's io_uring,
 through liburing. Accepting, connecting and receiving are ring operations, and
 what an iteration of the loop queues is submitted with a single system call, so
 the cost per connection does not grow with the number of connections the way
 `poll(2)`'s does. It needs Linux 5.6 or later:
 
-    ProtobufCGrpcUringLoop *loop = protobuf_c_grpc_uring_loop_new(NULL);
-    if (loop == NULL)
+    o.io = protobuf_c_grpc_io_system_try_new_uring(NULL, NULL);
+    if (o.io == NULL)
         ...                 /* no io_uring (too old, or blocked: Docker's
                                default seccomp profile does): use poll */
-    ProtobufCGrpcUringOptions uo = PROTOBUF_C_GRPC_URING_OPTIONS_INIT;
-    uo.loop = loop;
-    o.io = protobuf_c_grpc_io_system_new_uring(&uo);
     ...
-    protobuf_c_grpc_uring_loop_run(loop);
+    protobuf_c_grpc_uring_run(o.io);
 
 `_run_once()`, `_stop()` and `_close()` are as for the poll adapter, and the I/O
 system has `post`, so it serves thread safe clients and servers. Output is sent

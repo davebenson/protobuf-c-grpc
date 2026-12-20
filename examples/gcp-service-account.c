@@ -31,10 +31,11 @@
 #include <protobuf-c-grpc/protobuf-c-grpc-openssl.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-poll.h>
 
-static ProtobufCGrpcPollLoop *loop;
 static ProtobufCGrpcHttp1Options http;
 static char url[512];
 static int failed = 1;
+
+static ProtobufCGrpcIoSystem *io;
 
 static void
 on_buckets(void *data, int status, size_t len, const char *body)
@@ -42,7 +43,7 @@ on_buckets(void *data, int status, size_t len, const char *body)
 	(void) data; (void) len;
 	printf("GET %s\n  -> HTTP %d\n%s\n", url, status, body);
 	failed = status != 200;
-	protobuf_c_grpc_poll_loop_stop(loop);
+	protobuf_c_grpc_poll_stop(io);
 }
 
 /* The credentials' answer: the headers a call would carry. */
@@ -56,7 +57,7 @@ on_headers(void *data, ProtobufCErrorCode status, const char *message,
 	if (status != PROTOBUF_C_ERROR_OK || n != 1) {
 		fprintf(stderr, "no credentials: %s: %s\n",
 			protobuf_c_grpc_status_name(status), message ? message : "");
-		protobuf_c_grpc_poll_loop_stop(loop);
+		protobuf_c_grpc_poll_stop(io);
 		return;
 	}
 	printf("got an \"%s\" header of %zu bytes\n", h[0].name, strlen(h[0].value));
@@ -65,17 +66,15 @@ on_headers(void *data, ProtobufCErrorCode status, const char *message,
 	r.n_headers = 1;
 	if (protobuf_c_grpc_http1_request(&http, &r, on_buckets, NULL) != 0) {
 		fprintf(stderr, "cannot start the request\n");
-		protobuf_c_grpc_poll_loop_stop(loop);
+		protobuf_c_grpc_poll_stop(io);
 	}
 }
 
 int
 main(int argc, char **argv)
 {
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 	ProtobufCGrpcOpensslOptions so = PROTOBUF_C_GRPC_OPENSSL_OPTIONS_INIT;
 	ProtobufCGrpcGcpOptions go = PROTOBUF_C_GRPC_GCP_OPTIONS_INIT;
-	ProtobufCGrpcIoSystem *io;
 	ProtobufCGrpcSecureTransportSystem *sts;
 	ProtobufCGrpcCallCredentials *creds;
 	ProtobufCGrpcGcpKey *key;
@@ -85,13 +84,11 @@ main(int argc, char **argv)
 		       : protobuf_c_grpc_gcp_key_from_environment();
 	printf("service account: %s\n", protobuf_c_grpc_gcp_key_client_email(key));
 
-	loop = protobuf_c_grpc_poll_loop_new();
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	ctx = SSL_CTX_new(TLS_client_method());
 	if (ctx == NULL ||
 	    SSL_CTX_set_default_verify_paths(ctx) != 1) {
-		fprintf(stderr, "cannot set up the loop and TLS\n");
+		fprintf(stderr, "cannot set up TLS\n");
 		return 2;
 	}
 	SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
@@ -122,7 +119,7 @@ main(int argc, char **argv)
 	protobuf_c_grpc_gcp_key_free(key);	/* the credentials keep their own */
 
 	creds->get(creds, io, NULL, on_headers, NULL);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	creds->destroy(creds);
 	return failed;
 }

@@ -2,7 +2,7 @@
 #include "loop-backend.h"
 
 struct TestLoop {
-	ProtobufCGrpcUringLoop *loop;
+	ProtobufCGrpcIoSystem *io;	/* servers and clients share it */
 };
 
 #include <stdlib.h>
@@ -20,8 +20,8 @@ test_loop_new(void)
 
 	if (l == NULL)
 		return NULL;
-	l->loop = protobuf_c_grpc_uring_loop_try_new(NULL, NULL);
-	if (l->loop == NULL) {
+	l->io = protobuf_c_grpc_io_system_try_new_uring(NULL, NULL);
+	if (l->io == NULL) {
 		free(l);
 		return NULL;
 	}
@@ -31,22 +31,25 @@ test_loop_new(void)
 ProtobufCGrpcIoSystem *
 test_loop_new_io(TestLoop *l)
 {
-	ProtobufCGrpcUringOptions o = PROTOBUF_C_GRPC_URING_OPTIONS_INIT;
-
-	o.loop = l->loop;
-	return protobuf_c_grpc_io_system_new_uring(&o);
+	return l->io;
 }
 
 void
 test_loop_run(TestLoop *l)
 {
-	protobuf_c_grpc_uring_loop_run(l->loop);
+	protobuf_c_grpc_uring_run(l->io);
+}
+
+void
+test_loop_stop(TestLoop *l)
+{
+	protobuf_c_grpc_uring_stop(l->io);
 }
 
 int
 test_loop_close(TestLoop *l)
 {
-	int rv = protobuf_c_grpc_uring_loop_close(l->loop);	/* -1: leaked */
+	int rv = protobuf_c_grpc_uring_close(l->io);	/* -1: leaked */
 
 	if (rv == 0)
 		free(l);

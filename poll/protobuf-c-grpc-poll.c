@@ -49,6 +49,7 @@
 
 enum { K_STREAM, K_LISTENER, K_CONNECT };
 
+typedef struct PollLoop PollLoop;
 typedef struct Entry Entry;
 struct Entry {
 	int kind;
@@ -83,7 +84,7 @@ struct Hook {
 	bool removed;
 };
 
-struct ProtobufCGrpcPollLoop {
+struct PollLoop {
 	/* post(): the only thing other threads touch */
 	pthread_mutex_t post_mutex;
 	Task *posted, *posted_tail;
@@ -104,7 +105,7 @@ struct ProtobufCGrpcPollLoop {
 
 typedef struct {
 	ProtobufCGrpcIoSystem base;	/* must be first */
-	ProtobufCGrpcPollLoop *loop;
+	PollLoop *loop;
 	int refs;
 	bool floating;		/* the creation reference is not yet claimed */
 	unsigned pool_size;
@@ -113,7 +114,7 @@ typedef struct {
 
 typedef struct {
 	Entry e;			/* must be first */
-	ProtobufCGrpcPollLoop *loop;
+	PollLoop *loop;
 	ProtobufCGrpcIoHandler handler;
 	bool started;
 	bool eof_seen;
@@ -124,7 +125,7 @@ typedef struct {
 
 typedef struct {
 	Entry e;			/* must be first */
-	ProtobufCGrpcPollLoop *loop;
+	PollLoop *loop;
 	void (*accepted)(void *, void *);
 	void *accepted_data;
 	char *unix_path;		/* of a socket file to remove when it stops */
@@ -132,7 +133,7 @@ typedef struct {
 
 typedef struct {
 	Entry e;			/* must be first; fd: current attempt */
-	ProtobufCGrpcPollLoop *loop;
+	PollLoop *loop;
 	struct addrinfo *res, *cur;
 	unsigned port;
 	void (*connected)(void *, void *, int);
@@ -153,7 +154,7 @@ now_ms(void)
 /* ---- tasks ---- */
 
 static int
-task_post(ProtobufCGrpcPollLoop *loop, void (*func)(void *), void *arg)
+task_post(PollLoop *loop, void (*func)(void *), void *arg)
 {
 	Task *t = malloc(sizeof(*t));
 
@@ -171,7 +172,7 @@ task_post(ProtobufCGrpcPollLoop *loop, void (*func)(void *), void *arg)
 }
 
 static void
-tasks_run(ProtobufCGrpcPollLoop *loop)
+tasks_run(PollLoop *loop)
 {
 	while (loop->tasks != NULL) {
 		Task *t = loop->tasks;
@@ -189,7 +190,7 @@ tasks_run(ProtobufCGrpcPollLoop *loop)
 static int
 poll_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *arg)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	Task *t = malloc(sizeof(*t));
 	char b = 'x';
 
@@ -214,7 +215,7 @@ poll_post(ProtobufCGrpcIoSystem *io, void (*func)(void *), void *arg)
 
 /* Move what other threads posted to the end of the deferred tasks. */
 static void
-posted_collect(ProtobufCGrpcPollLoop *loop)
+posted_collect(PollLoop *loop)
 {
 	Task *list, *tail;
 
@@ -233,7 +234,7 @@ posted_collect(ProtobufCGrpcPollLoop *loop)
 }
 
 static void
-wake_drain(ProtobufCGrpcPollLoop *loop)
+wake_drain(PollLoop *loop)
 {
 	char buf[64];
 
@@ -244,7 +245,7 @@ wake_drain(ProtobufCGrpcPollLoop *loop)
 /* ---- entries ---- */
 
 static void
-entry_link(ProtobufCGrpcPollLoop *loop, Entry *e, int kind, int fd)
+entry_link(PollLoop *loop, Entry *e, int kind, int fd)
 {
 	e->kind = kind;
 	e->fd = fd;
@@ -260,7 +261,7 @@ entry_link(ProtobufCGrpcPollLoop *loop, Entry *e, int kind, int fd)
 /* Take the entry out of the poll set and close its descriptor. The memory
  * stays valid until the task that frees it runs. */
 static void
-entry_close(ProtobufCGrpcPollLoop *loop, Entry *e)
+entry_close(PollLoop *loop, Entry *e)
 {
 	if (e->closing)
 		return;
@@ -306,7 +307,7 @@ socket_setup(int fd)
 /* ---- streams ---- */
 
 static Stream *
-stream_new(ProtobufCGrpcPollLoop *loop, int fd)
+stream_new(PollLoop *loop, int fd)
 {
 	Stream *s = calloc(1, sizeof(*s));
 
@@ -421,7 +422,7 @@ static void
 stream_closed_task(void *arg)
 {
 	Stream *s = arg;
-	ProtobufCGrpcPollLoop *loop = s->loop;
+	PollLoop *loop = s->loop;
 	void (*closed)(void *) = s->handler.closed;
 	void *data = s->handler.data;
 	bool started = s->started;
@@ -490,7 +491,7 @@ static int
 poll_listen(ProtobufCGrpcIoSystem *io, const char *host, unsigned port,
 	    void (*accepted)(void *, void *), void *accepted_data, void **out)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	struct sockaddr_storage addr;
 	socklen_t alen;
 	Listener *l;
@@ -669,7 +670,7 @@ static int
 poll_connect(ProtobufCGrpcIoSystem *io, const char *host, unsigned port,
 	     void (*connected)(void *, void *, int), void *data, void **handle)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	struct addrinfo hints;
 	char portstr[16];
 	Connect *c;
@@ -770,7 +771,7 @@ connect_dispatch(Connect *c, short revents)
 static void *
 poll_timer_new(ProtobufCGrpcIoSystem *io, void (*cb)(void *), void *data)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	Timer *t = calloc(1, sizeof(*t));
 
 	if (t == NULL)
@@ -807,7 +808,7 @@ poll_timer_stop(ProtobufCGrpcIoSystem *io, void *timer)
 static void
 poll_timer_free(ProtobufCGrpcIoSystem *io, void *timer)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	Timer *t = timer;
 
 	if (t->prev != NULL)
@@ -825,7 +826,7 @@ poll_timer_free(ProtobufCGrpcIoSystem *io, void *timer)
  * once per pass, so a timer that restarts itself with 0 ms cannot starve the
  * rest of the loop. */
 static void
-timers_run(ProtobufCGrpcPollLoop *loop)
+timers_run(PollLoop *loop)
 {
 	uint64_t now = now_ms();
 	uint64_t pass = ++loop->pass;
@@ -848,7 +849,7 @@ timers_run(ProtobufCGrpcPollLoop *loop)
 
 /* ms until the first active timer, or -1 */
 static int64_t
-timers_next_ms(ProtobufCGrpcPollLoop *loop)
+timers_next_ms(PollLoop *loop)
 {
 	uint64_t now = now_ms();
 	int have = 0;
@@ -870,7 +871,7 @@ timers_next_ms(ProtobufCGrpcPollLoop *loop)
 static void *
 poll_add_hook(ProtobufCGrpcIoSystem *io, void (*hook)(void *), void *data)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	Hook *h = calloc(1, sizeof(*h));
 
 	if (h == NULL)
@@ -884,7 +885,7 @@ poll_add_hook(ProtobufCGrpcIoSystem *io, void (*hook)(void *), void *data)
 }
 
 static void
-hooks_sweep(ProtobufCGrpcPollLoop *loop)
+hooks_sweep(PollLoop *loop)
 {
 	Hook **pp = &loop->hooks;
 
@@ -904,7 +905,7 @@ hooks_sweep(ProtobufCGrpcPollLoop *loop)
 static void
 poll_remove_hook(ProtobufCGrpcIoSystem *io, void *hook)
 {
-	ProtobufCGrpcPollLoop *loop = ((PollIo *) io)->loop;
+	PollLoop *loop = ((PollIo *) io)->loop;
 	Hook *h = hook;
 
 	h->removed = true;
@@ -913,7 +914,7 @@ poll_remove_hook(ProtobufCGrpcIoSystem *io, void *hook)
 }
 
 static void
-hooks_run(ProtobufCGrpcPollLoop *loop)
+hooks_run(PollLoop *loop)
 {
 	Hook *h;
 
@@ -929,7 +930,7 @@ hooks_run(ProtobufCGrpcPollLoop *loop)
 /* ---- the loop ---- */
 
 static int
-loop_alive(ProtobufCGrpcPollLoop *loop)
+loop_alive(PollLoop *loop)
 {
 	Entry *e;
 	Timer *t;
@@ -950,7 +951,7 @@ loop_alive(ProtobufCGrpcPollLoop *loop)
 }
 
 static void
-dispatch(ProtobufCGrpcPollLoop *loop, size_t n)
+dispatch(PollLoop *loop, size_t n)
 {
 	size_t i;
 
@@ -978,8 +979,8 @@ dispatch(ProtobufCGrpcPollLoop *loop, size_t n)
 	}
 }
 
-int
-protobuf_c_grpc_poll_loop_run_once(ProtobufCGrpcPollLoop *loop,
+static int
+loop_run_once(PollLoop *loop,
 				    int timeout_ms)
 {
 	size_t n = 0;
@@ -1046,24 +1047,10 @@ protobuf_c_grpc_poll_loop_run_once(ProtobufCGrpcPollLoop *loop,
 	return loop_alive(loop);
 }
 
-void
-protobuf_c_grpc_poll_loop_run(ProtobufCGrpcPollLoop *loop)
+static PollLoop *
+loop_try_new(ProtobufCError *error)
 {
-	while (!loop->stopped && protobuf_c_grpc_poll_loop_run_once(loop, -1))
-		;
-	loop->stopped = false;
-}
-
-void
-protobuf_c_grpc_poll_loop_stop(ProtobufCGrpcPollLoop *loop)
-{
-	loop->stopped = true;
-}
-
-ProtobufCGrpcPollLoop *
-protobuf_c_grpc_poll_loop_try_new(ProtobufCError *error)
-{
-	ProtobufCGrpcPollLoop *loop = calloc(1, sizeof(*loop));
+	PollLoop *loop = calloc(1, sizeof(*loop));
 	int i;
 
 	if (loop == NULL) {
@@ -1091,20 +1078,8 @@ protobuf_c_grpc_poll_loop_try_new(ProtobufCError *error)
 	return loop;
 }
 
-ProtobufCGrpcPollLoop *
-protobuf_c_grpc_poll_loop_new(void)
-{
-	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
-	ProtobufCGrpcPollLoop *made =
-		protobuf_c_grpc_poll_loop_try_new(&error);
-
-	if (made == NULL)
-		protobuf_c_grpc__fatal("poll_loop_new", &error);
-	return made;
-}
-
-int
-protobuf_c_grpc_poll_loop_close(ProtobufCGrpcPollLoop *loop)
+static int
+loop_close(PollLoop *loop)
 {
 	if (loop->n_objects != 0 || loop->tasks != NULL)
 		return -1;
@@ -1143,17 +1118,24 @@ poll_destroy(ProtobufCGrpcIoSystem *io)
 {
 	PollIo *p = (PollIo *) io;
 
-	if (--p->refs > 0)
+	/* what is freed here is what is made again if the object is used again;
+	 * the object itself goes with protobuf_c_grpc_poll_close() */
+	if (p->floating) {
+		p->floating = false;
+		p->refs = 0;
+	} else if (p->refs > 0) {
+		p->refs--;
+	}
+	if (p->refs > 0)
 		return;
-	p->loop->n_objects--;
 	protobuf_c_grpc_thread_pool_free(p->pool);
-	free(p);
+	p->pool = NULL;
 }
 
 static int
 poll_io_run_once(ProtobufCGrpcIoSystem *io, int timeout_ms)
 {
-	return protobuf_c_grpc_poll_loop_run_once(((PollIo *) io)->loop,
+	return loop_run_once(((PollIo *) io)->loop,
 						   timeout_ms);
 }
 
@@ -1187,19 +1169,20 @@ protobuf_c_grpc_io_system_try_new_poll(const ProtobufCGrpcPollOptions *options,
 			ProtobufCError *error)
 {
 	ProtobufCGrpcPollOptions o;
-	ProtobufCGrpcPollLoop *loop;
 	PollIo *io;
+	PollLoop *loop;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.loop == NULL) {
+	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
-			"the options need a loop");
+			"bad options: struct_size is not set");
 		return NULL;
 	}
-	loop = o.loop;
+	loop = loop_try_new(error);
+	if (loop == NULL)
+		return NULL;
 	io = calloc(1, sizeof(*io));
-
 	if (io == NULL) {
+		loop_close(loop);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");
 		return NULL;
@@ -1228,7 +1211,6 @@ protobuf_c_grpc_io_system_try_new_poll(const ProtobufCGrpcPollOptions *options,
 	io->base.run_once = poll_io_run_once;
 	io->refs = 1;
 	io->floating = true;
-	loop->n_objects++;
 	return &io->base;
 }
 
@@ -1242,4 +1224,41 @@ protobuf_c_grpc_io_system_new_poll(const ProtobufCGrpcPollOptions *options)
 	if (made == NULL)
 		protobuf_c_grpc__fatal("io_system_new_poll", &error);
 	return made;
+}
+
+void
+protobuf_c_grpc_poll_run(ProtobufCGrpcIoSystem *io)
+{
+	PollLoop *loop = ((PollIo *) io)->loop;
+
+	while (!loop->stopped && loop_run_once(loop, -1))
+		;
+	loop->stopped = false;
+}
+
+int
+protobuf_c_grpc_poll_run_once(ProtobufCGrpcIoSystem *io, int timeout_ms)
+{
+	return loop_run_once(((PollIo *) io)->loop, timeout_ms);
+}
+
+void
+protobuf_c_grpc_poll_stop(ProtobufCGrpcIoSystem *io)
+{
+	((PollIo *) io)->loop->stopped = true;
+}
+
+int
+protobuf_c_grpc_poll_close(ProtobufCGrpcIoSystem *io)
+{
+	PollIo *p = (PollIo *) io;
+
+	if (!p->floating && p->refs > 0)
+		return -1;
+	protobuf_c_grpc_thread_pool_free(p->pool);	/* it posts to the loop */
+	p->pool = NULL;
+	if (loop_close(p->loop) != 0)
+		return -1;
+	free(p);
+	return 0;
 }

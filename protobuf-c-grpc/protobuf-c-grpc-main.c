@@ -18,19 +18,9 @@ static ProtobufCGrpcIoSystem *
 make_default(void)
 {
 #ifdef PROTOBUF_C_GRPC_HAVE_EPOLL
-	ProtobufCGrpcEpollOptions o;
-
-	memset(&o, 0, sizeof o);
-	o.struct_size = sizeof o;
-	o.loop = protobuf_c_grpc_epoll_loop_try_new(NULL);
-	return o.loop != NULL ? protobuf_c_grpc_io_system_try_new_epoll(&o, NULL) : NULL;
+	return protobuf_c_grpc_io_system_try_new_epoll(NULL, NULL);
 #else
-	ProtobufCGrpcPollOptions o;
-
-	memset(&o, 0, sizeof o);
-	o.struct_size = sizeof o;
-	o.loop = protobuf_c_grpc_poll_loop_try_new(NULL);
-	return o.loop != NULL ? protobuf_c_grpc_io_system_try_new_poll(&o, NULL) : NULL;
+	return protobuf_c_grpc_io_system_try_new_poll(NULL, NULL);
 #endif
 }
 

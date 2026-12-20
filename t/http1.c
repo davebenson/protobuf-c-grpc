@@ -16,7 +16,6 @@
 #include "protobuf-c-grpc/protobuf-c-grpc-oauth.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-poll.h"
 
-static ProtobufCGrpcPollLoop *loop;
 static ProtobufCGrpcIoSystem *io;
 
 /* ---- the scripted server: one answer per connection, in order ---- */
@@ -183,7 +182,7 @@ got_done(void *data, int status, size_t len, const char *body)
 	memcpy(g->body, body, g->len);
 	g->body[g->len] = '\0';
 	test_assert(body[len] == '\0');
-	protobuf_c_grpc_poll_loop_stop(loop);
+	protobuf_c_grpc_poll_stop(io);
 }
 
 static void
@@ -192,7 +191,7 @@ settle(void)
 	int i;
 
 	for (i = 0; i < 20; i++)
-		protobuf_c_grpc_poll_loop_run_once(loop, 5);
+		protobuf_c_grpc_poll_run_once(io, 5);
 }
 
 static Got
@@ -211,7 +210,7 @@ fetch(const ProtobufCGrpcHttp1Options *o, const char *method, const char *url,
 	r.body_len = body != NULL ? strlen(body) : 0;
 	test_assert(protobuf_c_grpc_http1_request(o, &r, got_done, &g) == 0);
 	test_assert(g.calls == 0);		/* never from inside the call */
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	test_assert(g.calls == 1);
 	settle();				/* let the connection close */
 	test_assert(g.calls == 1);
@@ -382,7 +381,7 @@ cred_done(void *data, ProtobufCErrorCode status, const char *message,
 
 	(void) message;
 	snprintf(out, 200, "%d %s", (int) status, status == 0 && n == 1 ? h[0].value : "");
-	protobuf_c_grpc_poll_loop_stop(loop);
+	protobuf_c_grpc_poll_stop(io);
 }
 
 static void
@@ -416,7 +415,7 @@ test_oauth(void)
 	c = protobuf_c_grpc_call_credentials_new_oauth(&oa);
 	test_assert(c != NULL);
 	c->get(c, io, NULL, cred_done, out);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	test_assert(strcmp(out, "0 Bearer tok-1") == 0);
 	test_assert(strncmp(seen[0], "POST /oauth/token HTTP/1.1\r\n", 28) == 0);
 	test_assert(strcasestr(seen[0], "authorization: Basic c3ZjOnB3\r\n") != NULL);
@@ -436,7 +435,7 @@ test_oauth(void)
 	c = protobuf_c_grpc_call_credentials_new_oauth(&oa);
 	test_assert(c != NULL);
 	c->get(c, io, NULL, cred_done, out);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	test_assert(strcmp(out, "0 Bearer meta") == 0);
 	test_assert(strncmp(seen[1], "GET /oauth/token HTTP/1.1\r\n", 27) == 0);
 	test_assert(strcasestr(seen[1], "metadata-flavor: Google\r\n") != NULL);
@@ -450,12 +449,8 @@ test_oauth(void)
 int
 main(void)
 {
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 
-	loop = protobuf_c_grpc_poll_loop_new();
-	test_assert(loop != NULL);
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	test_assert(io != NULL);
 	if (io->ref != NULL)
 		io->ref(io);		/* ours, for the whole run */
@@ -465,7 +460,7 @@ main(void)
 	test_oauth();
 	if (io->destroy != NULL)
 		io->destroy(io);
-	test_assert(protobuf_c_grpc_poll_loop_close(loop) == 0);
+	test_assert(protobuf_c_grpc_poll_close(io) == 0);
 	puts("http1: ok");
 	return 0;
 }

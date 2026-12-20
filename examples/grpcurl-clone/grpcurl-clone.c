@@ -754,8 +754,6 @@ call_async(Call *c)
 {
 	const Opts *o = c->o;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
-	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
 	Async a;
 	ProtobufCAsyncSvc *svc;
 	ProtobufCGrpcClientCaller caller;
@@ -766,8 +764,7 @@ call_async(Call *c)
 
 	memset(&a, 0, sizeof a);
 	a.call = c;
-	po.loop = loop;
-	a.io = protobuf_c_grpc_io_system_new_poll(&po);
+	a.io = protobuf_c_grpc_io_system_new_poll(NULL);
 	a.io->ref(&*a.io);			/* ours, to post with */
 	co.host = c->host;
 	co.port = c->port;
@@ -822,10 +819,10 @@ call_async(Call *c)
 			protobuf_c_push_stream_message(requests, c->requests[i]);
 		protobuf_c_push_stream_end(requests);
 	}
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(a.io);
 	a.io->destroy(a.io);
-	protobuf_c_grpc_poll_loop_run_once(loop, 0);
-	protobuf_c_grpc_poll_loop_close(loop);
+	protobuf_c_grpc_poll_run_once(a.io, 0);
+	protobuf_c_grpc_poll_close(a.io);
 }
 
 /* ---- sync: ProtobufCGrpcSyncClient ---- */
@@ -1669,14 +1666,11 @@ static ProtobufCRegistry *
 fetch_registry(const Opts *o, const char *host, unsigned port)
 {
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
-	ProtobufCGrpcPollLoop *loop = protobuf_c_grpc_poll_loop_new();
 	ProtobufCRegistry *registry = protobuf_c_registry_new(NULL);
 	Fetched f;
 
 	memset(&f, 0, sizeof f);
-	po.loop = loop;
-	f.io = protobuf_c_grpc_io_system_new_poll(&po);
+	f.io = protobuf_c_grpc_io_system_new_poll(NULL);
 	f.io->ref(f.io);			/* ours, to post with */
 	co.host = host;
 	co.port = port;
@@ -1695,10 +1689,10 @@ fetch_registry(const Opts *o, const char *host, unsigned port)
 		die(1, "cannot create the client");
 	any_registry = registry;
 	protobuf_c_registry_reflection_fetch(registry, f.client, ms(o->max_time), fetched_done, &f);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(f.io);
 	f.io->destroy(f.io);
-	protobuf_c_grpc_poll_loop_run_once(loop, 0);
-	protobuf_c_grpc_poll_loop_close(loop);
+	protobuf_c_grpc_poll_run_once(f.io, 0);
+	protobuf_c_grpc_poll_close(f.io);
 	if (!f.ok)
 		die(1, "cannot get the server's services by reflection: %s",
 		    f.message[0] ? f.message : "it failed");

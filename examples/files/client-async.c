@@ -115,8 +115,6 @@ main(int argc, char **argv)
 {
 	static FilesOp ops[MAX_OPS];
 	ProtobufCGrpcClientOptions o = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
-	ProtobufCGrpcPollLoop *loop;
 	int n, i;
 
 	n = argc < 3 ? -1 : files_parse_ops(argc - 2, argv + 2, ops, MAX_OPS);
@@ -125,9 +123,7 @@ main(int argc, char **argv)
 			"(list | get NAME FILE | put FILE NAME)...\n");
 		return 2;
 	}
-	loop = protobuf_c_grpc_poll_loop_new();
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	io->ref(io);		/* ours, to post with */
 	o.host = "127.0.0.1";
 	o.port = (unsigned) atoi(argv[1]);
@@ -137,9 +133,9 @@ main(int argc, char **argv)
 		client, &files__file_store__svc_descriptor);
 	for (i = 0; i < n; i++)
 		start(&ops[i]);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	io->destroy(io);
-	protobuf_c_grpc_poll_loop_run_once(loop, 0);
-	protobuf_c_grpc_poll_loop_close(loop);
+	protobuf_c_grpc_poll_run_once(io, 0);
+	protobuf_c_grpc_poll_close(io);
 	return failures != 0 || pending != 0;
 }

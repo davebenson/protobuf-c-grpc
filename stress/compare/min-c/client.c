@@ -7,9 +7,9 @@
 
 #include "stress.svc.pb-c.h"
 
-static ProtobufCGrpcEpollLoop *loop;
 static int status = 1;
 
+static ProtobufCGrpcIoSystem *io;
 static void
 on_address(ProtobufCPushStream *responses, const ProtobufCMessage *message)
 {
@@ -60,13 +60,12 @@ on_done(const ProtobufCSvcMethodDescriptor *method,
 	if (code != PROTOBUF_C_ERROR_OK)
 		fprintf(stderr, "lookup failed: %s\n", message ? message : "");
 	status = code != PROTOBUF_C_ERROR_OK;
-	protobuf_c_grpc_epoll_loop_stop(loop);
+	protobuf_c_grpc_epoll_stop(io);
 }
 
 int
 main(int argc, char **argv)
 {
-	ProtobufCGrpcEpollOptions po = PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions o = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	ProtobufCGrpcClient *client;
 	ProtobufCAsyncSvc *service;
@@ -76,9 +75,8 @@ main(int argc, char **argv)
 		fprintf(stderr, "usage: %s PORT FIRST LAST\n", argv[0]);
 		return 2;
 	}
-	loop = protobuf_c_grpc_epoll_loop_new();
-	po.loop = loop;
-	o.io = protobuf_c_grpc_io_system_new_epoll(&po);
+	io = protobuf_c_grpc_io_system_new_epoll(NULL);
+	o.io = io;
 	o.host = "127.0.0.1";
 	o.port = (unsigned) atoi(argv[1]);
 	o.on_call_done = on_done;
@@ -88,7 +86,7 @@ main(int argc, char **argv)
 	q.first_name = argv[2];
 	q.last_name = argv[3];
 	stress__stress__async_svc__lookup(service, &q, address_stream(NULL));
-	protobuf_c_grpc_epoll_loop_run(loop);
+	protobuf_c_grpc_epoll_run(io);
 	protobuf_c_grpc_client_free(client);
 	return status;
 }

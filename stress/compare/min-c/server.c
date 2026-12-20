@@ -76,8 +76,6 @@ int
 main(int argc, char **argv)
 {
 	Stress__Stress__AsyncSvc service = STRESS__STRESS__ASYNC_SVC_INIT(stress_);
-	ProtobufCGrpcEpollLoop *loop = protobuf_c_grpc_epoll_loop_new();
-	ProtobufCGrpcEpollOptions po = PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT;
 	ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 
@@ -86,11 +84,10 @@ main(int argc, char **argv)
 		return 2;
 	}
 	load_book(argv[2]);
-	po.loop = loop;
-	o.io = protobuf_c_grpc_io_system_new_epoll(&po);
+	o.io = protobuf_c_grpc_io_system_new_epoll(NULL);
 	server = protobuf_c_grpc_server_new(&o);
 	protobuf_c_grpc_server_add_service(server, &service.base, NULL);
 	protobuf_c_grpc_server_listen(server, "127.0.0.1", (unsigned) atoi(argv[1]));
-	protobuf_c_grpc_epoll_loop_run(loop);
+	protobuf_c_grpc_epoll_run(o.io);
 	return 0;
 }

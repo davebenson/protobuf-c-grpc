@@ -152,13 +152,13 @@ treats as a handle, as `examples/background-rpc.c` does:
     main()                          RPC thread
     ------                          ----------
     latch_init(&ready);
-    pthread_create(rpc_thread_main) loop = protobuf_c_grpc_poll_loop_new();
-    latch_wait(&ready);             io   = protobuf_c_grpc_io_system_new_poll(&poll_options);
+    pthread_create(rpc_thread_main) io   = protobuf_c_grpc_io_system_new_poll(NULL);
+    latch_wait(&ready);
                                     sts  = ..._secure_transport_system_new_openssl(&ssl_options);
                                     server = protobuf_c_grpc_server_new(&so);  /* thread_safe */
                                     client = protobuf_c_grpc_client_new(&co);  /* thread_safe */
                                     latch_signal(&ready);
-    ...any number of threads call   protobuf_c_grpc_poll_loop_run(loop);
+    ...any number of threads call   protobuf_c_grpc_poll_run(io);      
     the client's service handle...
     io->post(io, shutdown, ...);    /* shutdown() frees the client and server */
     pthread_join(rpc_thread);

@@ -76,7 +76,6 @@ server_main(void *arg)
 
 /* ---- the loop ---- */
 
-static ProtobufCGrpcPollLoop *loop;
 static ProtobufCGrpcIoSystem *io;
 static void *keepalive;
 static int outstanding;
@@ -120,14 +119,13 @@ run_one(ProtobufCGrpcCallCredentials *c, Got *g)
 	outstanding = 1;
 	c->get(c, io, NULL, got_done, g);
 	io->timer_start(io, keepalive, 5);
-	protobuf_c_grpc_poll_loop_run(loop);
+	protobuf_c_grpc_poll_run(io);
 	test_assert(g->calls == 1 && g->right_thread);
 }
 
 int
 main(void)
 {
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 	ProtobufCGrpcCurlTransportOptions to =
 		PROTOBUF_C_GRPC_CURL_TRANSPORT_OPTIONS_INIT;
 	ProtobufCGrpcOAuthOptions o = PROTOBUF_C_GRPC_OAUTH_OPTIONS_INIT;
@@ -155,10 +153,7 @@ main(void)
 		     "\"token_type\":\"Bearer\"}";
 	pthread_create(&server, NULL, server_main, &n_conn);
 
-	loop = protobuf_c_grpc_poll_loop_new();
-	test_assert(loop != NULL);
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_poll(&po);
+	io = protobuf_c_grpc_io_system_new_poll(NULL);
 	test_assert(io != NULL);
 	io->ref(io);
 	keepalive = io->timer_new(io, tick, NULL);
@@ -236,7 +231,7 @@ main(void)
 
 	io->timer_free(io, keepalive);
 	io->destroy(io);
-	test_assert(protobuf_c_grpc_poll_loop_close(loop) == 0);
+	test_assert(protobuf_c_grpc_poll_close(io) == 0);
 	puts("oauth-curl: ok");
 	return 0;
 }

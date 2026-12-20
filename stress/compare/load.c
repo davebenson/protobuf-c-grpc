@@ -29,7 +29,6 @@ typedef struct {
 	int pending;
 } Conn;
 
-static ProtobufCGrpcEpollLoop *loop;
 static ProtobufCGrpcIoSystem *io;
 static Conn *conns;
 static int n_conns, per_conn, n_warm, warming = 1, next_conn;
@@ -102,11 +101,11 @@ on_done(const ProtobufCSvcMethodDescriptor *method,
 		fprintf(stderr, "load: a call failed: %s\n", message ? message : "?");
 	if (warming) {
 		n_warm++;
-		protobuf_c_grpc_epoll_loop_stop(loop);
+		protobuf_c_grpc_epoll_stop(io);
 		return;
 	}
 	if (++completed == calls)
-		protobuf_c_grpc_epoll_loop_stop(loop);
+		protobuf_c_grpc_epoll_stop(io);
 	else if (rate == 0 && issued < calls)
 		call(c);
 }
@@ -133,7 +132,6 @@ tick(void *arg)
 int
 main(int argc, char **argv)
 {
-	ProtobufCGrpcEpollOptions po = PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT;
 	char line[16];
 	int i, k;
 
@@ -143,9 +141,7 @@ main(int argc, char **argv)
 	per_conn = atoi(argv[4]);
 	calls = atol(argv[5]);
 	rate = atof(argv[6]);
-	loop = protobuf_c_grpc_epoll_loop_new();
-	po.loop = loop;
-	io = protobuf_c_grpc_io_system_new_epoll(&po);
+	io = protobuf_c_grpc_io_system_new_epoll(NULL);
 	conns = calloc((size_t) n_conns, sizeof *conns);
 	for (i = 0; i < n_conns; i++) {
 		ProtobufCGrpcClientOptions o = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
@@ -161,7 +157,7 @@ main(int argc, char **argv)
 		call(&conns[i]);
 		/* not all at once: the server's listen queue is short */
 		while (i + 1 - n_warm >= 32 || (i == n_conns - 1 && n_warm < n_conns))
-			protobuf_c_grpc_epoll_loop_run(loop);
+			protobuf_c_grpc_epoll_run(io);
 	}
 	if (errors != 0)
 		return 1;
@@ -182,7 +178,7 @@ main(int argc, char **argv)
 		io->timer_start(io, tick_timer, 1);
 	}
 	while (completed < calls)
-		protobuf_c_grpc_epoll_loop_run(loop);
+		protobuf_c_grpc_epoll_run(io);
 	printf("done completed=%ld errors=%ld seconds=%.6f\n", completed, errors,
 	       (double) (now_ns() - t_start) / 1e9);
 	fflush(stdout);

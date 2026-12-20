@@ -125,7 +125,6 @@ typedef struct {
 	ProtobufCGrpcIoSystem *io;		/* for post() */
 	/* the RPC thread's own */
 	pthread_t thread;
-	ProtobufCGrpcPollLoop *loop;
 	ProtobufCGrpcServer *server;
 	ProtobufCGrpcClient *client;
 } RpcThread;
@@ -183,14 +182,11 @@ rpc_thread_main(void *arg)
 	Example__Greeter__AsyncSvc greeter = EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcPollOptions po = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 
 	/* 1. the event loop and the I/O system that runs on it. One system
 	 *    serves the server and the client: it is shared, and freed when
 	 *    both are gone. */
-	r->loop = protobuf_c_grpc_poll_loop_new();
-	po.loop = r->loop;
-	r->io = protobuf_c_grpc_io_system_new_poll(&po);
+	r->io = protobuf_c_grpc_io_system_new_poll(NULL);
 
 	/* 2. the TLS systems, if wanted */
 	so.secure_transport = NULL;
@@ -232,8 +228,8 @@ rpc_thread_main(void *arg)
 
 	/* 4. tell main() it can go on, then serve until asked to stop */
 	latch_signal(&r->ready);
-	protobuf_c_grpc_poll_loop_run(r->loop);
-	protobuf_c_grpc_poll_loop_close(r->loop);
+	protobuf_c_grpc_poll_run(r->io);
+	protobuf_c_grpc_poll_close(r->io);
 	return NULL;
 }
 
