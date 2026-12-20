@@ -47,6 +47,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-uring.h"
 #include "protobuf-c-grpc-threadpool.h"
 
@@ -1222,7 +1223,8 @@ protobuf_c_grpc_uring_loop_stop(ProtobufCGrpcUringLoop *loop)
 }
 
 ProtobufCGrpcUringLoop *
-protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options)
+protobuf_c_grpc_uring_loop_try_new(const ProtobufCGrpcUringLoopOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcUringLoopOptions o;
 	Loop *loop;
@@ -1235,15 +1237,22 @@ protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options)
 
 	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
 		errno = EINVAL;
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
 	}
 	loop = calloc(1, sizeof(*loop));
-	if (loop == NULL)
+	if (loop == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	rv = io_uring_queue_init(o.entries != 0 ? o.entries : 256, &loop->ring, 0);
 	if (rv < 0) {
 		free(loop);
 		errno = -rv;
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot set up io_uring: %s", strerror(-rv));
 		return NULL;
 	}
 	probe = io_uring_get_probe_ring(&loop->ring);
@@ -1256,6 +1265,8 @@ protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options)
 			io_uring_queue_exit(&loop->ring);
 			free(loop);
 			errno = ENOSYS;
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNIMPLEMENTED,
+				"this kernel\'s io_uring lacks what is needed");
 			return NULL;
 		}
 	}
@@ -1269,12 +1280,26 @@ protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options)
 		io_uring_queue_exit(&loop->ring);
 		free(loop);
 		errno = e;
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot set up io_uring: %s", strerror(e));
 		return NULL;
 	}
 	loop->wake_op.done = wake_done;
 	loop->wake_op.obj = loop;
 	wake_arm(loop);
 	return loop;
+}
+
+ProtobufCGrpcUringLoop *
+protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcUringLoop *made =
+		protobuf_c_grpc_uring_loop_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("uring_loop_new", &error);
+	return made;
 }
 
 int
@@ -1343,7 +1368,7 @@ uring_run_in_background(ProtobufCGrpcIoSystem *io, void *(*run)(void *),
 			PROTOBUF_C_GRPC_THREAD_POOL_OPTIONS_INIT;
 
 		to.max_threads = p->pool_size;
-		p->pool = protobuf_c_grpc_thread_pool_new(&to);
+		p->pool = protobuf_c_grpc_thread_pool_try_new(&to, NULL);
 	}
 	return protobuf_c_grpc_thread_pool_run_for_loop(p->pool, io, run, data,
 							 done, done_data);
@@ -1358,17 +1383,24 @@ uring_describe_error(ProtobufCGrpcIoSystem *io, int error,
 }
 
 ProtobufCGrpcIoSystem *
-protobuf_c_grpc_io_system_new_uring(const ProtobufCGrpcUringOptions *options)
+protobuf_c_grpc_io_system_try_new_uring(const ProtobufCGrpcUringOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcUringOptions o;
 	UringIo *io;
 
 	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.loop == NULL)
+	    o.loop == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a loop");
 		return NULL;
+	}
 	io = calloc(1, sizeof(*io));
-	if (io == NULL)
+	if (io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	io->loop = o.loop;
 	io->base.listen = uring_listen;
 	io->base.unlisten = uring_unlisten;
@@ -1394,4 +1426,16 @@ protobuf_c_grpc_io_system_new_uring(const ProtobufCGrpcUringOptions *options)
 	io->floating = true;
 	o.loop->n_objects++;
 	return &io->base;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_io_system_new_uring(const ProtobufCGrpcUringOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcIoSystem *made =
+		protobuf_c_grpc_io_system_try_new_uring(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("io_system_new_uring", &error);
+	return made;
 }

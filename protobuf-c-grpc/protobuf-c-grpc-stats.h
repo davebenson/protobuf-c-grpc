@@ -154,8 +154,7 @@ char *protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *stats);
 /* The stats observers that come with the library */
 
 /*
- * A new stats observer, for a server (_server_) or a client (_client_); NULL if out of
- * memory. It is yours, to give in the `observers` of the options of one server or
+ * A new stats observer, for a server (_server_) or a client (_client_). It is yours, to give in the `observers` of the options of one server or
  * client, and to free with protobuf_c_grpc_stats_observer_free() after that
  * server or client is freed (a snapshot taken then is still good).
  *
@@ -167,13 +166,41 @@ char *protobuf_c_grpc_stats_to_string(const ProtobufCGrpcStats *stats);
  * of every method).
  */
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default(void);
+/** protobuf_c_grpc_stats_observer_new_server_default(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_server_default(ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default_timed(void);
+/** protobuf_c_grpc_stats_observer_new_server_default_timed(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_server_default_timed(
+	ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small(void);
+/** protobuf_c_grpc_stats_observer_new_server_small(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_server_small(ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small_timed(void);
+/** protobuf_c_grpc_stats_observer_new_server_small_timed(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_server_small_timed(
+	ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default(void);
+/** protobuf_c_grpc_stats_observer_new_client_default(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_client_default(ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default_timed(void);
+/** protobuf_c_grpc_stats_observer_new_client_default_timed(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_client_default_timed(
+	ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small(void);
+/** protobuf_c_grpc_stats_observer_new_client_small(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_client_small(ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small_timed(void);
+/** protobuf_c_grpc_stats_observer_new_client_small_timed(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_try_new_client_small_timed(
+	ProtobufCError *error);
 
 /** A snapshot from the observer itself (so, after its server or client is gone too),
  *  and giving it back; the same as protobuf_c_grpc_server_get_stats() and the like. */

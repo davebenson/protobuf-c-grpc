@@ -80,21 +80,16 @@ main(int argc, char **argv)
 	ProtobufCGrpcCallCredentials *creds;
 	ProtobufCGrpcGcpKey *key;
 	SSL_CTX *ctx;
-	char err[200];
 
-	key = argc > 1 ? protobuf_c_grpc_gcp_key_from_file(argv[1], sizeof err, err)
-		       : protobuf_c_grpc_gcp_key_from_environment(sizeof err, err);
-	if (key == NULL) {
-		fprintf(stderr, "key: %s\n", err);
-		return 2;
-	}
+	key = argc > 1 ? protobuf_c_grpc_gcp_key_from_file(argv[1])
+		       : protobuf_c_grpc_gcp_key_from_environment();
 	printf("service account: %s\n", protobuf_c_grpc_gcp_key_client_email(key));
 
 	loop = protobuf_c_grpc_poll_loop_new();
 	po.loop = loop;
 	io = protobuf_c_grpc_io_system_new_poll(&po);
 	ctx = SSL_CTX_new(TLS_client_method());
-	if (loop == NULL || io == NULL || ctx == NULL ||
+	if (ctx == NULL ||
 	    SSL_CTX_set_default_verify_paths(ctx) != 1) {
 		fprintf(stderr, "cannot set up the loop and TLS\n");
 		return 2;
@@ -103,10 +98,6 @@ main(int argc, char **argv)
 	so.ctx = ctx;
 	sts = protobuf_c_grpc_secure_transport_system_new_openssl(&so);
 	SSL_CTX_free(ctx);
-	if (sts == NULL) {
-		fprintf(stderr, "cannot set up TLS\n");
-		return 2;
-	}
 	/* the HTTP client for the token endpoint and for the buckets */
 	http.struct_size = sizeof http;
 	http.io = io;

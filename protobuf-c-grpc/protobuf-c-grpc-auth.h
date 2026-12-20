@@ -169,10 +169,15 @@ typedef struct ProtobufCGrpcBearerCredentialsOptions {
 
 /**
  * Credentials that send "authorization: Bearer <token>" with every call.
- * Created floating, like the I/O systems. Returns NULL on failure.
+ * Created floating, like the I/O systems.
+ * Stops the program if it cannot.
  */
 ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_new_bearer(
 	const ProtobufCGrpcBearerCredentialsOptions *options);
+/** protobuf_c_grpc_call_credentials_new_bearer(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_try_new_bearer(
+	const ProtobufCGrpcBearerCredentialsOptions *options, ProtobufCError *error);
 
 /** Options for protobuf_c_grpc_call_credentials_new_basic(). */
 typedef struct ProtobufCGrpcBasicCredentialsOptions {
@@ -191,14 +196,18 @@ typedef struct ProtobufCGrpcBasicCredentialsOptions {
  * Credentials that send "authorization: Basic <base64(user:password)>" (RFC
  * 7617) with every call. Like all call credentials they are refused without
  * TLS unless the client allows insecure credentials: basic authentication
- * sends the password itself. Created floating. Returns NULL on failure (or if
- * the user name contains ':').
+ * sends the password itself. Created floating. Stops the program if it
+ * cannot (a user name may not contain ':').
  *
  * There is no server counterpart: a server decides with a
  * ProtobufCGrpcServerAuth of its own that watches "authorization".
  */
 ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_new_basic(
 	const ProtobufCGrpcBasicCredentialsOptions *options);
+/** protobuf_c_grpc_call_credentials_new_basic(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_try_new_basic(
+	const ProtobufCGrpcBasicCredentialsOptions *options, ProtobufCError *error);
 
 /**
  * Checks a bearer token. Called with the token from the request (the
@@ -228,10 +237,15 @@ typedef struct ProtobufCGrpcBearerAuthOptions {
 /**
  * An authenticator for bearer tokens: a call with no "authorization: Bearer
  * ..." header is answered UNAUTHENTICATED without calling `verify`, the others
- * are decided by it. Created floating. Returns NULL on failure.
+ * are decided by it. Created floating.
+ * Stops the program if it cannot.
  */
 ProtobufCGrpcServerAuth *protobuf_c_grpc_server_auth_new_bearer(
 	const ProtobufCGrpcBearerAuthOptions *options);
+/** protobuf_c_grpc_server_auth_new_bearer(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcServerAuth *protobuf_c_grpc_server_auth_try_new_bearer(
+	const ProtobufCGrpcBearerAuthOptions *options, ProtobufCError *error);
 
 /* ------------------------------------------------------------------ */
 /* Servers: authorizers and basic authentication */
@@ -345,11 +359,16 @@ typedef struct ProtobufCGrpcBasicAuthOptions {
  * for them is held like any other pending authentication.
  *
  * The password arrives in the clear: use it only on TLS connections.
- * Created floating. Returns NULL on failure (bad options, a duplicate user
- * name, out of memory), without calling any of the destroy functions.
+ * Created floating. Stops the program if it cannot (bad options, a duplicate
+ * user name, out of memory); protobuf_c_grpc_server_auth_try_new_basic()
+ * then calls none of the destroy functions.
  */
 ProtobufCGrpcServerAuth *protobuf_c_grpc_server_auth_new_basic(
 	const ProtobufCGrpcBasicAuthOptions *options);
+/** protobuf_c_grpc_server_auth_new_basic(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcServerAuth *protobuf_c_grpc_server_auth_try_new_basic(
+	const ProtobufCGrpcBasicAuthOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

@@ -35,6 +35,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-dispatch.h"
 
 #ifdef MSG_NOSIGNAL
@@ -807,17 +808,24 @@ dispatch_describe_error(ProtobufCGrpcIoSystem *io, int error,
 }
 
 ProtobufCGrpcIoSystem *
-protobuf_c_grpc_io_system_new_dispatch(const ProtobufCGrpcDispatchOptions *options)
+protobuf_c_grpc_io_system_try_new_dispatch(const ProtobufCGrpcDispatchOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcDispatchOptions o;
 	DispIo *io;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0)
+	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	io = calloc(1, sizeof(*io));
 
-	if (io == NULL)
+	if (io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	io->d = o.dispatch != NULL ? o.dispatch
 				    : protobuf_c_rpc_dispatch_default();
 	io->base.listen = disp_listen;
@@ -840,4 +848,16 @@ protobuf_c_grpc_io_system_new_dispatch(const ProtobufCGrpcDispatchOptions *optio
 	io->refs = 1;
 	io->floating = true;
 	return &io->base;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_io_system_new_dispatch(const ProtobufCGrpcDispatchOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcIoSystem *made =
+		protobuf_c_grpc_io_system_try_new_dispatch(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("io_system_new_dispatch", &error);
+	return made;
 }

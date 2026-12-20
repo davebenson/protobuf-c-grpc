@@ -53,22 +53,30 @@ typedef struct ProtobufCGrpcThreadedCheckerOptions {
 	{ sizeof(ProtobufCGrpcThreadedCheckerOptions) }
 
 /**
- * A checker on crypt_r(3), named "crypt". Returns NULL on failure, or if the
- * library was built without libcrypt. Like any password checker it belongs to
+ * A checker on crypt_r(3), named "crypt". Stops the program if it cannot, as when
+ * the library was built without libcrypt. Like any password checker it belongs to
  * the authenticator it is given to; if you never give it to one, call its
  * `destroy`; it must not be called while a check is running.
  */
 ProtobufCGrpcPasswordChecker *
 protobuf_c_grpc_password_checker_new_crypt(
 	const ProtobufCGrpcThreadedCheckerOptions *options);
+/** protobuf_c_grpc_password_checker_new_crypt(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcPasswordChecker *protobuf_c_grpc_password_checker_try_new_crypt(
+	const ProtobufCGrpcThreadedCheckerOptions *options, ProtobufCError *error);
 
 /**
- * A checker on libsodium, named "sodium" (see above for the formats). Returns
- * NULL on failure, or if the library was built without libsodium.
+ * A checker on libsodium, named "sodium" (see above for the formats). Stops the
+ * program if it cannot, as when the library was built without libsodium.
  */
 ProtobufCGrpcPasswordChecker *
 protobuf_c_grpc_password_checker_new_sodium(
 	const ProtobufCGrpcThreadedCheckerOptions *options);
+/** protobuf_c_grpc_password_checker_new_sodium(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcPasswordChecker *protobuf_c_grpc_password_checker_try_new_sodium(
+	const ProtobufCGrpcThreadedCheckerOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

@@ -377,7 +377,7 @@ main(void)
 	{
 		ProtobufCGrpcGlibOptions bad = { 0 };
 
-		test_assert(protobuf_c_grpc_io_system_new_glib(&bad) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_glib(&bad, NULL) == NULL);
 	}
 
 	g_main_context_unref(ctx);

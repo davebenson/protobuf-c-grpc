@@ -145,23 +145,23 @@ test_bad_options(void)
 	ProtobufCGrpcHeader extra = { "audience", NULL };
 
 	o.token_url = "http://auth.example/token";	/* secrets in clear */
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	o = cc_options(f);
 	o.client_secret = NULL;
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	o = cc_options(f);
 	o.client_auth = PROTOBUF_C_GRPC_OAUTH_CLIENT_AUTH_NONE;	/* no grant */
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	o = cc_options(f);
 	o.extra_params = &extra;
 	o.n_extra_params = 1;
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	o = cc_options(f);
 	o.grant = PROTOBUF_C_GRPC_OAUTH_REFRESH_TOKEN;	/* no refresh token */
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	o = cc_options(f);
 	o.transport = NULL;
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	test_assert(!f->destroyed);		/* a failed call leaves it ours */
 	free(f);
 }
@@ -261,11 +261,11 @@ test_metadata_server(void)
 	o.request_headers = &h;
 	o.n_request_headers = 1;
 	/* http: only if said so (and nothing here is a secret) */
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	o.allow_insecure_http = true;
 	/* a header without a value */
 	h.value = NULL;
-	test_assert(protobuf_c_grpc_call_credentials_new_oauth(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_oauth(&o, NULL) == NULL);
 	h.value = "Google";
 	c = protobuf_c_grpc_call_credentials_new_oauth(&o);
 	test_assert(c != NULL);

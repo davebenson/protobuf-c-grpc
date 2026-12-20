@@ -2,6 +2,7 @@
 #include <string.h>
 #include <snappy-c.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-snappy.h"
 
 static int
@@ -60,15 +61,30 @@ sn_destroy(ProtobufCGrpcCompressor *self)
 }
 
 ProtobufCGrpcCompressor *
-protobuf_c_grpc_compressor_snappy_new(void)
+protobuf_c_grpc_compressor_snappy_try_new(ProtobufCError *error)
 {
 	ProtobufCGrpcCompressor *c = calloc(1, sizeof *c);
 
-	if (c == NULL)
+	if (c == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	c->name = "snappy";
 	c->compress = sn_compress;
 	c->decompress = sn_decompress;
 	c->destroy = sn_destroy;
 	return c;
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_snappy_new(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCompressor *made =
+		protobuf_c_grpc_compressor_snappy_try_new(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("compressor_snappy_new", &error);
+	return made;
 }

@@ -16,6 +16,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-password.h"
 
 #ifdef HAVE_CRYPT
@@ -160,17 +161,24 @@ pool_destroy(ProtobufCGrpcPasswordChecker *self)
 
 static ProtobufCGrpcPasswordChecker *
 pool_new(const ProtobufCGrpcThreadedCheckerOptions *options, const char *name,
-	 bool (*verify)(void *, const char *, const char *), size_t scratch_size)
+	 bool (*verify)(void *, const char *, const char *), size_t scratch_size,
+	 ProtobufCError *error)
 {
 	ProtobufCGrpcThreadedCheckerOptions o;
 	Pool *p;
 
 	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.io == NULL || (o.io->post == NULL && o.io->run_in_background == NULL))
+	    o.io == NULL || (o.io->post == NULL && o.io->run_in_background == NULL)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need an io that has post() or run_in_background()");
 		return NULL;
+	}
 	p = calloc(1, sizeof(*p));
-	if (p == NULL)
+	if (p == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	p->base.name = name;
 	p->base.check = pool_check;
 	p->base.destroy = pool_destroy;
@@ -203,15 +211,30 @@ verify_crypt(void *scratch, const char *password, const char *hashed)
 #endif
 
 ProtobufCGrpcPasswordChecker *
+protobuf_c_grpc_password_checker_try_new_crypt(const ProtobufCGrpcThreadedCheckerOptions *options,
+			ProtobufCError *error)
+{
+#ifdef HAVE_CRYPT
+	return pool_new(options, "crypt", verify_crypt, sizeof(struct crypt_data), error);
+#else
+	(void) options;
+	protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNIMPLEMENTED,
+		"built without crypt()");
+	return NULL;
+#endif
+}
+
+ProtobufCGrpcPasswordChecker *
 protobuf_c_grpc_password_checker_new_crypt(
 	const ProtobufCGrpcThreadedCheckerOptions *options)
 {
-#ifdef HAVE_CRYPT
-	return pool_new(options, "crypt", verify_crypt, sizeof(struct crypt_data));
-#else
-	(void) options;
-	return NULL;
-#endif
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcPasswordChecker *made =
+		protobuf_c_grpc_password_checker_try_new_crypt(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("password_checker_new_crypt", &error);
+	return made;
 }
 
 /* ---- libsodium ---- */
@@ -241,16 +264,34 @@ verify_sodium(void *scratch, const char *password, const char *hashed)
 #endif
 
 ProtobufCGrpcPasswordChecker *
-protobuf_c_grpc_password_checker_new_sodium(
-	const ProtobufCGrpcThreadedCheckerOptions *options)
+protobuf_c_grpc_password_checker_try_new_sodium(const ProtobufCGrpcThreadedCheckerOptions *options,
+			ProtobufCError *error)
 {
 #ifdef HAVE_SODIUM
 	pthread_once(&sodium_once, sodium_setup);
-	if (!sodium_ok)
+	if (!sodium_ok) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"libsodium did not start");
 		return NULL;
-	return pool_new(options, "sodium", verify_sodium, 0);
+	}
+	return pool_new(options, "sodium", verify_sodium, 0, error);
 #else
 	(void) options;
+	protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNIMPLEMENTED,
+		"built without libsodium");
 	return NULL;
 #endif
+}
+
+ProtobufCGrpcPasswordChecker *
+protobuf_c_grpc_password_checker_new_sodium(
+	const ProtobufCGrpcThreadedCheckerOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcPasswordChecker *made =
+		protobuf_c_grpc_password_checker_try_new_sodium(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("password_checker_new_sodium", &error);
+	return made;
 }

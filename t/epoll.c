@@ -204,9 +204,9 @@ main(void)
 		ProtobufCGrpcEpollOptions none = PROTOBUF_C_GRPC_EPOLL_OPTIONS_INIT;
 		ProtobufCGrpcEpollOptions bad = { 0 };
 
-		test_assert(protobuf_c_grpc_io_system_new_epoll(NULL) == NULL);
-		test_assert(protobuf_c_grpc_io_system_new_epoll(&none) == NULL);
-		test_assert(protobuf_c_grpc_io_system_new_epoll(&bad) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_epoll(NULL, NULL) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_epoll(&none, NULL) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_epoll(&bad, NULL) == NULL);
 	}
 
 	loop = protobuf_c_grpc_epoll_loop_new();

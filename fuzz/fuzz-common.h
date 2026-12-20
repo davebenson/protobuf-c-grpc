@@ -227,7 +227,7 @@ fuzz_server(void)
 	static ProtobufCGrpcServer *server;
 
 	if (server == NULL) {
-		server = protobuf_c_grpc_server_new(NULL);
+		server = protobuf_c_grpc_server_try_new(NULL, NULL);
 		if (server == NULL ||
 		    protobuf_c_grpc_server_try_add_service(server, &impl.base, NULL, NULL) != 0)
 			abort();

@@ -3,6 +3,7 @@
 #include <string.h>
 #include <zstd.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-zstd.h"
 
 /* A compressor made here: its level after the struct that the library sees. */
@@ -134,21 +135,40 @@ zs_destroy(ProtobufCGrpcCompressor *self)
 }
 
 ProtobufCGrpcCompressor *
-protobuf_c_grpc_compressor_zstd_new(int level)
+protobuf_c_grpc_compressor_zstd_try_new(int level,
+			ProtobufCError *error)
 {
 	ZstdCompressor *z;
 
 	if (level == 0)
 		level = ZSTD_CLEVEL_DEFAULT;
-	if (level < ZSTD_minCLevel() || level > ZSTD_maxCLevel())
+	if (level < ZSTD_minCLevel() || level > ZSTD_maxCLevel()) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad compression level %d", level);
 		return NULL;
+	}
 	z = calloc(1, sizeof *z);
-	if (z == NULL)
+	if (z == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	z->base.name = "zstd";
 	z->base.compress = zs_compress;
 	z->base.decompress = zs_decompress;
 	z->base.destroy = zs_destroy;
 	z->level = level;
 	return &z->base;
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zstd_new(int level)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCompressor *made =
+		protobuf_c_grpc_compressor_zstd_try_new(level, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("compressor_zstd_new", &error);
+	return made;
 }

@@ -185,17 +185,17 @@ main(void)
 	ProtobufCGrpcBasicAuthUser colon = { "a:b", "H:1", NULL, NULL, NULL };
 
 	/* bad options */
-	test_assert(protobuf_c_grpc_server_auth_new_basic(NULL) == NULL);
-	test_assert(protobuf_c_grpc_server_auth_new_basic(&o) == NULL);	/* no checker */
+	test_assert(protobuf_c_grpc_server_auth_try_new_basic(NULL, NULL) == NULL);
+	test_assert(protobuf_c_grpc_server_auth_try_new_basic(&o, NULL) == NULL);	/* no checker */
 	o.password_checker = &the_checker;
 	o.users = dup;
 	o.n_users = 2;
-	test_assert(protobuf_c_grpc_server_auth_new_basic(&o) == NULL);	/* duplicate */
+	test_assert(protobuf_c_grpc_server_auth_try_new_basic(&o, NULL) == NULL);	/* duplicate */
 	o.users = &colon;
 	o.n_users = 1;
-	test_assert(protobuf_c_grpc_server_auth_new_basic(&o) == NULL);	/* ':' in name */
+	test_assert(protobuf_c_grpc_server_auth_try_new_basic(&o, NULL) == NULL);	/* ':' in name */
 	o.users = NULL;
-	test_assert(protobuf_c_grpc_server_auth_new_basic(&o) == NULL);
+	test_assert(protobuf_c_grpc_server_auth_try_new_basic(&o, NULL) == NULL);
 	test_assert(checker_freed == 0 && authorizers_freed == 0);	/* not ours yet */
 
 	o.users = users;

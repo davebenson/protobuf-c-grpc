@@ -189,16 +189,8 @@ rpc_thread_main(void *arg)
 	 *    serves the server and the client: it is shared, and freed when
 	 *    both are gone. */
 	r->loop = protobuf_c_grpc_poll_loop_new();
-	if (r->loop == NULL) {
-		rpc_thread_start_failed(r);
-		return NULL;
-	}
 	po.loop = r->loop;
 	r->io = protobuf_c_grpc_io_system_new_poll(&po);
-	if (r->io == NULL) {
-		rpc_thread_start_failed(r);
-		return NULL;
-	}
 
 	/* 2. the TLS systems, if wanted */
 	so.secure_transport = NULL;

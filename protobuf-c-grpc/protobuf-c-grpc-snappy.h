@@ -18,8 +18,11 @@ extern "C" {
 #endif
 
 /** A compressor ("snappy": it has no level to set) that belongs to the server or client that
- *  it is given to; NULL if out of memory. */
+ *  it is given to. */
 ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_snappy_new(void);
+/** protobuf_c_grpc_compressor_snappy_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_snappy_try_new(ProtobufCError *error);
 
 /** "snappy". Static: nothing to free, shareable across clients, servers and threads. */
 extern ProtobufCGrpcCompressor protobuf_c_grpc_snappy;

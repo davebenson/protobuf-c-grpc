@@ -91,8 +91,8 @@ test_errors(void)
 	ProtobufCGrpcThreadedCheckerOptions o = opts();
 
 	o.io = NULL;
-	test_assert(protobuf_c_grpc_password_checker_new_crypt(&o) == NULL);
-	test_assert(protobuf_c_grpc_password_checker_new_sodium(&o) == NULL);
+	test_assert(protobuf_c_grpc_password_checker_try_new_crypt(&o, NULL) == NULL);
+	test_assert(protobuf_c_grpc_password_checker_try_new_sodium(&o, NULL) == NULL);
 }
 
 #ifdef HAVE_CRYPT

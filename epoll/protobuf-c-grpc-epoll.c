@@ -43,6 +43,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-epoll.h"
 #include "protobuf-c-grpc-threadpool.h"
 
@@ -1075,13 +1076,16 @@ protobuf_c_grpc_epoll_loop_stop(ProtobufCGrpcEpollLoop *loop)
 }
 
 ProtobufCGrpcEpollLoop *
-protobuf_c_grpc_epoll_loop_new(void)
+protobuf_c_grpc_epoll_loop_try_new(ProtobufCError *error)
 {
 	ProtobufCGrpcEpollLoop *loop = calloc(1, sizeof(*loop));
 	struct epoll_event ev;
 
-	if (loop == NULL)
+	if (loop == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	loop->epfd = epoll_create1(EPOLL_CLOEXEC);
 	loop->wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 	memset(&ev, 0, sizeof ev);
@@ -1095,9 +1099,23 @@ protobuf_c_grpc_epoll_loop_new(void)
 		if (loop->wake >= 0)
 			close(loop->wake);
 		free(loop);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot set up epoll: %s", strerror(errno));
 		return NULL;
 	}
 	return loop;
+}
+
+ProtobufCGrpcEpollLoop *
+protobuf_c_grpc_epoll_loop_new(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcEpollLoop *made =
+		protobuf_c_grpc_epoll_loop_try_new(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("epoll_loop_new", &error);
+	return made;
 }
 
 int
@@ -1164,7 +1182,7 @@ epoll_run_in_background(ProtobufCGrpcIoSystem *io, void *(*run)(void *),
 			PROTOBUF_C_GRPC_THREAD_POOL_OPTIONS_INIT;
 
 		to.max_threads = p->pool_size;
-		p->pool = protobuf_c_grpc_thread_pool_new(&to);
+		p->pool = protobuf_c_grpc_thread_pool_try_new(&to, NULL);
 	}
 	return protobuf_c_grpc_thread_pool_run_for_loop(p->pool, io, run, data,
 							 done, done_data);
@@ -1179,20 +1197,27 @@ epoll_describe_error(ProtobufCGrpcIoSystem *io, int error,
 }
 
 ProtobufCGrpcIoSystem *
-protobuf_c_grpc_io_system_new_epoll(const ProtobufCGrpcEpollOptions *options)
+protobuf_c_grpc_io_system_try_new_epoll(const ProtobufCGrpcEpollOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcEpollOptions o;
 	ProtobufCGrpcEpollLoop *loop;
 	EpollIo *io;
 
 	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.loop == NULL)
+	    o.loop == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a loop");
 		return NULL;
+	}
 	loop = o.loop;
 	io = calloc(1, sizeof(*io));
 
-	if (io == NULL)
+	if (io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	io->loop = loop;
 	io->base.listen = epoll_listen;
 	io->base.unlisten = epoll_unlisten;
@@ -1219,4 +1244,16 @@ protobuf_c_grpc_io_system_new_epoll(const ProtobufCGrpcEpollOptions *options)
 	io->floating = true;
 	loop->n_objects++;
 	return &io->base;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_io_system_new_epoll(const ProtobufCGrpcEpollOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcIoSystem *made =
+		protobuf_c_grpc_io_system_try_new_epoll(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("io_system_new_epoll", &error);
+	return made;
 }

@@ -580,12 +580,12 @@ main(void)
 	/* options: buckets must ascend */
 	po.buckets = backwards;
 	po.n_buckets = 2;
-	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 	po.buckets = NULL;
 	po.n_buckets = 0;
 	po.size_buckets = backwards;
 	po.n_size_buckets = 2;
-	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 	po.size_buckets = NULL;
 	po.n_size_buckets = 0;
 	po.buckets = mine;
@@ -605,12 +605,12 @@ main(void)
 	po = (ProtobufCGrpcPrometheusOptions) PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
 	po.otel_buckets = backwards;
 	po.n_otel_buckets = 2;
-	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 	po.otel_buckets = NULL;
 	po.n_otel_buckets = 0;
 	po.otel_size_buckets = backwards;
 	po.n_otel_size_buckets = 2;
-	test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+	test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 
 	run_scenario(0);			/* the default: go-grpc-prometheus' names */
 	run_scenario(OTEL_STYLE);		/* gRFC A66's only */

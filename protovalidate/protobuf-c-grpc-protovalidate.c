@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-protovalidate.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-features.h"
 #if PROTOBUF_C_GRPC_HAVE_REGISTRY
@@ -211,22 +212,31 @@ factory_create(ProtobufCGrpcValidatorFactory *self, bool server, const ProtobufC
 }
 
 ProtobufCGrpcValidatorFactory *
-protobuf_c_grpc_protovalidate_factory_new(const ProtobufCGrpcProtovalidateOptions *options)
+protobuf_c_grpc_protovalidate_factory_try_new(const ProtobufCGrpcProtovalidateOptions *options,
+			ProtobufCError *error)
 {
 	Factory *f;
 	size_t t, i, total = 0, k = 0;
 
 	if (options == NULL || options->struct_size < sizeof *options ||
-	    (options->n_tables > 0 && options->tables == NULL))
+	    (options->n_tables > 0 && options->tables == NULL)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	for (t = 0; t < options->n_tables; t++)
 		total += *options->tables[t].n_entries;
 	f = calloc(1, sizeof *f);
-	if (f == NULL)
+	if (f == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	f->entries = malloc((total ? total : 1) * sizeof *f->entries);
 	if (f->entries == NULL) {
 		free(f);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	for (t = 0; t < options->n_tables; t++)
@@ -239,6 +249,18 @@ protobuf_c_grpc_protovalidate_factory_new(const ProtobufCGrpcProtovalidateOption
 	f->bad_request = options->bad_request;
 	f->base.create = factory_create;
 	return &f->base;
+}
+
+ProtobufCGrpcValidatorFactory *
+protobuf_c_grpc_protovalidate_factory_new(const ProtobufCGrpcProtovalidateOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcValidatorFactory *made =
+		protobuf_c_grpc_protovalidate_factory_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("protovalidate_factory_new", &error);
+	return made;
 }
 
 void

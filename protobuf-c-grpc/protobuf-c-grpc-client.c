@@ -376,7 +376,7 @@ protobuf_c_grpc_client_try_new(const ProtobufCGrpcClientOptions *options,
 ProtobufCGrpcClient *
 protobuf_c_grpc_client_new(const ProtobufCGrpcClientOptions *options)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcClient *client =
 		protobuf_c_grpc_client_try_new(options, &error);
 
@@ -554,7 +554,7 @@ ProtobufCAsyncSvc *
 protobuf_c_grpc_client_get_service(ProtobufCGrpcClient *client,
 				    const ProtobufCSvcDescriptor *descriptor)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCAsyncSvc *service =
 		protobuf_c_grpc_client_try_get_service(client, descriptor, &error);
 

@@ -93,11 +93,14 @@ typedef struct ProtobufCGrpcOtlpOptions {
 #define PROTOBUF_C_GRPC_OTLP_OPTIONS_INIT \
 	{ sizeof(ProtobufCGrpcOtlpOptions) }
 
-/** Start exporting (the first export is one interval from now). Returns NULL
- *  if the registry has no GRPC_OTEL style, an option is wrong or memory is
- *  short. */
+/** Start exporting (the first export is one interval from now). Stops the program if
+ * the registry has no GRPC_OTEL style, an option is wrong or memory is short. */
 ProtobufCGrpcOtlpExporter *protobuf_c_grpc_otlp_exporter_new(
 	const ProtobufCGrpcOtlpOptions *options);
+/** protobuf_c_grpc_otlp_exporter_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcOtlpExporter *protobuf_c_grpc_otlp_exporter_try_new(
+	const ProtobufCGrpcOtlpOptions *options, ProtobufCError *error);
 
 /**
  * Export now, apart from the timer; `done`, if not NULL, is called with what

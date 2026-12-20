@@ -66,10 +66,14 @@ typedef struct ProtobufCGrpcDispatchOptions {
  * creation reference, and further ones share it. If you use it without one,
  * call `ref` and later `destroy`.
  *
- * Returns NULL on failure.
+ * Stops the program if it cannot.
  */
 ProtobufCGrpcIoSystem *
 protobuf_c_grpc_io_system_new_dispatch(const ProtobufCGrpcDispatchOptions *options);
+/** protobuf_c_grpc_io_system_new_dispatch(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_dispatch(
+	const ProtobufCGrpcDispatchOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

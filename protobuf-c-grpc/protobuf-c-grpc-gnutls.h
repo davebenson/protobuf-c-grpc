@@ -84,13 +84,19 @@ typedef struct ProtobufCGrpcGnutlsOptions {
  * It is created floating: the first server or client to take it claims the
  * creation reference, and further ones share it.
  *
- * Returns NULL on failure. The credentials are then freed too, unless
+ * Stops the program if it cannot. When
+ * protobuf_c_grpc_secure_transport_system_try_new_gnutls() returns NULL, the
+ * credentials are freed too, unless
  * `options` is unusable (NULL, a zero `struct_size`, or too small to contain
  * `credentials`), in which case nothing is touched.
  */
 ProtobufCGrpcSecureTransportSystem *
 protobuf_c_grpc_secure_transport_system_new_gnutls(
 	const ProtobufCGrpcGnutlsOptions *options);
+/** protobuf_c_grpc_secure_transport_system_new_gnutls(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcSecureTransportSystem *protobuf_c_grpc_secure_transport_system_try_new_gnutls(
+	const ProtobufCGrpcGnutlsOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

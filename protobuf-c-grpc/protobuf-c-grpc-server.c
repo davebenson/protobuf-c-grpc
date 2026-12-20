@@ -728,7 +728,7 @@ protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
 ProtobufCGrpcServer *
 protobuf_c_grpc_server_new(const ProtobufCGrpcServerOptions *options)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcServer *server =
 		protobuf_c_grpc_server_try_new(options, &error);
 
@@ -792,7 +792,7 @@ void
 protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
 			       unsigned port)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 
 	if (protobuf_c_grpc_server_try_listen(server, host, port, &error) != 0)
 		protobuf_c_grpc__fatal("server_listen", &error);

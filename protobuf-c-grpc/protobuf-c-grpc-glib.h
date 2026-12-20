@@ -63,10 +63,14 @@ typedef struct ProtobufCGrpcGlibOptions {
  * creation reference, and further ones share it. If you use it without one,
  * call `ref` and later `destroy`.
  *
- * Returns NULL on failure.
+ * Stops the program if it cannot.
  */
 ProtobufCGrpcIoSystem *
 protobuf_c_grpc_io_system_new_glib(const ProtobufCGrpcGlibOptions *options);
+/** protobuf_c_grpc_io_system_new_glib(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_glib(
+	const ProtobufCGrpcGlibOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

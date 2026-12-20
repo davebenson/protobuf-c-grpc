@@ -52,10 +52,10 @@ shared_init(void)
 
 	memset(&o, 0, sizeof o);
 	o.struct_size = sizeof o;
-	o.loop = protobuf_c_grpc_poll_loop_new();
+	o.loop = protobuf_c_grpc_poll_loop_try_new(NULL);
 	if (o.loop == NULL)
 		return;
-	io = protobuf_c_grpc_io_system_new_poll(&o);
+	io = protobuf_c_grpc_io_system_try_new_poll(&o, NULL);
 	if (io == NULL)
 		return;
 	io->ref(io);		/* claims the creation reference: the loop's own */
@@ -343,7 +343,7 @@ protobuf_c_grpc_sync_client_try_new(const ProtobufCGrpcSyncClientOptions *option
 ProtobufCGrpcSyncClient *
 protobuf_c_grpc_sync_client_new(const ProtobufCGrpcSyncClientOptions *options)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcSyncClient *client =
 		protobuf_c_grpc_sync_client_try_new(options, &error);
 
@@ -411,7 +411,7 @@ protobuf_c_grpc_sync_client_get_service(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCSyncSvc *service =
 		protobuf_c_grpc_sync_client_try_get_service(client, descriptor, &error);
 

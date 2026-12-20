@@ -300,12 +300,8 @@ config_server_main_run(void)
 	}
 
 	loop = protobuf_c_grpc_poll_loop_new();
-	if (loop == NULL)
-		goto done;
 	po.loop = loop;
 	io = protobuf_c_grpc_io_system_new_poll(&po);
-	if (io == NULL)
-		goto done;
 	io->ref(io);				/* ours, besides the server's */
 	so.io = io;
 	if (g.verbose) {

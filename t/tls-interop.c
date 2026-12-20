@@ -283,21 +283,21 @@ test_options(void)
 	Sess *c, *s;
 
 	/* unusable options touch nothing */
-	test_assert(protobuf_c_grpc_secure_transport_system_new_gnutls(NULL) == NULL);
+	test_assert(protobuf_c_grpc_secure_transport_system_try_new_gnutls(NULL, NULL) == NULL);
 	cred = server_creds();
 	o.credentials = cred;
 	o.struct_size = 0;
-	test_assert(protobuf_c_grpc_secure_transport_system_new_gnutls(&o) == NULL);
+	test_assert(protobuf_c_grpc_secure_transport_system_try_new_gnutls(&o, NULL) == NULL);
 	o.struct_size = offsetof(ProtobufCGrpcGnutlsOptions, credentials);
-	test_assert(protobuf_c_grpc_secure_transport_system_new_gnutls(&o) == NULL);
+	test_assert(protobuf_c_grpc_secure_transport_system_try_new_gnutls(&o, NULL) == NULL);
 	o.struct_size = sizeof o;
 	o.credentials = NULL;
-	test_assert(protobuf_c_grpc_secure_transport_system_new_gnutls(&o) == NULL);
+	test_assert(protobuf_c_grpc_secure_transport_system_try_new_gnutls(&o, NULL) == NULL);
 
 	/* a bad policy fails, and frees the credentials */
 	o.credentials = cred;
 	o.policy = "NO:SUCH:+POLICY";
-	test_assert(protobuf_c_grpc_secure_transport_system_new_gnutls(&o) == NULL);
+	test_assert(protobuf_c_grpc_secure_transport_system_try_new_gnutls(&o, NULL) == NULL);
 
 	/* an older struct (without `policy`) works, whatever follows it */
 	cred = server_creds();

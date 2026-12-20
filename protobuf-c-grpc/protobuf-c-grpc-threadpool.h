@@ -31,9 +31,13 @@ typedef struct ProtobufCGrpcThreadPoolOptions {
 #define PROTOBUF_C_GRPC_THREAD_POOL_OPTIONS_INIT \
 	{ sizeof(ProtobufCGrpcThreadPoolOptions), 0, 0 }
 
-/** `options` may be NULL. Returns NULL on failure. */
+/** `options` may be NULL. Stops the program if it cannot. */
 ProtobufCGrpcThreadPool *protobuf_c_grpc_thread_pool_new(
 	const ProtobufCGrpcThreadPoolOptions *options);
+/** protobuf_c_grpc_thread_pool_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcThreadPool *protobuf_c_grpc_thread_pool_try_new(
+	const ProtobufCGrpcThreadPoolOptions *options, ProtobufCError *error);
 
 /**
  * Queue a job. A pool thread calls `run(data)`, then, if `done` is not NULL,

@@ -26,8 +26,11 @@ extern "C" {
 
 typedef struct ProtobufCGrpcPollLoop ProtobufCGrpcPollLoop;
 
-/** Create an event loop. Returns NULL on failure. */
+/** Create an event loop. Stops the program if it cannot. */
 ProtobufCGrpcPollLoop *protobuf_c_grpc_poll_loop_new(void);
+/** protobuf_c_grpc_poll_loop_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcPollLoop *protobuf_c_grpc_poll_loop_try_new(ProtobufCError *error);
 
 /**
  * Options for protobuf_c_grpc_io_system_new_poll(). Like the other options
@@ -58,6 +61,10 @@ typedef struct ProtobufCGrpcPollOptions {
  */
 ProtobufCGrpcIoSystem *
 protobuf_c_grpc_io_system_new_poll(const ProtobufCGrpcPollOptions *options);
+/** protobuf_c_grpc_io_system_new_poll(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_poll(
+	const ProtobufCGrpcPollOptions *options, ProtobufCError *error);
 
 /**
  * Run the loop until nothing is left to wait for (no active connection,

@@ -96,11 +96,11 @@ main(void)
 
 		po.const_labels = dup;
 		po.n_const_labels = 2;
-		test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+		test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 		for (i = 0; i < sizeof bad_names / sizeof bad_names[0]; i++) {
 			po.const_labels = bad_names[i];
 			po.n_const_labels = 1;
-			test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+			test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 		}
 		for (i = 0; i < 17; i++) {
 			static char names[17][8];
@@ -111,14 +111,14 @@ main(void)
 		}
 		po.const_labels = many;
 		po.n_const_labels = 17;
-		test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+		test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 		po.n_const_labels = 16;
 		prom = protobuf_c_grpc_prometheus_new(&po);
 		test_assert(prom != NULL);			/* sixteen is the most */
 		protobuf_c_grpc_prometheus_free(prom);
 		po.const_labels = NULL;
 		po.n_const_labels = 1;
-		test_assert(protobuf_c_grpc_prometheus_new(&po) == NULL);
+		test_assert(protobuf_c_grpc_prometheus_try_new(&po, NULL) == NULL);
 	}
 
 	/* the text, and the OTel style, with the labels */

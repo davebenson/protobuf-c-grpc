@@ -239,7 +239,7 @@ exists, cannot.
 A service account's key file is a private key; the program proves who it is by
 signing a JWT with it (RS256), and what the calls carry is made from that:
 
-    ProtobufCGrpcGcpKey *key = protobuf_c_grpc_gcp_key_from_environment(sizeof err, err);
+    ProtobufCGrpcGcpKey *key = protobuf_c_grpc_gcp_key_from_environment();
     ProtobufCGrpcGcpOptions go = PROTOBUF_C_GRPC_GCP_OPTIONS_INIT;
     go.key = key;                       /* may be freed once the credentials exist */
     go.kind = PROTOBUF_C_GRPC_GCP_SELF_SIGNED_JWT;

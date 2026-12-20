@@ -370,7 +370,7 @@ stats_destroy(ProtobufCGrpcObserver *self)
 }
 
 static ProtobufCGrpcObserver *
-stock_new(bool is_server, bool per_method, bool timed)
+stock_new(bool is_server, bool per_method, bool timed, ProtobufCError *error)
 {
 	StockStats *d = calloc(1, sizeof(*d));
 	uint32_t interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
@@ -381,8 +381,11 @@ stock_new(bool is_server, bool per_method, bool timed)
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_OPENED) |
 		PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONN_CLOSED);
 
-	if (d == NULL)
+	if (d == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (!is_server)
 		interest |= PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CONNECT_FAILED) |
 			PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE) |
@@ -402,14 +405,142 @@ stock_new(bool is_server, bool per_method, bool timed)
 	return &d->base;
 }
 
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default(void) { return stock_new(true, true, false); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_default_timed(void) { return stock_new(true, true, true); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small(void) { return stock_new(true, false, false); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_server_small_timed(void) { return stock_new(true, false, true); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default(void) { return stock_new(false, true, false); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_default_timed(void) { return stock_new(false, true, true); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small(void) { return stock_new(false, false, false); }
-ProtobufCGrpcObserver *protobuf_c_grpc_stats_observer_new_client_small_timed(void) { return stock_new(false, false, true); }
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_server_default(ProtobufCError *error)
+{
+	return stock_new(true, true, false, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_server_default(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_server_default(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_server_default", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_server_default_timed(ProtobufCError *error)
+{
+	return stock_new(true, true, true, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_server_default_timed(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_server_default_timed(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_server_default_timed", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_server_small(ProtobufCError *error)
+{
+	return stock_new(true, false, false, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_server_small(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_server_small(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_server_small", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_server_small_timed(ProtobufCError *error)
+{
+	return stock_new(true, false, true, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_server_small_timed(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_server_small_timed(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_server_small_timed", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_client_default(ProtobufCError *error)
+{
+	return stock_new(false, true, false, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_client_default(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_client_default(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_client_default", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_client_default_timed(ProtobufCError *error)
+{
+	return stock_new(false, true, true, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_client_default_timed(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_client_default_timed(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_client_default_timed", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_client_small(ProtobufCError *error)
+{
+	return stock_new(false, false, false, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_client_small(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_client_small(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_client_small", &error);
+	return made;
+}
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_try_new_client_small_timed(ProtobufCError *error)
+{
+	return stock_new(false, false, true, error);
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_stats_observer_new_client_small_timed(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_stats_observer_try_new_client_small_timed(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("stats_observer_new_client_small_timed", &error);
+	return made;
+}
 
 void
 protobuf_c_grpc_stats_observer_free(ProtobufCGrpcObserver *observer)

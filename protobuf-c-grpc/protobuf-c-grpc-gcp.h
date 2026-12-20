@@ -49,24 +49,30 @@ typedef struct ProtobufCGrpcGcpKey ProtobufCGrpcGcpKey;
 /**
  * Read a key file's contents (a service account's, `"type": "service_account"`;
  * the user credentials of "gcloud auth application-default login" are a
- * different thing and are refused). On failure returns NULL and, if `error`
- * is not NULL, writes a message of at most `error_size` bytes, which never
- * quotes the key.
+ * different thing and are refused). Stops the program if it cannot; the
+ * message never quotes the key.
  */
-ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_json(
-	size_t len, const char *json, size_t error_size, char *error);
+ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json);
+/** protobuf_c_grpc_gcp_key_from_json(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_try_from_json(
+	size_t len, const char *json, ProtobufCError *error);
 
 /** The same, from the file at `path`. */
-ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_file(
-	const char *path, size_t error_size, char *error);
+ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_file(const char *path);
+/** protobuf_c_grpc_gcp_key_from_file(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_try_from_file(const char *path, ProtobufCError *error);
 
 /**
  * The key that Google's libraries find: the file named by the environment
- * variable GOOGLE_APPLICATION_CREDENTIALS. NULL, with a message, if it is not
- * set or cannot be read.
+ * variable GOOGLE_APPLICATION_CREDENTIALS. Stops the program if it is not set
+ * or cannot be read.
  */
-ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_environment(
-	size_t error_size, char *error);
+ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_from_environment(void);
+/** protobuf_c_grpc_gcp_key_from_environment(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcGcpKey *protobuf_c_grpc_gcp_key_try_from_environment(ProtobufCError *error);
 
 /** The account's email address, which is its name ("iss" of its JWTs). */
 const char *protobuf_c_grpc_gcp_key_client_email(const ProtobufCGrpcGcpKey *key);
@@ -119,9 +125,13 @@ typedef struct ProtobufCGrpcGcpOptions {
 
 #define PROTOBUF_C_GRPC_GCP_OPTIONS_INIT { sizeof(ProtobufCGrpcGcpOptions) }
 
-/** The credentials, or NULL on failure (bad options). */
+/** The credentials. Stops the program if the options are bad. */
 ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_new_gcp(
 	const ProtobufCGrpcGcpOptions *options);
+/** protobuf_c_grpc_call_credentials_new_gcp(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_try_new_gcp(
+	const ProtobufCGrpcGcpOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

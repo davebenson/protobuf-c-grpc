@@ -135,8 +135,11 @@ const ProtobufCMessage *protobuf_c_grpc_status_find_detail(const ProtobufCGrpcSt
 ProtobufCRegistry *protobuf_c_grpc_status_standard_registry(void);
 
 /** A registry of its own, with the standard messages in it, for the program to add its own detail
- *  types to and to free (protobuf_c_registry_free()); NULL if out of memory. */
+ *  types to and to free (protobuf_c_registry_free()). */
 ProtobufCRegistry *protobuf_c_grpc_status_registry_new(void);
+/** protobuf_c_grpc_status_registry_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCRegistry *protobuf_c_grpc_status_registry_try_new(ProtobufCError *error);
 
 /**
  * Read a google.rpc.Status from its binary protobuf form, taking the types of its details from

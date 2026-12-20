@@ -55,11 +55,16 @@ typedef struct ProtobufCGrpcUringLoopOptions {
 	{ sizeof(ProtobufCGrpcUringLoopOptions) }
 
 /**
- * Create an event loop. `options` may be NULL. Returns NULL on failure, with
- * `errno` set (see above).
+ * Create an event loop. `options` may be NULL. Stops the program if it
+ * cannot; see above, and protobuf_c_grpc_uring_loop_try_new(), which also
+ * leaves `errno` set.
  */
 ProtobufCGrpcUringLoop *
 protobuf_c_grpc_uring_loop_new(const ProtobufCGrpcUringLoopOptions *options);
+/** protobuf_c_grpc_uring_loop_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcUringLoop *protobuf_c_grpc_uring_loop_try_new(
+	const ProtobufCGrpcUringLoopOptions *options, ProtobufCError *error);
 
 /**
  * Options for protobuf_c_grpc_io_system_new_uring().
@@ -88,6 +93,10 @@ typedef struct ProtobufCGrpcUringOptions {
  */
 ProtobufCGrpcIoSystem *
 protobuf_c_grpc_io_system_new_uring(const ProtobufCGrpcUringOptions *options);
+/** protobuf_c_grpc_io_system_new_uring(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_uring(
+	const ProtobufCGrpcUringOptions *options, ProtobufCError *error);
 
 /**
  * Run the loop until nothing is left to wait for (no active connection,

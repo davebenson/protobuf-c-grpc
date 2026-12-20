@@ -204,9 +204,9 @@ main(void)
 		ProtobufCGrpcUringOptions none = PROTOBUF_C_GRPC_URING_OPTIONS_INIT;
 		ProtobufCGrpcUringOptions bad = { 0 };
 
-		test_assert(protobuf_c_grpc_io_system_new_uring(NULL) == NULL);
-		test_assert(protobuf_c_grpc_io_system_new_uring(&none) == NULL);
-		test_assert(protobuf_c_grpc_io_system_new_uring(&bad) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_uring(NULL, NULL) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_uring(&none, NULL) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_uring(&bad, NULL) == NULL);
 	}
 
 	loop = protobuf_c_grpc_uring_loop_new(NULL);

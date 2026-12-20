@@ -60,7 +60,8 @@ main(void)
 	check(client != NULL);
 
 	/* the default is in use: it cannot be replaced */
-	check(protobuf_c_grpc_main_set_io(protobuf_c_grpc_main_get_io()) == -1);
+	check(protobuf_c_grpc_main_try_set_io(
+		      protobuf_c_grpc_main_get_io(), NULL) == -1);
 
 	req.name = "main";
 	example__greeter__async_svc__say_hello(

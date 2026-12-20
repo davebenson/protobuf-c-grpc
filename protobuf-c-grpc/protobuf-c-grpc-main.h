@@ -19,10 +19,13 @@ extern "C" {
  * Use `io` as the default I/O system, instead of one made by the library. Call
  * it before anything has used the default. The system must have `ref` (a
  * reference is taken and kept for the life of the program), and `run_once` if
- * protobuf_c_grpc_main_run() is to run it. Returns 0; or -1 if there is a
- * default already, or `io` is unfit.
+ * protobuf_c_grpc_main_run() is to run it. Stops the program if there is
+ * a default already, or `io` is unfit.
  */
-int protobuf_c_grpc_main_set_io(ProtobufCGrpcIoSystem *io);
+void protobuf_c_grpc_main_set_io(ProtobufCGrpcIoSystem *io);
+/** protobuf_c_grpc_main_set_io(), but a failure is returned: 0, or -1,
+ *  with the reason in `error` (may be NULL). */
+int protobuf_c_grpc_main_try_set_io(ProtobufCGrpcIoSystem *io, ProtobufCError *error);
 
 /** The default I/O system (for timers, say), made now if there is none. The
  *  reference is not the caller's. NULL if it cannot be made. */
@@ -38,10 +41,14 @@ int protobuf_c_grpc_main_run(void);
 /**
  * Call `callback(data)` every `millis` milliseconds (the first time that long
  * from now) while the default loop runs, for the life of the program. Call it
- * on the loop's thread, or before the loop runs. Returns 0, or -1.
+ * on the loop's thread, or before the loop runs. Stops the program if it cannot.
  */
-int protobuf_c_grpc_main_add_periodic(uint64_t millis, void (*callback)(void *data),
+void protobuf_c_grpc_main_add_periodic(uint64_t millis, void (*callback)(void *data),
 				      void *data);
+/** protobuf_c_grpc_main_add_periodic(), but a failure is returned: 0, or -1,
+ *  with the reason in `error` (may be NULL). */
+int protobuf_c_grpc_main_try_add_periodic(
+	uint64_t millis, void (*callback)(void *data), void *data, ProtobufCError *error);
 
 /** Make protobuf_c_grpc_main_run() return; from any thread. */
 void protobuf_c_grpc_main_stop(void);

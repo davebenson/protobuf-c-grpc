@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
 #include "protobuf-c-grpc-subchannel.h"
@@ -415,7 +416,7 @@ protobuf_c_grpc_lb_client_try_new(const ProtobufCGrpcLbOptions *options,
 		return NULL;
 	}
 	resolver = options->resolver;
-	policy = options->policy != NULL ? options->policy : protobuf_c_grpc_lb_policy_pick_first_new();
+	policy = options->policy != NULL ? options->policy : protobuf_c_grpc_lb_policy_pick_first_try_new(NULL);
 	if (policy == NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");
@@ -467,7 +468,7 @@ protobuf_c_grpc_lb_client_try_new(const ProtobufCGrpcLbOptions *options,
 ProtobufCGrpcClient *
 protobuf_c_grpc_lb_client_new(const ProtobufCGrpcLbOptions *options)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcClient *client =
 		protobuf_c_grpc_lb_client_try_new(options, &error);
 
@@ -570,17 +571,32 @@ pf_destroy(ProtobufCGrpcLbPolicy *self)
 }
 
 ProtobufCGrpcLbPolicy *
-protobuf_c_grpc_lb_policy_pick_first_new(void)
+protobuf_c_grpc_lb_policy_pick_first_try_new(ProtobufCError *error)
 {
 	PickFirst *p = calloc(1, sizeof *p);
 
-	if (p == NULL)
+	if (p == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	p->base.name = "pick_first";
 	p->base.update = pf_update;
 	p->base.pick = pf_pick;
 	p->base.destroy = pf_destroy;
 	return &p->base;
+}
+
+ProtobufCGrpcLbPolicy *
+protobuf_c_grpc_lb_policy_pick_first_new(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcLbPolicy *made =
+		protobuf_c_grpc_lb_policy_pick_first_try_new(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("lb_policy_pick_first_new", &error);
+	return made;
 }
 
 void
@@ -641,15 +657,30 @@ rr_destroy(ProtobufCGrpcLbPolicy *self)
 }
 
 ProtobufCGrpcLbPolicy *
-protobuf_c_grpc_lb_policy_round_robin_new(void)
+protobuf_c_grpc_lb_policy_round_robin_try_new(ProtobufCError *error)
 {
 	RoundRobin *p = calloc(1, sizeof *p);
 
-	if (p == NULL)
+	if (p == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	p->base.name = "round_robin";
 	p->base.update = rr_update;
 	p->base.pick = rr_pick;
 	p->base.destroy = rr_destroy;
 	return &p->base;
+}
+
+ProtobufCGrpcLbPolicy *
+protobuf_c_grpc_lb_policy_round_robin_new(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcLbPolicy *made =
+		protobuf_c_grpc_lb_policy_round_robin_try_new(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("lb_policy_round_robin_new", &error);
+	return made;
 }

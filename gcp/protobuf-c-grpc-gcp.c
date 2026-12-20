@@ -11,6 +11,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-gcp.h"
 #include "service-account-key.pb-c.h"
 
@@ -48,18 +49,6 @@ mono_ms(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static void
-set_error(size_t size, char *error, const char *fmt, ...)
-{
-	va_list ap;
-
-	if (error == NULL || size == 0)
-		return;
-	va_start(ap, fmt);
-	vsnprintf(error, size, fmt, ap);
-	va_end(ap);
 }
 
 static char *
@@ -220,8 +209,8 @@ key_message(const ProtobufCMessage *m, void *data)
 }
 
 ProtobufCGrpcGcpKey *
-protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json, size_t error_size,
-				   char *error)
+protobuf_c_grpc_gcp_key_try_from_json(size_t len, const char *json,
+				   ProtobufCError *error)
 {
 	ProtobufCJsonParserOptions ro;
 	ProtobufCJsonParser *r;
@@ -241,14 +230,16 @@ protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json, size_t error_siz
 		   PROTOBUF_C_JSON_PARSER_SINGLE_VALUE;
 	r = protobuf_c_json_parser_new(&ro);
 	if (r == NULL) {
-		set_error(error_size, error, "out of memory");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	ok = protobuf_c_json_parser_feed(r, len, json) &&
 	     protobuf_c_json_parser_finish(r);
 	if (!ok) {
 		/* the parser's message does not quote the input */
-		set_error(error_size, error, "the key file is not valid JSON: %s",
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the key file is not valid JSON: %s",
 			  protobuf_c_json_parser_error(r)->message);
 		protobuf_c_json_parser_free(r);
 		key_fields_clear(&f);
@@ -256,18 +247,19 @@ protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json, size_t error_siz
 	}
 	protobuf_c_json_parser_free(r);
 	if (f.type != NULL && strcmp(f.type, "service_account") != 0) {
-		set_error(error_size, error,
-			  "not a service account key (its type is \"%.40s\")", f.type);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"not a service account key (its type is \"%.40s\")", f.type);
 		goto out;
 	}
 	if (f.private_key == NULL || f.client_email == NULL) {
-		set_error(error_size, error,
-			  "the key file has no private_key or client_email");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the key file has no private_key or client_email");
 		goto out;
 	}
 	k = calloc(1, sizeof *k);
 	if (k == NULL) {
-		set_error(error_size, error, "out of memory");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		goto out;
 	}
 	k->refs = 1;
@@ -281,7 +273,8 @@ protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json, size_t error_siz
 		BIO_free(bio);
 	}
 	if (k->pkey == NULL || EVP_PKEY_base_id(k->pkey) != EVP_PKEY_RSA) {
-		set_error(error_size, error, "the private key is not a PEM RSA key");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the private key is not a PEM RSA key");
 		protobuf_c_grpc_gcp_key_free(k);
 		k = NULL;
 	}
@@ -291,7 +284,19 @@ out:
 }
 
 ProtobufCGrpcGcpKey *
-protobuf_c_grpc_gcp_key_from_file(const char *path, size_t error_size, char *error)
+protobuf_c_grpc_gcp_key_from_json(size_t len, const char *json)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcGcpKey *made =
+		protobuf_c_grpc_gcp_key_try_from_json(len, json, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("gcp_key_from_json", &error);
+	return made;
+}
+
+ProtobufCGrpcGcpKey *
+protobuf_c_grpc_gcp_key_try_from_file(const char *path, ProtobufCError *error)
 {
 	FILE *fp = path != NULL ? fopen(path, "rb") : NULL;
 	char *buf;
@@ -299,13 +304,15 @@ protobuf_c_grpc_gcp_key_from_file(const char *path, size_t error_size, char *err
 	ProtobufCGrpcGcpKey *k;
 
 	if (fp == NULL) {
-		set_error(error_size, error, "cannot open the key file");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_NOT_FOUND,
+			"cannot open the key file %s", path != NULL ? path : "(none)");
 		return NULL;
 	}
 	buf = malloc(MAX_KEY_FILE + 1);
 	if (buf == NULL) {
 		fclose(fp);
-		set_error(error_size, error, "out of memory");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	n = fread(buf, 1, MAX_KEY_FILE + 1, fp);
@@ -313,26 +320,51 @@ protobuf_c_grpc_gcp_key_from_file(const char *path, size_t error_size, char *err
 	if (n > MAX_KEY_FILE) {
 		wipe(MAX_KEY_FILE + 1, buf);
 		free(buf);
-		set_error(error_size, error, "the key file is too large");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the key file is too large");
 		return NULL;
 	}
-	k = protobuf_c_grpc_gcp_key_from_json(n, buf, error_size, error);
+	k = protobuf_c_grpc_gcp_key_try_from_json(n, buf, error);
 	wipe(MAX_KEY_FILE + 1, buf);
 	free(buf);
 	return k;
 }
 
 ProtobufCGrpcGcpKey *
-protobuf_c_grpc_gcp_key_from_environment(size_t error_size, char *error)
+protobuf_c_grpc_gcp_key_from_file(const char *path)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcGcpKey *made =
+		protobuf_c_grpc_gcp_key_try_from_file(path, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("gcp_key_from_file", &error);
+	return made;
+}
+
+ProtobufCGrpcGcpKey *
+protobuf_c_grpc_gcp_key_try_from_environment(ProtobufCError *error)
 {
 	const char *path = getenv("GOOGLE_APPLICATION_CREDENTIALS");
 
 	if (path == NULL || path[0] == '\0') {
-		set_error(error_size, error,
-			  "GOOGLE_APPLICATION_CREDENTIALS is not set");
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"GOOGLE_APPLICATION_CREDENTIALS is not set");
 		return NULL;
 	}
-	return protobuf_c_grpc_gcp_key_from_file(path, error_size, error);
+	return protobuf_c_grpc_gcp_key_try_from_file(path, error);
+}
+
+ProtobufCGrpcGcpKey *
+protobuf_c_grpc_gcp_key_from_environment(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcGcpKey *made =
+		protobuf_c_grpc_gcp_key_try_from_environment(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("gcp_key_from_environment", &error);
+	return made;
 }
 
 /* ------------------------------------------------------------------ */
@@ -537,34 +569,55 @@ gcp_get(ProtobufCGrpcCallCredentials *self, ProtobufCGrpcIoSystem *io,
 }
 
 ProtobufCGrpcCallCredentials *
-protobuf_c_grpc_call_credentials_new_gcp(const ProtobufCGrpcGcpOptions *options)
+protobuf_c_grpc_call_credentials_try_new_gcp(const ProtobufCGrpcGcpOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcGcpOptions op;
 	Gcp *g;
 
+	if (error != NULL)
+		protobuf_c_error_init(error);
+
 	if (options == NULL ||
 	    protobuf_c_grpc_options_copy(&op, sizeof op, options) != 0 ||
-	    op.key == NULL)
+	    op.key == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a key");
 		return NULL;
+	}
 	switch (op.kind) {
 	case PROTOBUF_C_GRPC_GCP_SELF_SIGNED_JWT:
-		if ((op.audience == NULL) == (op.scope == NULL))
-			return NULL;		/* exactly one */
+		if ((op.audience == NULL) == (op.scope == NULL)) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"a self-signed JWT needs an audience or a scope, not both");
+			return NULL;
+		}		/* exactly one */
 		break;
 	case PROTOBUF_C_GRPC_GCP_ACCESS_TOKEN:
-		if (op.scope == NULL || op.transport == NULL)
+		if (op.scope == NULL || op.transport == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"an access token needs a scope and a transport");
 			return NULL;
+		}
 		break;
 	case PROTOBUF_C_GRPC_GCP_ID_TOKEN:
-		if (op.audience == NULL || op.transport == NULL)
+		if (op.audience == NULL || op.transport == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"an ID token needs an audience and a transport");
 			return NULL;
+		}
 		break;
 	default:
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"unknown kind");
 		return NULL;
 	}
 	g = calloc(1, sizeof *g);
-	if (g == NULL)
+	if (g == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	g->kind = op.kind;
 	g->key = (ProtobufCGrpcGcpKey *) op.key;
 	g->key->refs++;
@@ -597,13 +650,28 @@ protobuf_c_grpc_call_credentials_new_gcp(const ProtobufCGrpcGcpOptions *options)
 		oa.default_lifetime_s = JWT_LIFETIME_S;
 		oa.refresh_leeway_s = op.refresh_leeway_s != 0 ? op.refresh_leeway_s : 300;
 		oa.allow_insecure_http = op.allow_insecure_http;
-		g->inner = protobuf_c_grpc_call_credentials_new_oauth(&oa);
+		g->inner = protobuf_c_grpc_call_credentials_try_new_oauth(&oa, error);
 		if (g->inner == NULL)
 			goto fail;		/* the transport is still the caller's */
 		g->inner->ref(g->inner);	/* claims the floating reference */
 	}
 	return &g->base;
 fail:
+	if (error != NULL && error->code == PROTOBUF_C_ERROR_OK)
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 	gcp_destroy(&g->base);
 	return NULL;
+}
+
+ProtobufCGrpcCallCredentials *
+protobuf_c_grpc_call_credentials_new_gcp(const ProtobufCGrpcGcpOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCallCredentials *made =
+		protobuf_c_grpc_call_credentials_try_new_gcp(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("call_credentials_new_gcp", &error);
+	return made;
 }

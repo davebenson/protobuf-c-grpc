@@ -18,6 +18,7 @@
 
 #include <gnutls/x509.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-gnutls.h"
 
 #define DEFAULT_PRIORITY "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2"
@@ -576,8 +577,8 @@ sys_destroy(ProtobufCGrpcSecureTransportSystem *base)
 }
 
 ProtobufCGrpcSecureTransportSystem *
-protobuf_c_grpc_secure_transport_system_new_gnutls(
-	const ProtobufCGrpcGnutlsOptions *options)
+protobuf_c_grpc_secure_transport_system_try_new_gnutls(const ProtobufCGrpcGnutlsOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcGnutlsOptions o;
 	gnutls_certificate_credentials_t cred;
@@ -585,25 +586,35 @@ protobuf_c_grpc_secure_transport_system_new_gnutls(
 
 	if (options == NULL || options->struct_size <
 	    offsetof(ProtobufCGrpcGnutlsOptions, credentials) +
-	    sizeof options->credentials)
+	    sizeof options->credentials) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	/* read only as much as the caller's struct has: the rest is zero */
 	memset(&o, 0, sizeof o);
 	memcpy(&o, options, options->struct_size < sizeof o ?
 			    options->struct_size : sizeof o);
 	cred = o.credentials;
-	if (cred == NULL)
+	if (cred == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need credentials");
 		return NULL;
+	}
 	if (o.client_auth < PROTOBUF_C_GRPC_CLIENT_AUTH_NONE ||
 	    o.client_auth > PROTOBUF_C_GRPC_CLIENT_AUTH_REQUIRED ||
 	    o.peer_identity < PROTOBUF_C_GRPC_PEER_IDENTITY_AUTO ||
 	    o.peer_identity > PROTOBUF_C_GRPC_PEER_IDENTITY_FINGERPRINT) {
 		gnutls_certificate_free_credentials(cred);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad client_auth or peer_identity");
 		return NULL;
 	}
 	sys = calloc(1, sizeof(*sys));
 	if (sys == NULL) {
 		gnutls_certificate_free_credentials(cred);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	sys->cred = cred;		/* ours from here on, whatever happens */
@@ -614,6 +625,8 @@ protobuf_c_grpc_secure_transport_system_new_gnutls(
 				 NULL) != GNUTLS_E_SUCCESS) {
 		sys->prio = NULL;
 		sys_free(sys);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"GnuTLS refused the priority string");
 		return NULL;
 	}
 	sys->base.new_server = sys_new_server;
@@ -624,4 +637,17 @@ protobuf_c_grpc_secure_transport_system_new_gnutls(
 	sys->refs = 1;
 	sys->floating = true;
 	return &sys->base;
+}
+
+ProtobufCGrpcSecureTransportSystem *
+protobuf_c_grpc_secure_transport_system_new_gnutls(
+	const ProtobufCGrpcGnutlsOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcSecureTransportSystem *made =
+		protobuf_c_grpc_secure_transport_system_try_new_gnutls(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("secure_transport_system_new_gnutls", &error);
+	return made;
 }

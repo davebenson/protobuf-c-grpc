@@ -37,6 +37,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-poll.h"
 #include "protobuf-c-grpc-threadpool.h"
 
@@ -1060,15 +1061,20 @@ protobuf_c_grpc_poll_loop_stop(ProtobufCGrpcPollLoop *loop)
 }
 
 ProtobufCGrpcPollLoop *
-protobuf_c_grpc_poll_loop_new(void)
+protobuf_c_grpc_poll_loop_try_new(ProtobufCError *error)
 {
 	ProtobufCGrpcPollLoop *loop = calloc(1, sizeof(*loop));
 	int i;
 
-	if (loop == NULL)
+	if (loop == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (pipe(loop->wake) != 0) {
 		free(loop);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot make a pipe: %s", strerror(errno));
 		return NULL;
 	}
 	for (i = 0; i < 2; i++)
@@ -1078,9 +1084,23 @@ protobuf_c_grpc_poll_loop_new(void)
 		close(loop->wake[0]);
 		close(loop->wake[1]);
 		free(loop);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot set up the wake pipe");
 		return NULL;
 	}
 	return loop;
+}
+
+ProtobufCGrpcPollLoop *
+protobuf_c_grpc_poll_loop_new(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcPollLoop *made =
+		protobuf_c_grpc_poll_loop_try_new(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("poll_loop_new", &error);
+	return made;
 }
 
 int
@@ -1148,7 +1168,7 @@ poll_run_in_background(ProtobufCGrpcIoSystem *io, void *(*run)(void *),
 			PROTOBUF_C_GRPC_THREAD_POOL_OPTIONS_INIT;
 
 		to.max_threads = p->pool_size;
-		p->pool = protobuf_c_grpc_thread_pool_new(&to);
+		p->pool = protobuf_c_grpc_thread_pool_try_new(&to, NULL);
 	}
 	return protobuf_c_grpc_thread_pool_run_for_loop(p->pool, io, run, data,
 							 done, done_data);
@@ -1163,20 +1183,27 @@ poll_describe_error(ProtobufCGrpcIoSystem *io, int error,
 }
 
 ProtobufCGrpcIoSystem *
-protobuf_c_grpc_io_system_new_poll(const ProtobufCGrpcPollOptions *options)
+protobuf_c_grpc_io_system_try_new_poll(const ProtobufCGrpcPollOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcPollOptions o;
 	ProtobufCGrpcPollLoop *loop;
 	PollIo *io;
 
 	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.loop == NULL)
+	    o.loop == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a loop");
 		return NULL;
+	}
 	loop = o.loop;
 	io = calloc(1, sizeof(*io));
 
-	if (io == NULL)
+	if (io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	io->loop = loop;
 	io->base.listen = poll_listen;
 	io->base.unlisten = poll_unlisten;
@@ -1203,4 +1230,16 @@ protobuf_c_grpc_io_system_new_poll(const ProtobufCGrpcPollOptions *options)
 	io->floating = true;
 	loop->n_objects++;
 	return &io->base;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_io_system_new_poll(const ProtobufCGrpcPollOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcIoSystem *made =
+		protobuf_c_grpc_io_system_try_new_poll(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("io_system_new_poll", &error);
+	return made;
 }

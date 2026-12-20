@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-log.h"
 #include "protobuf-c-grpc.h"
 
@@ -320,13 +321,17 @@ log_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 }
 
 ProtobufCGrpcObserver *
-protobuf_c_grpc_log_observer_new(const ProtobufCGrpcLogOptions *options)
+protobuf_c_grpc_log_observer_try_new(const ProtobufCGrpcLogOptions *options,
+			ProtobufCError *error)
 {
 	Log *l = calloc(1, sizeof(*l));
 	uint32_t kinds;
 
-	if (l == NULL)
+	if (l == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (options != NULL) {
 		l->file = options->file;
 		l->write = options->write;
@@ -351,6 +356,18 @@ protobuf_c_grpc_log_observer_new(const ProtobufCGrpcLogOptions *options)
 	l->base.min_level = l->min_level;
 	l->base.event = log_event;
 	return &l->base;
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_log_observer_new(const ProtobufCGrpcLogOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_log_observer_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("log_observer_new", &error);
+	return made;
 }
 
 void

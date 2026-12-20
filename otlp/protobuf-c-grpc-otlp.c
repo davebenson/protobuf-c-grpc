@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-otlp.h"
 #include "opentelemetry/proto/collector/metrics/v1/metrics_service.svc.pb-c.h"
 
@@ -547,18 +548,28 @@ exporter_release(ProtobufCGrpcOtlpExporter *ex)
 }
 
 ProtobufCGrpcOtlpExporter *
-protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
+protobuf_c_grpc_otlp_exporter_try_new(const ProtobufCGrpcOtlpOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcOtlpExporter *ex;
 	ProtobufCGrpcClientOptions co;
 	size_t i, n;
 
+	if (error != NULL)
+		protobuf_c_error_init(error);
+
 	if (options == NULL || options->registry == NULL || options->client == NULL ||
-	    options->client->io == NULL)
+	    options->client->io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a registry and client options with io");
 		return NULL;
+	}
 	if (!(protobuf_c_grpc_prometheus_styles(options->registry) &
-	      PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL))
+	      PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the registry needs PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL");
 		return NULL;		/* it has nothing to export */
+	}
 	memset(&co, 0, sizeof co);
 	n = options->client->struct_size < sizeof co ? options->client->struct_size : sizeof co;
 	memcpy(&co, options->client, n);
@@ -568,8 +579,11 @@ protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
 	if (co.port == 0)
 		co.port = DEFAULT_PORT;
 	ex = calloc(1, sizeof(*ex));
-	if (ex == NULL)
+	if (ex == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	ex->registry = options->registry;
 	ex->io = co.io;
 	ex->interval_ms = options->interval_ms ? options->interval_ms : DEFAULT_INTERVAL_MS;
@@ -618,11 +632,12 @@ protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
 				goto fail;
 		}
 	}
-	ex->client = protobuf_c_grpc_client_new(&co);
+	ex->client = protobuf_c_grpc_client_try_new(&co, error);
 	if (ex->client == NULL)
 		goto fail;
-	ex->svc = protobuf_c_grpc_client_get_service(ex->client,
-		&opentelemetry__proto__collector__metrics__v1__metrics_service__svc_descriptor);
+	ex->svc = protobuf_c_grpc_client_try_get_service(ex->client,
+		&opentelemetry__proto__collector__metrics__v1__metrics_service__svc_descriptor,
+		error);
 	if (ex->svc == NULL)
 		goto fail_client;
 	if (ex->io->ref != NULL) {
@@ -640,8 +655,24 @@ protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
 fail_client:
 	protobuf_c_grpc_client_free(ex->client);
 fail:
+	if (error != NULL && error->code == PROTOBUF_C_ERROR_OK)
+		protobuf_c_grpc__error_set(error,
+			PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad resource attributes or headers, or out of memory");
 	exporter_release(ex);
 	return NULL;
+}
+
+ProtobufCGrpcOtlpExporter *
+protobuf_c_grpc_otlp_exporter_new(const ProtobufCGrpcOtlpOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcOtlpExporter *made =
+		protobuf_c_grpc_otlp_exporter_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("otlp_exporter_new", &error);
+	return made;
 }
 
 void

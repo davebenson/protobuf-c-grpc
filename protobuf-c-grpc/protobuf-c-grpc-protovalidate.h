@@ -70,11 +70,15 @@ typedef struct ProtobufCGrpcProtovalidateOptions {
 	  .where = PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_SERVER_RESPONSES | \
 		   PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_REQUESTS | PROTOBUF_C_GRPC_PROTOVALIDATE_CLIENT_RESPONSES }
 
-/** A factory for the options' validators, or NULL (no memory, or `options` is bad).
+/** A factory for the options' validators. Stops the program if `options` is bad.
  *  Give it to `validator_factory` of the server's or client's options; free it after the servers and clients that
  *  have it are freed. */
 ProtobufCGrpcValidatorFactory *protobuf_c_grpc_protovalidate_factory_new(
 	const ProtobufCGrpcProtovalidateOptions *options);
+/** protobuf_c_grpc_protovalidate_factory_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcValidatorFactory *protobuf_c_grpc_protovalidate_factory_try_new(
+	const ProtobufCGrpcProtovalidateOptions *options, ProtobufCError *error);
 void protobuf_c_grpc_protovalidate_factory_free(ProtobufCGrpcValidatorFactory *factory);
 
 #ifdef __cplusplus

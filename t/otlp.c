@@ -392,7 +392,7 @@ main(void)
 		c2.io->ref(c2.io);		/* nothing else takes it: ours to release */
 		o2.registry = plain;
 		o2.client = &c2;
-		test_assert(protobuf_c_grpc_otlp_exporter_new(&o2) == NULL);
+		test_assert(protobuf_c_grpc_otlp_exporter_try_new(&o2, NULL) == NULL);
 		c2.io->destroy(c2.io);
 		test_loop_run(l2);		/* libuv closes its handles in the loop */
 		test_assert(test_loop_close(l2) == 0);

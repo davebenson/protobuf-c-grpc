@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-uv.h"
 
 typedef struct UvPost UvPost;
@@ -641,27 +642,38 @@ uv_describe_error_(ProtobufCGrpcIoSystem *io, int error,
 }
 
 ProtobufCGrpcIoSystem *
-protobuf_c_grpc_io_system_new_uv(const ProtobufCGrpcUvOptions *options)
+protobuf_c_grpc_io_system_try_new_uv(const ProtobufCGrpcUvOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcUvOptions o;
 	uv_loop_t *loop;
 	UvIo *io;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0)
+	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	loop = o.loop != NULL ? o.loop : uv_default_loop();
 	io = calloc(1, sizeof(*io));
 
-	if (io == NULL)
+	if (io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	io->loop = loop;
 	if (uv_mutex_init(&io->post_mutex) != 0) {
 		free(io);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot make a mutex");
 		return NULL;
 	}
 	if (uv_async_init(loop, &io->async, async_fired) != 0) {
 		uv_mutex_destroy(&io->post_mutex);
 		free(io);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+			"cannot make the async handle");
 		return NULL;
 	}
 	/* it must not keep the loop alive: that is up to the application */
@@ -688,4 +700,16 @@ protobuf_c_grpc_io_system_new_uv(const ProtobufCGrpcUvOptions *options)
 	io->refs = 1;
 	io->floating = true;
 	return &io->base;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_io_system_new_uv(const ProtobufCGrpcUvOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcIoSystem *made =
+		protobuf_c_grpc_io_system_try_new_uv(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("io_system_new_uv", &error);
+	return made;
 }

@@ -116,10 +116,14 @@ typedef struct ProtobufCGrpcPrometheusOptions {
 #define PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT \
 	{ sizeof(ProtobufCGrpcPrometheusOptions) }
 
-/** A registry. `options` may be NULL. Returns NULL if memory is short or the
- *  buckets are not ascending numbers. */
+/** A registry. `options` may be NULL. Stops the program if the
+ * buckets are not ascending numbers. */
 ProtobufCGrpcPrometheus *protobuf_c_grpc_prometheus_new(
 	const ProtobufCGrpcPrometheusOptions *options);
+/** protobuf_c_grpc_prometheus_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcPrometheus *protobuf_c_grpc_prometheus_try_new(
+	const ProtobufCGrpcPrometheusOptions *options, ProtobufCError *error);
 
 /** Free the registry, after the servers and clients that count into it, and
  *  its endpoints (NULL is fine). */
@@ -127,7 +131,7 @@ void protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *prom);
 
 /**
  * An observer that counts into the registry, for the options of one server or one
- * client (`observers`); NULL if memory is short. It is a stats observer too: it wraps a
+ * client (`observers`). It is a stats observer too: it wraps a
  * "default" timed one, so the usual statistics are also kept, and
  * protobuf_c_grpc_server_get_stats() and the like answer from it (as the first observer
  * that keeps statistics, which is the one they ask). A server or client that is not the kind
@@ -135,8 +139,16 @@ void protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *prom);
  */
 ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_new_server(
 	ProtobufCGrpcPrometheus *prom);
+/** protobuf_c_grpc_prometheus_observer_new_server(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_try_new_server(
+	ProtobufCGrpcPrometheus *prom, ProtobufCError *error);
 ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_new_client(
 	ProtobufCGrpcPrometheus *prom);
+/** protobuf_c_grpc_prometheus_observer_new_client(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_prometheus_observer_try_new_client(
+	ProtobufCGrpcPrometheus *prom, ProtobufCError *error);
 
 /**
  * The metrics in the Prometheus text format (version 0.0.4): for each of
@@ -219,11 +231,15 @@ typedef struct ProtobufCGrpcPrometheusEndpoint ProtobufCGrpcPrometheusEndpoint;
  * There is no authentication or TLS: bind to a local address, or put it behind
  * what you use for that. If `io` has a `ref` member the endpoint takes a
  * reference, released by protobuf_c_grpc_prometheus_endpoint_free().
- * Returns NULL on failure (the address in use, say).
+ * Stops the program if it cannot (the address in use, say).
  */
 ProtobufCGrpcPrometheusEndpoint *protobuf_c_grpc_prometheus_listen(
 	ProtobufCGrpcPrometheus *prom, ProtobufCGrpcIoSystem *io,
 	const char *host, unsigned port, const char *path);
+/** protobuf_c_grpc_prometheus_listen(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcPrometheusEndpoint *protobuf_c_grpc_prometheus_try_listen(
+	ProtobufCGrpcPrometheus *prom, ProtobufCGrpcIoSystem *io, const char *host, unsigned port, const char *path, ProtobufCError *error);
 
 /** Stop serving and close the connections of the endpoint; on the loop's
  *  thread. NULL is fine. */

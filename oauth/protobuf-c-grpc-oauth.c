@@ -15,6 +15,7 @@
 #include <strings.h>
 #include <time.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-oauth.h"
 #include "token-response.pb-c.h"
 
@@ -655,7 +656,8 @@ dup_opt(const char *s)
 }
 
 ProtobufCGrpcCallCredentials *
-protobuf_c_grpc_call_credentials_new_oauth(const ProtobufCGrpcOAuthOptions *options)
+protobuf_c_grpc_call_credentials_try_new_oauth(const ProtobufCGrpcOAuthOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcOAuthOptions op;
 	OAuth *o;
@@ -665,23 +667,38 @@ protobuf_c_grpc_call_credentials_new_oauth(const ProtobufCGrpcOAuthOptions *opti
 	if (options == NULL ||
 	    protobuf_c_grpc_options_copy(&op, sizeof op, options) != 0 ||
 	    op.transport == NULL || op.transport->post == NULL ||
-	    op.token_url == NULL)
+	    op.token_url == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a transport and a token_url");
 		return NULL;
+	}
 	if (op.grant != PROTOBUF_C_GRPC_OAUTH_CLIENT_CREDENTIALS &&
 	    op.grant != PROTOBUF_C_GRPC_OAUTH_REFRESH_TOKEN &&
 	    op.grant != PROTOBUF_C_GRPC_OAUTH_METADATA_SERVER &&
-	    op.grant != PROTOBUF_C_GRPC_OAUTH_JWT_BEARER)
+	    op.grant != PROTOBUF_C_GRPC_OAUTH_JWT_BEARER) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"unknown grant");
 		return NULL;
+	}
 	if (op.grant == PROTOBUF_C_GRPC_OAUTH_JWT_BEARER &&
-	    op.make_assertion == NULL)
+	    op.make_assertion == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the jwt-bearer grant needs make_assertion");
 		return NULL;
+	}
 	if (op.client_auth != PROTOBUF_C_GRPC_OAUTH_CLIENT_AUTH_BASIC &&
 	    op.client_auth != PROTOBUF_C_GRPC_OAUTH_CLIENT_AUTH_POST &&
-	    op.client_auth != PROTOBUF_C_GRPC_OAUTH_CLIENT_AUTH_NONE)
+	    op.client_auth != PROTOBUF_C_GRPC_OAUTH_CLIENT_AUTH_NONE) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"unknown client_auth");
 		return NULL;
+	}
 	if (strncmp(op.token_url, "https://", 8) != 0 &&
-	    !(op.allow_insecure_http && strncmp(op.token_url, "http://", 7) == 0))
+	    !(op.allow_insecure_http && strncmp(op.token_url, "http://", 7) == 0)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the token_url must be https (or http with allow_insecure_http)");
 		return NULL;
+	}
 	if (op.grant == PROTOBUF_C_GRPC_OAUTH_METADATA_SERVER ||
 	    op.grant == PROTOBUF_C_GRPC_OAUTH_JWT_BEARER) {
 		/* no client: whoever asks from the right place is who the answer is for */
@@ -693,22 +710,40 @@ protobuf_c_grpc_call_credentials_new_oauth(const ProtobufCGrpcOAuthOptions *opti
 	needs_id = needs_secret ||
 		   op.grant == PROTOBUF_C_GRPC_OAUTH_CLIENT_CREDENTIALS;
 	if ((needs_id && op.client_id == NULL) ||
-	    (needs_secret && op.client_secret == NULL))
+	    (needs_secret && op.client_secret == NULL)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the grant needs a client_id and a client_secret");
 		return NULL;
+	}
 	/* a public client has no credentials of its own to get a token with */
-	if (op.grant == PROTOBUF_C_GRPC_OAUTH_CLIENT_CREDENTIALS && !needs_secret)
+	if (op.grant == PROTOBUF_C_GRPC_OAUTH_CLIENT_CREDENTIALS && !needs_secret) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the client credentials grant needs client authentication");
 		return NULL;
+	}
 	if (op.grant == PROTOBUF_C_GRPC_OAUTH_REFRESH_TOKEN &&
-	    (op.refresh_token == NULL || op.refresh_token[0] == '\0'))
+	    (op.refresh_token == NULL || op.refresh_token[0] == '\0')) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the refresh token grant needs a refresh_token");
 		return NULL;
-	if (op.n_extra_params > 0 && op.extra_params == NULL)
+	}
+	if (op.n_extra_params > 0 && op.extra_params == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"n_extra_params without extra_params");
 		return NULL;
-	if (op.n_request_headers > 0 && op.request_headers == NULL)
+	}
+	if (op.n_request_headers > 0 && op.request_headers == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"n_request_headers without request_headers");
 		return NULL;
+	}
 
 	o = calloc(1, sizeof(*o));
-	if (o == NULL)
+	if (o == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	o->grant = op.grant;
 	o->client_auth = op.client_auth;
 	o->token_url = strdup(op.token_url);
@@ -771,7 +806,21 @@ protobuf_c_grpc_call_credentials_new_oauth(const ProtobufCGrpcOAuthOptions *opti
 fail:
 	o->refs = 1;
 	oauth_destroy(&o->base);		/* the transport is not ours yet */
+	protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+		"an extra parameter or request header lacks a name or value, or out of memory");
 	return NULL;
+}
+
+ProtobufCGrpcCallCredentials *
+protobuf_c_grpc_call_credentials_new_oauth(const ProtobufCGrpcOAuthOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCallCredentials *made =
+		protobuf_c_grpc_call_credentials_try_new_oauth(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("call_credentials_new_oauth", &error);
+	return made;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1091,16 +1140,22 @@ http1_transport_destroy(ProtobufCGrpcTokenTransport *self)
 }
 
 ProtobufCGrpcTokenTransport *
-protobuf_c_grpc_token_transport_new_http1(const ProtobufCGrpcHttp1Options *options)
+protobuf_c_grpc_token_transport_try_new_http1(const ProtobufCGrpcHttp1Options *options,
+			ProtobufCError *error)
 {
 	Http1Transport *t;
 
 	t = calloc(1, sizeof(*t));
-	if (t == NULL)
+	if (t == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (protobuf_c_grpc_options_copy(&t->options, sizeof t->options, options) != 0 ||
 	    t->options.io == NULL) {
 		free(t);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need io");
 		return NULL;
 	}
 	/* This reference is the caller's creation reference if the system is
@@ -1116,8 +1171,20 @@ protobuf_c_grpc_token_transport_new_http1(const ProtobufCGrpcHttp1Options *optio
 }
 
 ProtobufCGrpcTokenTransport *
-protobuf_c_grpc_token_transport_new_curl(
-	const ProtobufCGrpcCurlTransportOptions *options)
+protobuf_c_grpc_token_transport_new_http1(const ProtobufCGrpcHttp1Options *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcTokenTransport *made =
+		protobuf_c_grpc_token_transport_try_new_http1(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("token_transport_new_http1", &error);
+	return made;
+}
+
+ProtobufCGrpcTokenTransport *
+protobuf_c_grpc_token_transport_try_new_curl(const ProtobufCGrpcCurlTransportOptions *options,
+			ProtobufCError *error)
 {
 #ifdef HAVE_CURL
 	ProtobufCGrpcCurlTransportOptions o;
@@ -1127,15 +1194,23 @@ protobuf_c_grpc_token_transport_new_curl(
 	if (!curl_ok || options == NULL ||
 	    protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
 	    o.io == NULL ||
-	    (o.io->post == NULL && o.io->run_in_background == NULL))
+	    (o.io->post == NULL && o.io->run_in_background == NULL)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need an io that has post() or run_in_background()");
 		return NULL;
+	}
 	p = calloc(1, sizeof(*p));
-	if (p == NULL)
+	if (p == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	p->timeout_ms = o.timeout_ms != 0 ? o.timeout_ms : 10000;
 	p->ca_file = dup_opt(o.ca_file);
 	if (o.ca_file != NULL && p->ca_file == NULL) {
 		free(p);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	p->base.post = curl_transport_post;
@@ -1146,6 +1221,21 @@ protobuf_c_grpc_token_transport_new_curl(
 	return &p->base;
 #else
 	(void) options;
+	protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNIMPLEMENTED,
+		"built without libcurl");
 	return NULL;
 #endif
+}
+
+ProtobufCGrpcTokenTransport *
+protobuf_c_grpc_token_transport_new_curl(
+	const ProtobufCGrpcCurlTransportOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcTokenTransport *made =
+		protobuf_c_grpc_token_transport_try_new_curl(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("token_transport_new_curl", &error);
+	return made;
 }

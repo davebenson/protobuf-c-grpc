@@ -7,6 +7,7 @@
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-openssl.h"
 
 typedef struct {
@@ -423,25 +424,34 @@ sys_destroy(ProtobufCGrpcSecureTransportSystem *base)
 }
 
 ProtobufCGrpcSecureTransportSystem *
-protobuf_c_grpc_secure_transport_system_new_openssl(
-	const ProtobufCGrpcOpensslOptions *options)
+protobuf_c_grpc_secure_transport_system_try_new_openssl(const ProtobufCGrpcOpensslOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcOpensslOptions o;
 	OsslSystem *sys;
 	SSL_CTX *ctx;
 
 	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0 ||
-	    o.ctx == NULL)
+	    o.ctx == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need ctx");
 		return NULL;
+	}
 	ctx = o.ctx;
 	if (o.client_auth < PROTOBUF_C_GRPC_CLIENT_AUTH_NONE ||
 	    o.client_auth > PROTOBUF_C_GRPC_CLIENT_AUTH_REQUIRED ||
 	    o.peer_identity < PROTOBUF_C_GRPC_PEER_IDENTITY_AUTO ||
-	    o.peer_identity > PROTOBUF_C_GRPC_PEER_IDENTITY_FINGERPRINT)
+	    o.peer_identity > PROTOBUF_C_GRPC_PEER_IDENTITY_FINGERPRINT) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad client_auth or peer_identity");
 		return NULL;
+	}
 	sys = calloc(1, sizeof(*sys));
-	if (sys == NULL)
+	if (sys == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	sys->identity_kind = o.peer_identity;
 	SSL_CTX_up_ref(ctx);
 	sys->ctx = ctx;
@@ -461,4 +471,17 @@ protobuf_c_grpc_secure_transport_system_new_openssl(
 	if (SSL_CTX_get_min_proto_version(ctx) < TLS1_2_VERSION)
 		SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
 	return &sys->base;
+}
+
+ProtobufCGrpcSecureTransportSystem *
+protobuf_c_grpc_secure_transport_system_new_openssl(
+	const ProtobufCGrpcOpensslOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcSecureTransportSystem *made =
+		protobuf_c_grpc_secure_transport_system_try_new_openssl(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("secure_transport_system_new_openssl", &error);
+	return made;
 }

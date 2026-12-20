@@ -449,15 +449,15 @@ test_constructors(void)
 	free(back);
 	packed_size(df, sizeof text, text);
 	/* what zlib does not have: refused */
-	test_assert(protobuf_c_grpc_compressor_zlib_gzip_new(10) == NULL);
-	test_assert(protobuf_c_grpc_compressor_zlib_gzip_new(-2) == NULL);
+	test_assert(protobuf_c_grpc_compressor_zlib_gzip_try_new(10, NULL) == NULL);
+	test_assert(protobuf_c_grpc_compressor_zlib_gzip_try_new(-2, NULL) == NULL);
 	zo.window_bits = 8;
-	test_assert(protobuf_c_grpc_compressor_zlib_new(&zo) == NULL);
+	test_assert(protobuf_c_grpc_compressor_zlib_try_new(&zo, NULL) == NULL);
 	zo.window_bits = 16;
-	test_assert(protobuf_c_grpc_compressor_zlib_new(&zo) == NULL);
+	test_assert(protobuf_c_grpc_compressor_zlib_try_new(&zo, NULL) == NULL);
 	zo.window_bits = 0;
 	zo.format = (ProtobufCGrpcZlibFormat) 7;
-	test_assert(protobuf_c_grpc_compressor_zlib_new(&zo) == NULL);
+	test_assert(protobuf_c_grpc_compressor_zlib_try_new(&zo, NULL) == NULL);
 	/* the static ones have nothing to free */
 	test_assert(protobuf_c_grpc_zlib_gzip.destroy == NULL && protobuf_c_grpc_zlib_deflate.destroy == NULL);
 	fast->destroy(fast);
@@ -476,7 +476,7 @@ test_constructors(void)
 		packed_size(z19, sizeof text, text);
 		packed_size(z1, sizeof text, text);
 		packed_size(neg, sizeof text, text);
-		test_assert(protobuf_c_grpc_compressor_zstd_new(1000) == NULL);
+		test_assert(protobuf_c_grpc_compressor_zstd_try_new(1000, NULL) == NULL);
 		z1->destroy(z1);
 		z19->destroy(z19);
 		neg->destroy(neg);

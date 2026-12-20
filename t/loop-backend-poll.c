@@ -20,7 +20,7 @@ test_loop_new(void)
 
 	if (l == NULL)
 		return NULL;
-	l->loop = protobuf_c_grpc_poll_loop_new();
+	l->loop = protobuf_c_grpc_poll_loop_try_new(NULL);
 	if (l->loop == NULL) {
 		free(l);
 		return NULL;

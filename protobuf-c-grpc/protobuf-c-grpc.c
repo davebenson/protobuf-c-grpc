@@ -5226,7 +5226,7 @@ void
 protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
 				   const ProtobufCGrpcServiceOptions *options)
 {
-	ProtobufCError error;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 
 	if (protobuf_c_grpc_server_try_add_service(server, service, options, &error) != 0)
 		protobuf_c_grpc__fatal("server_add_service", &error);

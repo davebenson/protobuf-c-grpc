@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
 
 typedef struct {
@@ -89,15 +90,21 @@ make_target(Static *s)
 }
 
 ProtobufCGrpcLbResolver *
-protobuf_c_grpc_lb_resolver_static_new(size_t n, const ProtobufCGrpcLbAddress *addresses)
+protobuf_c_grpc_lb_resolver_static_try_new(size_t n, const ProtobufCGrpcLbAddress *addresses,
+			ProtobufCError *error)
 {
 	Static *s = calloc(1, sizeof *s);
 
-	if (s == NULL)
+	if (s == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	s->addrs = list_copy(n, addresses);
 	if (s->addrs == NULL) {
 		free(s);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	s->n = n;
@@ -105,6 +112,18 @@ protobuf_c_grpc_lb_resolver_static_new(size_t n, const ProtobufCGrpcLbAddress *a
 	s->base.destroy = static_destroy;
 	make_target(s);
 	return &s->base;
+}
+
+ProtobufCGrpcLbResolver *
+protobuf_c_grpc_lb_resolver_static_new(size_t n, const ProtobufCGrpcLbAddress *addresses)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcLbResolver *made =
+		protobuf_c_grpc_lb_resolver_static_try_new(n, addresses, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("lb_resolver_static_new", &error);
+	return made;
 }
 
 int

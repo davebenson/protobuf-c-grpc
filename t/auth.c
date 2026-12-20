@@ -447,10 +447,10 @@ check_basic(void)
 	basic_expect("u", "p:q", "Basic dTpwOnE=");
 	o.username = "a:b";
 	o.password = "c";
-	test_assert(protobuf_c_grpc_call_credentials_new_basic(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_basic(&o, NULL) == NULL);
 	o.username = "a";
 	o.password = NULL;
-	test_assert(protobuf_c_grpc_call_credentials_new_basic(&o) == NULL);
+	test_assert(protobuf_c_grpc_call_credentials_try_new_basic(&o, NULL) == NULL);
 }
 
 int
@@ -481,8 +481,8 @@ main(void)
 		ProtobufCGrpcBearerCredentialsOptions cnone =
 			PROTOBUF_C_GRPC_BEARER_CREDENTIALS_OPTIONS_INIT;
 
-		test_assert(protobuf_c_grpc_server_auth_new_bearer(&none) == NULL);
-		test_assert(protobuf_c_grpc_call_credentials_new_bearer(&cnone) == NULL);
+		test_assert(protobuf_c_grpc_server_auth_try_new_bearer(&none, NULL) == NULL);
+		test_assert(protobuf_c_grpc_call_credentials_try_new_bearer(&cnone, NULL) == NULL);
 		check_basic();
 	}
 

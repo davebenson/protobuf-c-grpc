@@ -44,6 +44,10 @@ typedef struct ProtobufCGrpcUvOptions {
  */
 ProtobufCGrpcIoSystem *
 protobuf_c_grpc_io_system_new_uv(const ProtobufCGrpcUvOptions *options);
+/** protobuf_c_grpc_io_system_new_uv(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcIoSystem *protobuf_c_grpc_io_system_try_new_uv(
+	const ProtobufCGrpcUvOptions *options, ProtobufCError *error);
 
 
 

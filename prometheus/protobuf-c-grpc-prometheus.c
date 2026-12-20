@@ -14,6 +14,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-prometheus.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-svc.h"
@@ -364,15 +365,19 @@ const_labels_set(ProtobufCGrpcPrometheus *p, const ProtobufCGrpcPrometheusOption
 }
 
 ProtobufCGrpcPrometheus *
-protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
+protobuf_c_grpc_prometheus_try_new(const ProtobufCGrpcPrometheusOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcPrometheus *p = calloc(1, sizeof(*p));
 	const double *b = default_bounds, *sb = default_size_bounds;
 	size_t n = sizeof default_bounds / sizeof default_bounds[0];
 	size_t sn = sizeof default_size_bounds / sizeof default_size_bounds[0];
 
-	if (p == NULL)
+	if (p == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	if (options != NULL && (options->buckets != NULL || options->n_buckets > 0)) {
 		b = options->buckets;
 		n = options->n_buckets;
@@ -413,6 +418,8 @@ protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 		free(p->otel_lat);
 		free(p->otel_size);
 		free(p);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad buckets (they must increase) or constant labels, or out of memory");
 		return NULL;
 	}
 	p->n_bounds = n;
@@ -424,6 +431,18 @@ protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
 		p->start_unix_ns = (uint64_t) ts.tv_sec * 1000000000u + (uint64_t) ts.tv_nsec;
 	}
 	return p;
+}
+
+ProtobufCGrpcPrometheus *
+protobuf_c_grpc_prometheus_new(const ProtobufCGrpcPrometheusOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcPrometheus *made =
+		protobuf_c_grpc_prometheus_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("prometheus_new", &error);
+	return made;
 }
 
 void
@@ -800,11 +819,12 @@ pu_attached(ProtobufCGrpcObserver *self, int is_server, const char *target)
 }
 
 static ProtobufCGrpcObserver *
-observer_new(ProtobufCGrpcPrometheus *p, bool server)
+observer_new(ProtobufCGrpcPrometheus *p, bool server,
+	 ProtobufCError *error)
 {
 	ProtobufCGrpcObserver *inner = server
-		? protobuf_c_grpc_stats_observer_new_server_default_timed()
-		: protobuf_c_grpc_stats_observer_new_client_default_timed();
+		? protobuf_c_grpc_stats_observer_try_new_server_default_timed(error)
+		: protobuf_c_grpc_stats_observer_try_new_client_default_timed(error);
 	Block *b;
 
 	if (inner == NULL)
@@ -815,6 +835,8 @@ observer_new(ProtobufCGrpcPrometheus *p, bool server)
 	if (b == NULL || b->c.target == NULL) {
 		free(b);
 		protobuf_c_grpc_stats_observer_free(inner);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	b->c.prom = p;
@@ -832,15 +854,41 @@ observer_new(ProtobufCGrpcPrometheus *p, bool server)
 }
 
 ProtobufCGrpcObserver *
+protobuf_c_grpc_prometheus_observer_try_new_server(ProtobufCGrpcPrometheus *p,
+			ProtobufCError *error)
+{
+	return observer_new(p, true, error);
+}
+
+ProtobufCGrpcObserver *
 protobuf_c_grpc_prometheus_observer_new_server(ProtobufCGrpcPrometheus *p)
 {
-	return observer_new(p, true);
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_prometheus_observer_try_new_server(p, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("prometheus_observer_new_server", &error);
+	return made;
+}
+
+ProtobufCGrpcObserver *
+protobuf_c_grpc_prometheus_observer_try_new_client(ProtobufCGrpcPrometheus *p,
+			ProtobufCError *error)
+{
+	return observer_new(p, false, error);
 }
 
 ProtobufCGrpcObserver *
 protobuf_c_grpc_prometheus_observer_new_client(ProtobufCGrpcPrometheus *p)
 {
-	return observer_new(p, false);
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *made =
+		protobuf_c_grpc_prometheus_observer_try_new_client(p, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("prometheus_observer_new_client", &error);
+	return made;
 }
 
 /* ---- the text format ---- */
@@ -1612,9 +1660,10 @@ endpoint_accepted(void *data, void *stream)
 }
 
 ProtobufCGrpcPrometheusEndpoint *
-protobuf_c_grpc_prometheus_listen(ProtobufCGrpcPrometheus *prom,
+protobuf_c_grpc_prometheus_try_listen(ProtobufCGrpcPrometheus *prom,
 				  ProtobufCGrpcIoSystem *io, const char *host,
-				  unsigned port, const char *path)
+				  unsigned port, const char *path,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcPrometheusEndpoint *ep = calloc(1, sizeof(*ep));
 
@@ -1622,6 +1671,8 @@ protobuf_c_grpc_prometheus_listen(ProtobufCGrpcPrometheus *prom,
 		io = protobuf_c_grpc_main_get_io();
 	if (ep == NULL || io == NULL) {
 		free(ep);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"cannot make the default I/O system, or out of memory");
 		return NULL;
 	}
 	ep->prom = prom;
@@ -1629,11 +1680,15 @@ protobuf_c_grpc_prometheus_listen(ProtobufCGrpcPrometheus *prom,
 	ep->path = strdup(path != NULL ? path : "/metrics");
 	if (ep->path == NULL) {
 		free(ep);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	if (io->listen(io, host, port, endpoint_accepted, ep, &ep->listener) != 0) {
 		free(ep->path);
 		free(ep);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
+			"cannot listen on %s:%u", host, port);
 		return NULL;
 	}
 	if (io->ref != NULL) {
@@ -1641,6 +1696,20 @@ protobuf_c_grpc_prometheus_listen(ProtobufCGrpcPrometheus *prom,
 		ep->took_ref = 1;
 	}
 	return ep;
+}
+
+ProtobufCGrpcPrometheusEndpoint *
+protobuf_c_grpc_prometheus_listen(ProtobufCGrpcPrometheus *prom,
+				  ProtobufCGrpcIoSystem *io, const char *host,
+				  unsigned port, const char *path)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcPrometheusEndpoint *made =
+		protobuf_c_grpc_prometheus_try_listen(prom, io, host, port, path, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("prometheus_listen", &error);
+	return made;
 }
 
 /* the endpoint, and its reference to the I/O system, go with the last connection */

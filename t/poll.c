@@ -268,9 +268,9 @@ main(void)
 		ProtobufCGrpcPollOptions none = PROTOBUF_C_GRPC_POLL_OPTIONS_INIT;
 		ProtobufCGrpcPollOptions bad = { 0 };
 
-		test_assert(protobuf_c_grpc_io_system_new_poll(NULL) == NULL);
-		test_assert(protobuf_c_grpc_io_system_new_poll(&none) == NULL);
-		test_assert(protobuf_c_grpc_io_system_new_poll(&bad) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_poll(NULL, NULL) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_poll(&none, NULL) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_poll(&bad, NULL) == NULL);
 	}
 
 	loop = protobuf_c_grpc_poll_loop_new();

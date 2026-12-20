@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc.h"
 #include "protobuf-c-grpc-status.h"
 #include "google/rpc/error_details.pb-c.h"
@@ -173,19 +174,36 @@ static const ProtobufCMessageDescriptor *const standard_types[] = {
 };
 
 ProtobufCRegistry *
-protobuf_c_grpc_status_registry_new(void)
+protobuf_c_grpc_status_registry_try_new(ProtobufCError *error)
 {
 	ProtobufCRegistry *r = protobuf_c_registry_new(NULL);
 	size_t i;
 
-	if (r == NULL)
+	if (r == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	for (i = 0; i < sizeof standard_types / sizeof standard_types[0]; i++)
 		if (!protobuf_c_registry_add_message_deep(r, standard_types[i])) {
 			protobuf_c_registry_free(r);
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INTERNAL,
+				"cannot add the standard error details");
 			return NULL;
 		}
 	return r;
+}
+
+ProtobufCRegistry *
+protobuf_c_grpc_status_registry_new(void)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCRegistry *made =
+		protobuf_c_grpc_status_registry_try_new(&error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("status_registry_new", &error);
+	return made;
 }
 
 static pthread_once_t standard_once = PTHREAD_ONCE_INIT;
@@ -194,7 +212,7 @@ static ProtobufCRegistry *standard_registry;
 static void
 standard_make(void)
 {
-	standard_registry = protobuf_c_grpc_status_registry_new();
+	standard_registry = protobuf_c_grpc_status_registry_try_new(NULL);
 }
 
 ProtobufCRegistry *

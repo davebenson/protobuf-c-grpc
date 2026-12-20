@@ -81,25 +81,47 @@ fixed_credentials_new(const char *value)
 }
 
 ProtobufCGrpcCallCredentials *
-protobuf_c_grpc_call_credentials_new_bearer(
-	const ProtobufCGrpcBearerCredentialsOptions *options)
+protobuf_c_grpc_call_credentials_try_new_bearer(const ProtobufCGrpcBearerCredentialsOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcBearerCredentialsOptions o;
 	ProtobufCGrpcCallCredentials *c;
 	char *value;
 
 	if (options == NULL ||
-	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0 || o.token == NULL)
+	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0 || o.token == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a token");
 		return NULL;
+	}
 	value = malloc(strlen(o.token) + sizeof "Bearer ");
-	if (value == NULL)
+	if (value == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	strcpy(value, "Bearer ");
 	strcat(value, o.token);
 	c = fixed_credentials_new(value);
 	memset(value, 0, strlen(value));	/* a secret */
 	free(value);
+	if (c == NULL)
+		protobuf_c_grpc__error_set(error,
+			PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 	return c;
+}
+
+ProtobufCGrpcCallCredentials *
+protobuf_c_grpc_call_credentials_new_bearer(
+	const ProtobufCGrpcBearerCredentialsOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCallCredentials *made =
+		protobuf_c_grpc_call_credentials_try_new_bearer(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("call_credentials_new_bearer", &error);
+	return made;
 }
 
 /* ---- client: basic authentication (RFC 7617) ---- */
@@ -109,8 +131,8 @@ static const char b64_alphabet[] =
 	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 ProtobufCGrpcCallCredentials *
-protobuf_c_grpc_call_credentials_new_basic(
-	const ProtobufCGrpcBasicCredentialsOptions *options)
+protobuf_c_grpc_call_credentials_try_new_basic(const ProtobufCGrpcBasicCredentialsOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcBasicCredentialsOptions o;
 	ProtobufCGrpcCallCredentials *c;
@@ -121,8 +143,11 @@ protobuf_c_grpc_call_credentials_new_basic(
 	if (options == NULL ||
 	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0 ||
 	    o.username == NULL || o.password == NULL ||
-	    strchr(o.username, ':') != NULL)	/* it would end the user-id */
+	    strchr(o.username, ':') != NULL) {	/* it would end the user-id */
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a username (without \":\") and a password");
 		return NULL;
+	}
 	nu = strlen(o.username);
 	np = strlen(o.password);
 	n = nu + 1 + np;
@@ -131,6 +156,8 @@ protobuf_c_grpc_call_credentials_new_basic(
 	if (pair == NULL || value == NULL) {
 		free(pair);
 		free(value);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	memcpy(pair, o.username, nu);
@@ -143,7 +170,23 @@ protobuf_c_grpc_call_credentials_new_basic(
 	memset(value, 0, strlen(value));
 	free(pair);
 	free(value);
+	if (c == NULL)
+		protobuf_c_grpc__error_set(error,
+			PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 	return c;
+}
+
+ProtobufCGrpcCallCredentials *
+protobuf_c_grpc_call_credentials_new_basic(
+	const ProtobufCGrpcBasicCredentialsOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCallCredentials *made =
+		protobuf_c_grpc_call_credentials_try_new_basic(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("call_credentials_new_basic", &error);
+	return made;
 }
 
 /* ---- server: bearer tokens, decided by a callback ---- */
@@ -204,17 +247,24 @@ bearer_auth_destroy(ProtobufCGrpcServerAuth *self)
 }
 
 ProtobufCGrpcServerAuth *
-protobuf_c_grpc_server_auth_new_bearer(const ProtobufCGrpcBearerAuthOptions *options)
+protobuf_c_grpc_server_auth_try_new_bearer(const ProtobufCGrpcBearerAuthOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcBearerAuthOptions o;
 	BearerAuth *a;
 
 	if (options == NULL ||
-	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0 || o.verify == NULL)
+	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0 || o.verify == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a verify function");
 		return NULL;
+	}
 	a = calloc(1, sizeof(*a));
-	if (a == NULL)
+	if (a == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	a->verify = o.verify;
 	a->user_data = o.user_data;
 	a->free_user_data = o.free_user_data;
@@ -224,6 +274,18 @@ protobuf_c_grpc_server_auth_new_bearer(const ProtobufCGrpcBearerAuthOptions *opt
 	a->refs = 1;
 	a->floating = true;
 	return &a->base;
+}
+
+ProtobufCGrpcServerAuth *
+protobuf_c_grpc_server_auth_new_bearer(const ProtobufCGrpcBearerAuthOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcServerAuth *made =
+		protobuf_c_grpc_server_auth_try_new_bearer(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("server_auth_new_bearer", &error);
+	return made;
 }
 
 
@@ -472,7 +534,8 @@ basic_auth_destroy(ProtobufCGrpcServerAuth *self)
 }
 
 ProtobufCGrpcServerAuth *
-protobuf_c_grpc_server_auth_new_basic(const ProtobufCGrpcBasicAuthOptions *options)
+protobuf_c_grpc_server_auth_try_new_basic(const ProtobufCGrpcBasicAuthOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcBasicAuthOptions o;
 	BasicAuth *a;
@@ -480,20 +543,32 @@ protobuf_c_grpc_server_auth_new_basic(const ProtobufCGrpcBasicAuthOptions *optio
 
 	if (options == NULL ||
 	    PROTOBUF_C_GRPC__COPY_OPTIONS(&o, options) != 0 ||
-	    o.password_checker == NULL || o.password_checker->check == NULL || (o.users == NULL && o.n_users > 0))
+	    o.password_checker == NULL || o.password_checker->check == NULL || (o.users == NULL && o.n_users > 0)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a password checker with a check function");
 		return NULL;
+	}
 	for (i = 0; i < o.n_users; i++) {
 		if (o.users[i].username == NULL ||
 		    o.users[i].hashed_password == NULL ||
-		    strchr(o.users[i].username, ':') != NULL)
+		    strchr(o.users[i].username, ':') != NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"each user needs a name (without \":\") and a hashed password");
 			return NULL;
+		}
 		for (j = 0; j < i; j++)
-			if (strcmp(o.users[j].username, o.users[i].username) == 0)
+			if (strcmp(o.users[j].username, o.users[i].username) == 0) {
+				protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+					"a user name is given twice");
 				return NULL;
+			}
 	}
 	a = calloc(1, sizeof(*a));
-	if (a == NULL)
+	if (a == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	a->users = calloc(o.n_users ? o.n_users : 1, sizeof(*a->users));
 	if (a->users == NULL ||
 	    (o.unknown_user_hashed_password != NULL &&
@@ -526,7 +601,21 @@ fail:
 	free(a->users);
 	free(a->unknown_hash);
 	free(a);
+	protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+		"out of memory");
 	return NULL;
+}
+
+ProtobufCGrpcServerAuth *
+protobuf_c_grpc_server_auth_new_basic(const ProtobufCGrpcBasicAuthOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcServerAuth *made =
+		protobuf_c_grpc_server_auth_try_new_basic(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("server_auth_new_basic", &error);
+	return made;
 }
 
 static void

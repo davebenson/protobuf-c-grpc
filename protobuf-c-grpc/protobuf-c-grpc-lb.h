@@ -87,9 +87,13 @@ struct ProtobufCGrpcLbResolver {
 	void (*destroy)(ProtobufCGrpcLbResolver *self);
 };
 
-/** The addresses of a list that does not change by itself (copied); NULL if out of memory. The client frees it:
+/** The addresses of a list that does not change by itself (copied). The client frees it:
  *  do not use it after the client is freed. */
 ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_new(size_t n, const ProtobufCGrpcLbAddress *addresses);
+/** protobuf_c_grpc_lb_resolver_static_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_static_try_new(
+	size_t n, const ProtobufCGrpcLbAddress *addresses, ProtobufCError *error);
 
 typedef struct ProtobufCGrpcLbResolverDnsOptions {
 	/** sizeof(ProtobufCGrpcLbResolverDnsOptions). */
@@ -120,10 +124,14 @@ typedef struct ProtobufCGrpcLbResolverDnsOptions {
  * runs on a thread of its own, and its result is posted to the loop: the client's I/O system needs `post`, `ref` and
  * `destroy`. The I/O system is kept alive until a running lookup has been posted, so the loop must run to let it finish
  * after the client is freed. The addresses take the TLS name of `host` (unless it is an IP address). If a lookup fails
- * the addresses that there were stay in use, and it is tried again after a backoff. NULL if out of memory or the
+ * the addresses that there were stay in use, and it is tried again after a backoff. Stops the program if the
  * options are not valid.
  */
 ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *options);
+/** protobuf_c_grpc_lb_resolver_dns_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcLbResolver *protobuf_c_grpc_lb_resolver_dns_try_new(
+	const ProtobufCGrpcLbResolverDnsOptions *options, ProtobufCError *error);
 
 /** Change what a static resolver says, as a program that has its own source of addresses (a service
  *  registry's callbacks, say) does; on the loop thread, once the resolver is in use. 0, or -1 if out of memory
@@ -165,13 +173,19 @@ struct ProtobufCGrpcLbPolicy {
 	void (*destroy)(ProtobufCGrpcLbPolicy *self);
 };
 
-/** gRPC's `pick_first`: the first address that is not backing off, kept until it fails. NULL if out of memory. */
+/** gRPC's `pick_first`: the first address that is not backing off, kept until it fails. */
 ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_pick_first_new(void);
+/** protobuf_c_grpc_lb_policy_pick_first_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_pick_first_try_new(ProtobufCError *error);
 
 /** gRPC's `round_robin`: the calls go to the subchannels that are ready, one after the other, in the order of the
  *  resolver. All the subchannels are connected as soon as there is a call; while none is ready, a call waits on one
- *  that is connecting. NULL if out of memory. */
+ *  that is connecting. */
 ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_new(void);
+/** protobuf_c_grpc_lb_policy_round_robin_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_try_new(ProtobufCError *error);
 
 /* ------------------------------------------------------------------ */
 /* The client */

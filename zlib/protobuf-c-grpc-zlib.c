@@ -3,6 +3,7 @@
 #include <string.h>
 #include <zlib.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-zlib.h"
 
 /* windowBits: 15+16 for gzip, 15 for zlib */
@@ -202,7 +203,8 @@ zdestroy(ProtobufCGrpcCompressor *self)
 }
 
 ProtobufCGrpcCompressor *
-protobuf_c_grpc_compressor_zlib_new(const ProtobufCGrpcZlibOptions *options)
+protobuf_c_grpc_compressor_zlib_try_new(const ProtobufCGrpcZlibOptions *options,
+			ProtobufCError *error)
 {
 	ZCompressor *z;
 	ProtobufCGrpcZlibOptions o;
@@ -212,19 +214,31 @@ protobuf_c_grpc_compressor_zlib_new(const ProtobufCGrpcZlibOptions *options)
 	if (options != NULL) {
 		size_t n = options->struct_size < sizeof o ? options->struct_size : sizeof o;
 
-		if (n < offsetof(ProtobufCGrpcZlibOptions, level))
+		if (n < offsetof(ProtobufCGrpcZlibOptions, level)) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"bad options: struct_size is too small");
 			return NULL;
+		}
 		memcpy(&o, options, n);
 	}
 	window = o.window_bits != 0 ? o.window_bits : 15;
 	if (window < 9 || window > 15 || o.mem_level < 0 || o.mem_level > 9 ||
-	    (o.format != PROTOBUF_C_GRPC_ZLIB_GZIP && o.format != PROTOBUF_C_GRPC_ZLIB_DEFLATE))
+	    (o.format != PROTOBUF_C_GRPC_ZLIB_GZIP && o.format != PROTOBUF_C_GRPC_ZLIB_DEFLATE)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad window_bits, mem_level or format");
 		return NULL;
-	if (o.level < -1 || o.level > 9)
+	}
+	if (o.level < -1 || o.level > 9) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the level must be -1 to 9");
 		return NULL;
+	}
 	z = calloc(1, sizeof *z);
-	if (z == NULL)
+	if (z == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	z->gzip = o.format == PROTOBUF_C_GRPC_ZLIB_GZIP;
 	z->base.name = z->gzip ? "gzip" : "deflate";
 	z->base.compress = zcompress;
@@ -237,8 +251,21 @@ protobuf_c_grpc_compressor_zlib_new(const ProtobufCGrpcZlibOptions *options)
 	return &z->base;
 }
 
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zlib_new(const ProtobufCGrpcZlibOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCompressor *made =
+		protobuf_c_grpc_compressor_zlib_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("compressor_zlib_new", &error);
+	return made;
+}
+
 static ProtobufCGrpcCompressor *
-new_at_level(ProtobufCGrpcZlibFormat format, int level)
+new_at_level(ProtobufCGrpcZlibFormat format, int level,
+	     ProtobufCError *error)
 {
 	ProtobufCGrpcZlibOptions o;
 
@@ -247,17 +274,43 @@ new_at_level(ProtobufCGrpcZlibFormat format, int level)
 	o.format = format;
 	o.level = level;
 	o.level_set = 1;
-	return protobuf_c_grpc_compressor_zlib_new(&o);
+	return protobuf_c_grpc_compressor_zlib_try_new(&o, error);
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zlib_gzip_try_new(int level,
+			ProtobufCError *error)
+{
+	return new_at_level(PROTOBUF_C_GRPC_ZLIB_GZIP, level, error);
 }
 
 ProtobufCGrpcCompressor *
 protobuf_c_grpc_compressor_zlib_gzip_new(int level)
 {
-	return new_at_level(PROTOBUF_C_GRPC_ZLIB_GZIP, level);
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCompressor *made =
+		protobuf_c_grpc_compressor_zlib_gzip_try_new(level, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("compressor_zlib_gzip_new", &error);
+	return made;
+}
+
+ProtobufCGrpcCompressor *
+protobuf_c_grpc_compressor_zlib_deflate_try_new(int level,
+			ProtobufCError *error)
+{
+	return new_at_level(PROTOBUF_C_GRPC_ZLIB_DEFLATE, level, error);
 }
 
 ProtobufCGrpcCompressor *
 protobuf_c_grpc_compressor_zlib_deflate_new(int level)
 {
-	return new_at_level(PROTOBUF_C_GRPC_ZLIB_DEFLATE, level);
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcCompressor *made =
+		protobuf_c_grpc_compressor_zlib_deflate_try_new(level, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("compressor_zlib_deflate_new", &error);
+	return made;
 }

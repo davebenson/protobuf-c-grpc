@@ -42,6 +42,7 @@
 
 #include <gio/gio.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-glib.h"
 
 #ifdef MSG_NOSIGNAL
@@ -1139,17 +1140,24 @@ glib_describe_error(ProtobufCGrpcIoSystem *io, int error,
 }
 
 ProtobufCGrpcIoSystem *
-protobuf_c_grpc_io_system_new_glib(const ProtobufCGrpcGlibOptions *options)
+protobuf_c_grpc_io_system_try_new_glib(const ProtobufCGrpcGlibOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcGlibOptions o;
 	GlibIo *io;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0)
+	if (protobuf_c_grpc_options_copy(&o, sizeof o, options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	io = calloc(1, sizeof(*io));
 
-	if (io == NULL)
+	if (io == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	io->ctx = g_main_context_ref(o.context != NULL
 				     ? o.context : g_main_context_default());
 	io->base.listen = glib_listen;
@@ -1174,4 +1182,16 @@ protobuf_c_grpc_io_system_new_glib(const ProtobufCGrpcGlibOptions *options)
 	io->refs = 1;
 	io->floating = true;
 	return &io->base;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_io_system_new_glib(const ProtobufCGrpcGlibOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcIoSystem *made =
+		protobuf_c_grpc_io_system_try_new_glib(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("io_system_new_glib", &error);
+	return made;
 }

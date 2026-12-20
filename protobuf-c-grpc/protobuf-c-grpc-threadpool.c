@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-threadpool.h"
 
 typedef struct Job Job;
@@ -86,22 +87,41 @@ out:
 }
 
 ProtobufCGrpcThreadPool *
-protobuf_c_grpc_thread_pool_new(const ProtobufCGrpcThreadPoolOptions *options)
+protobuf_c_grpc_thread_pool_try_new(const ProtobufCGrpcThreadPoolOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcThreadPoolOptions o;
 	ProtobufCGrpcThreadPool *p;
 
-	if (protobuf_c_grpc_options_copy(&o, sizeof(o), options) != 0)
+	if (protobuf_c_grpc_options_copy(&o, sizeof(o), options) != 0) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	p = calloc(1, sizeof(*p));
-	if (p == NULL)
+	if (p == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	pthread_mutex_init(&p->mutex, NULL);
 	pthread_cond_init(&p->work, NULL);
 	pthread_cond_init(&p->gone, NULL);
 	p->max_threads = o.max_threads != 0 ? o.max_threads : 4;
 	p->idle_timeout_ms = o.idle_timeout_ms != 0 ? o.idle_timeout_ms : 10000;
 	return p;
+}
+
+ProtobufCGrpcThreadPool *
+protobuf_c_grpc_thread_pool_new(const ProtobufCGrpcThreadPoolOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcThreadPool *made =
+		protobuf_c_grpc_thread_pool_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("thread_pool_new", &error);
+	return made;
 }
 
 int
@@ -170,7 +190,7 @@ static ProtobufCGrpcThreadPool *default_pool;
 static void
 default_init(void)
 {
-	default_pool = protobuf_c_grpc_thread_pool_new(NULL);
+	default_pool = protobuf_c_grpc_thread_pool_try_new(NULL, NULL);
 }
 
 ProtobufCGrpcThreadPool *

@@ -63,9 +63,13 @@ typedef struct ProtobufCGrpcLogOptions {
 	{ sizeof(ProtobufCGrpcLogOptions), NULL, NULL, NULL, PROTOBUF_C_GRPC_LOG_TEXT, \
 	  PROTOBUF_C_GRPC_LOG_INFO, 0, 1 }
 
-/** An observer that logs; NULL if memory is short. Give it to the `observers` of
+/** An observer that logs. Give it to the `observers` of
  *  a server's, client's or connection's options. */
 ProtobufCGrpcObserver *protobuf_c_grpc_log_observer_new(const ProtobufCGrpcLogOptions *options);
+/** protobuf_c_grpc_log_observer_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcObserver *protobuf_c_grpc_log_observer_try_new(
+	const ProtobufCGrpcLogOptions *options, ProtobufCError *error);
 
 /** Free it, after the server, client or connection that it was given to. */
 void protobuf_c_grpc_log_observer_free(ProtobufCGrpcObserver *observer);

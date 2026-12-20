@@ -310,7 +310,7 @@ main(void)
 	{
 		ProtobufCGrpcDispatchOptions bad = { 0 };
 
-		test_assert(protobuf_c_grpc_io_system_new_dispatch(&bad) == NULL);
+		test_assert(protobuf_c_grpc_io_system_try_new_dispatch(&bad, NULL) == NULL);
 	}
 
 	protobuf_c_rpc_dispatch_free(d);

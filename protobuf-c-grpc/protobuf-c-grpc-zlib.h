@@ -53,14 +53,26 @@ typedef struct ProtobufCGrpcZlibOptions {
 
 #define PROTOBUF_C_GRPC_ZLIB_OPTIONS_INIT { sizeof(ProtobufCGrpcZlibOptions) }
 
-/** A compressor, or NULL if out of memory or the options are not usable (a window or a
- *  level that zlib does not have). `options` is not kept. */
+/** A compressor. Stops the program if the options are not usable (a window or a
+ * level that zlib does not have). `options` is not kept. */
 ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_zlib_new(const ProtobufCGrpcZlibOptions *options);
+/** protobuf_c_grpc_compressor_zlib_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_zlib_try_new(
+	const ProtobufCGrpcZlibOptions *options, ProtobufCError *error);
 
 /** "gzip" or "deflate" at `level` (-1: zlib's default; 0 to 9), the other settings as they are by
  *  default. */
 ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_zlib_gzip_new(int level);
+/** protobuf_c_grpc_compressor_zlib_gzip_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_zlib_gzip_try_new(
+	int level, ProtobufCError *error);
 ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_zlib_deflate_new(int level);
+/** protobuf_c_grpc_compressor_zlib_deflate_new(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCompressor *protobuf_c_grpc_compressor_zlib_deflate_try_new(
+	int level, ProtobufCError *error);
 
 /** "gzip" at the default level. Static: nothing to free, and usable by any number of
  *  clients, servers and threads. */

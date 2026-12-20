@@ -133,12 +133,16 @@ typedef struct ProtobufCGrpcCurlTransportOptions {
 /**
  * A transport on libcurl that runs each request in the background (so the
  * loop never blocks), with the I/O system's run_in_background(). Responses
- * over 1 MiB fail. Returns NULL on failure, or if the library was built
- * without libcurl. It belongs to the credentials it is given to; if you never
+ * over 1 MiB fail. Stops the program if it cannot, as when the library was
+ * built without libcurl. It belongs to the credentials it is given to; if you never
  * give it to any, call its `destroy`.
  */
 ProtobufCGrpcTokenTransport *protobuf_c_grpc_token_transport_new_curl(
 	const ProtobufCGrpcCurlTransportOptions *options);
+/** protobuf_c_grpc_token_transport_new_curl(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcTokenTransport *protobuf_c_grpc_token_transport_try_new_curl(
+	const ProtobufCGrpcCurlTransportOptions *options, ProtobufCError *error);
 
 /**
  * A transport on the library's own HTTP/1.1 client (protobuf-c-grpc-http1,
@@ -147,11 +151,15 @@ ProtobufCGrpcTokenTransport *protobuf_c_grpc_token_transport_new_curl(
  * protobuf_c_grpc_http1_request(): `io` is required, `secure_transport` is
  * needed for an https endpoint (which is what the token endpoint must be): it
  * verifies the server, so set it up with the roots to trust. Both are
- * referenced, and released when the transport is destroyed. Returns NULL on
- * failure.
+ * referenced, and released when the transport is destroyed. Stops the program
+ * if it cannot.
  */
 ProtobufCGrpcTokenTransport *protobuf_c_grpc_token_transport_new_http1(
 	const ProtobufCGrpcHttp1Options *options);
+/** protobuf_c_grpc_token_transport_new_http1(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcTokenTransport *protobuf_c_grpc_token_transport_try_new_http1(
+	const ProtobufCGrpcHttp1Options *options, ProtobufCError *error);
 
 /* ------------------------------------------------------------------ */
 /* Credentials */
@@ -246,13 +254,18 @@ typedef struct ProtobufCGrpcOAuthOptions {
  * Credentials that send "authorization: Bearer <access token>", getting the
  * token as `options` say. Created floating, like the other credentials; they
  * are refused without TLS unless the client allows insecure credentials. The
- * first call fetches the first token. Returns NULL on failure (bad options).
+ * first call fetches the first token. Stops the program if the options are
+ * bad.
  *
  * The transport must be able to answer on the thread that makes the calls (the
  * loop's thread), where these credentials are only ever used.
  */
 ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_new_oauth(
 	const ProtobufCGrpcOAuthOptions *options);
+/** protobuf_c_grpc_call_credentials_new_oauth(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcCallCredentials *protobuf_c_grpc_call_credentials_try_new_oauth(
+	const ProtobufCGrpcOAuthOptions *options, ProtobufCError *error);
 
 #ifdef __cplusplus
 }

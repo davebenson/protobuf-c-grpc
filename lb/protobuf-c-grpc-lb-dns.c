@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <time.h>
 
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
 
 #define DEFAULT_REFRESH_MS 30000
@@ -305,7 +306,8 @@ dns_destroy(ProtobufCGrpcLbResolver *self)
 }
 
 ProtobufCGrpcLbResolver *
-protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *options)
+protobuf_c_grpc_lb_resolver_dns_try_new(const ProtobufCGrpcLbResolverDnsOptions *options,
+			ProtobufCError *error)
 {
 	ProtobufCGrpcLbResolverDnsOptions o = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
 	const char *host;
@@ -315,8 +317,11 @@ protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *opt
 	struct in6_addr v6;
 	size_t n;
 
-	if (options == NULL || options->struct_size < sizeof(size_t))
+	if (options == NULL || options->struct_size < sizeof(size_t)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"bad options: none, or struct_size is not set");
 		return NULL;
+	}
 	memcpy(&o, options, options->struct_size < sizeof o ? options->struct_size : sizeof o);
 	if (options->struct_size < sizeof o) {		/* what the caller's version does not have: the defaults */
 		ProtobufCGrpcLbResolverDnsOptions init = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
@@ -326,11 +331,17 @@ protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *opt
 	}
 	host = o.host;
 	port = o.port;
-	if (host == NULL || *host == '\0')
+	if (host == NULL || *host == '\0') {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"the options need a host");
 		return NULL;
+	}
 	d = calloc(1, sizeof *d);
-	if (d == NULL)
+	if (d == NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
+	}
 	n = strlen(host) + 24;
 	d->host = strdup(host);
 	d->target = malloc(n);
@@ -338,6 +349,8 @@ protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *opt
 		free(d->host);
 		free(d->target);
 		free(d);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
 		return NULL;
 	}
 	snprintf(d->target, n, "dns:///%s:%u", host, port);
@@ -351,4 +364,16 @@ protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *opt
 	d->base.resolve_now = dns_resolve_now;
 	d->base.destroy = dns_destroy;
 	return &d->base;
+}
+
+ProtobufCGrpcLbResolver *
+protobuf_c_grpc_lb_resolver_dns_new(const ProtobufCGrpcLbResolverDnsOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcLbResolver *made =
+		protobuf_c_grpc_lb_resolver_dns_try_new(options, &error);
+
+	if (made == NULL)
+		protobuf_c_grpc__fatal("lb_resolver_dns_new", &error);
+	return made;
 }

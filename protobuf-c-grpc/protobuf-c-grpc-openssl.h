@@ -58,7 +58,9 @@ typedef struct ProtobufCGrpcOpensslOptions {
  * created floating: the first server or client to take it claims the creation
  * reference, and further ones share it. The
  * reference count of the context is incremented, so the caller may free its own
- * reference. Returns NULL on failure, and then does not take a reference.
+ * reference. Stops the program if it cannot (and
+ * protobuf_c_grpc_secure_transport_system_try_new_openssl() takes no
+ * reference when it fails).
  *
  * This modifies the context: it installs an ALPN selection callback that accepts
  * "h2" (replacing any you set), and raises the minimum protocol version to
@@ -70,6 +72,10 @@ typedef struct ProtobufCGrpcOpensslOptions {
 ProtobufCGrpcSecureTransportSystem *
 protobuf_c_grpc_secure_transport_system_new_openssl(
 	const ProtobufCGrpcOpensslOptions *options);
+/** protobuf_c_grpc_secure_transport_system_new_openssl(), but a failure is returned: NULL,
+ *  with the reason in `error` (may be NULL). */
+ProtobufCGrpcSecureTransportSystem *protobuf_c_grpc_secure_transport_system_try_new_openssl(
+	const ProtobufCGrpcOpensslOptions *options, ProtobufCError *error);
 
 
 
