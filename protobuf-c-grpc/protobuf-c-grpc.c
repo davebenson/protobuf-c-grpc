@@ -3363,7 +3363,7 @@ protobuf_c_grpc__tell_begin(const ProtobufCGrpc__Target *t, int64_t call_id,
 }
 
 int64_t
-protobuf_c_grpc_conn_next_call_id(const ProtobufCGrpcConn *conn)
+protobuf_c_grpc_conn_call_next_id(const ProtobufCGrpcConn *conn)
 {
 	return conn != NULL ? conn->last_call_id + 1 : 0;
 }
@@ -3473,7 +3473,7 @@ protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 }
 
 void
-protobuf_c_grpc_conn_cancel(ProtobufCGrpcConn *conn, int64_t call_id)
+protobuf_c_grpc_conn_call_cancel(ProtobufCGrpcConn *conn, int64_t call_id)
 {
 	Call *c;
 

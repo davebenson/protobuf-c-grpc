@@ -20,10 +20,10 @@ them; your code can be one.
 One line for each event, as text (the default) or JSON lines
 (`lo.format = PROTOBUF_C_GRPC_LOG_JSON`):
 
-    2026-12-16T14:42:51.192Z INFO call_ended side=server conn=1 stream=3 method=example.Greeter/SayHello status=NOT_FOUND dur=38.0us msgs_in=1 msgs_out=0 bytes_in=6 bytes_out=0 msg="no such person"
+    2026-12-16T14:42:51.192Z INFO call_ended side=server conn=1 call=2 stream=3 method=example.Greeter/SayHello status=NOT_FOUND dur=38.0us msgs_in=1 msgs_out=0 bytes_in=6 bytes_out=0 msg="no such person"
     2026-12-16T14:42:51.212Z WARN call_rejected side=server conn=1 stream=9 path=/example.Nope/SayHello status=UNIMPLEMENTED msg="unknown service"
-    2026-12-16T14:42:51.212Z ERROR message_error side=server conn=1 stream=11 method=example.Greeter/SayHello status=RESOURCE_EXHAUSTED msg="message larger than max_message_size"
-    2026-12-16T14:42:52.480Z WARN validation_failed side=server conn=1 stream=13 method=example.Greeter/SayHello status=INVALID_ARGUMENT of=request msg="name: value length must be at least 3 characters (string.min_len)"
+    2026-12-16T14:42:51.212Z ERROR message_error side=server conn=1 call=6 stream=11 method=example.Greeter/SayHello status=RESOURCE_EXHAUSTED msg="message larger than max_message_size"
+    2026-12-16T14:42:52.480Z WARN validation_failed side=server conn=1 call=7 stream=13 method=example.Greeter/SayHello status=INVALID_ARGUMENT of=request msg="name: value length must be at least 3 characters (string.min_len)"
     {"time":"2026-12-16T14:42:51.192Z","level":"INFO","event":"call_ended","side":"server","conn":1,"stream":3,"method":"example.Greeter/SayHello","status":"NOT_FOUND","duration_ns":38000,...}
 
 What is not known is left out. `min_level` (INFO unless you set it; DEBUG writes

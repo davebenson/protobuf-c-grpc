@@ -618,6 +618,12 @@ test_limits_and_format(void)
 	need = protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, sizeof big, big);
 	HAS(big, " INFO call_ended side=server conn=7 stream=3 status=OK");
 	HAS(big, "msg=\"a \\\"quoted\\\"\\nmessage\"");
+	ev.call_id = 5;
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_TEXT, sizeof big, big);
+	HAS(big, " conn=7 call=5 stream=3 ");
+	protobuf_c_grpc_event_format(&ev, PROTOBUF_C_GRPC_LOG_JSON, sizeof big, big);
+	HAS(big, "\"call\":5");
+	ev.call_id = 0;
 	/* a refused message: what was refused, the validator's status and words */
 	ev.kind = PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED;
 	ev.level = PROTOBUF_C_GRPC_LOG_WARN;
@@ -769,7 +775,7 @@ main(void)
 	}
 	/* the text log: INFO and up, the lines that a person wants */
 	HAS(text_log, " INFO conn_opened side=server conn=1");
-	HAS(text_log, " INFO call_ended side=server conn=1 stream=");
+	HAS(text_log, " INFO call_ended side=server conn=1 call=");
 	HAS(text_log, "method=example.Greeter/SayHello status=OK");
 	HAS(text_log, "status=NOT_FOUND");
 	HAS(text_log, "msg=\"no such person\"");

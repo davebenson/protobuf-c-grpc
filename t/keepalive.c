@@ -243,7 +243,7 @@ keep_id(const ProtobufCGrpcBeginCallInfo *info, void *data)
 	*(int64_t *) data = info->call_id;
 }
 
-/* protobuf_c_grpc_conn_cancel(), for connections of one's own */
+/* protobuf_c_grpc_conn_call_cancel(), for connections of one's own */
 static void
 test_conn_cancel(void)
 {
@@ -260,15 +260,15 @@ test_conn_cancel(void)
 	caller.begin_call = keep_id;
 	caller.data = &id;
 	req.name = "park";
-	test_assert(protobuf_c_grpc_conn_next_call_id(p.c) == 1);
+	test_assert(protobuf_c_grpc_conn_call_next_id(p.c) == 1);
 	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, NULL);
 	test_assert(id == 1);
-	test_assert(protobuf_c_grpc_conn_next_call_id(p.c) == 2);
+	test_assert(protobuf_c_grpc_conn_call_next_id(p.c) == 2);
 	pump(&p);
-	protobuf_c_grpc_conn_cancel(p.c, id);
+	protobuf_c_grpc_conn_call_cancel(p.c, id);
 	test_assert(run_timers(&p, p.c, 50, 1) == -1);
 	/* the request was reset, and the connection is none the worse */
-	protobuf_c_grpc_conn_cancel(p.c, id);
+	protobuf_c_grpc_conn_call_cancel(p.c, id);
 	pair_call(&p, "x");
 	test_assert(p.status == PROTOBUF_C_ERROR_OK);
 	pair_free(&p);

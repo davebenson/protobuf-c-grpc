@@ -207,6 +207,8 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, size_t
 	field_str(&f, "side", ev->is_server ? "server" : "client");
 	if (ev->conn_id != 0)
 		field_u64(&f, "conn", ev->conn_id);
+	if (ev->call_id > 0)
+		field_u64(&f, "call", (uint64_t) ev->call_id);
 	if (ev->stream_id >= 0)
 		field_u64(&f, "stream", (uint64_t) ev->stream_id);
 	if (ev->service != NULL) {

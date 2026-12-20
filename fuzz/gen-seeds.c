@@ -72,7 +72,7 @@ talk(ProtobufCGrpcConn *cc, ProtobufCGrpcConn *sc, Rec *to_server, Rec *to_clien
 			moved = 1;
 		}
 		if (++round == cancel_after)
-			protobuf_c_grpc_conn_cancel(cc, 3);
+			protobuf_c_grpc_conn_call_cancel(cc, 3);
 	} while (moved && round < 1000);
 }
 
