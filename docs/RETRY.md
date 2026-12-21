@@ -1,8 +1,9 @@
 # Retries and hedging: design note
 
 Status: proposed, and stage 1 begun: the policy object
-(`protobuf-c-grpc-retry.h`) and the policies in the options of `add_service()`
-exist, and nothing uses them yet. It follows gRPC's retry design,
+(`protobuf-c-grpc-retry.h`), the policies in the options of `add_service()`,
+and transparent retry of a refused stream (for a call that has one request)
+exist. It follows gRPC's retry design,
 [gRFC A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md),
 where it can.
 
@@ -48,11 +49,21 @@ For a call that the server's application cannot have seen:
 
 | What happened | Retried |
 |---|---|
-| The request never left the client (no connection, stream not opened) | until the deadline, subject to the connection's backoff |
 | The server refused the stream (`REFUSED_STREAM`), or sent `GOAWAY` naming an earlier stream | once, at once |
+| The request never left the client (no connection, stream not opened) | not: see below |
+
+A request that never left the client because there is no connection fails at
+once, as it does without a policy. Retrying it until the deadline would make
+every call wait for a server that is down, whatever its deadline, or for ever if
+it has none: that is a different thing (gRPC's "wait for ready") and not what a
+policy asks for. It is `NOT_SENT` in `ProtobufCGrpcCallStatus::unprocessed`, so
+that a program can tell.
 
 It is safe for any method, and every policy does it. A policy can ask for
 nothing else (`transparent_only`). It does not count towards `max_attempts`.
+The second attempt is made as soon as the first has ended, on the connection that
+the client has then (a new one, after a `GOAWAY`); if there is none, the first
+attempt's end is the call's.
 Like any retrying it keeps the request until the response headers, as a refusal
 can come at any time before them.
 

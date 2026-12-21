@@ -289,6 +289,14 @@ struct ClientCall {
 	CallAttempt *winner;		/* the attempt that the call is committed to,
 					 * which alone the program hears of; NULL: none yet */
 	bool finished;			/* the program has been told how it ended */
+	/* what another attempt needs */
+	ClientService *service;		/* the handle that it was made through */
+	ProtobufCGrpcCompressionMode compression;	/* as the program asked */
+	ProtobufCGrpcRetryPolicy *policy;	/* a reference; NULL: it is not retried */
+	uint8_t *request;		/* with a policy: the packed request, until the
+					 * call is committed to an attempt */
+	size_t request_len;
+	unsigned transparent_retries;	/* how many attempts were made again for a refusal */
 	uint64_t deadline_ns;		/* absolute (now_ns() clock); 0: none; 1: it is due at
 					 * once, as a cancelled call is. Each attempt has a copy,
 					 * which its connection looks at. */
@@ -972,6 +980,8 @@ client_call_remove_attempt(CallAttempt *a)
 	if (cc->winner == a)
 		cc->winner = NULL;	/* it is over: nobody is told of any more */
 	if (--cc->refs == 0) {
+		free(cc->request);
+		protobuf_c_grpc_retry_policy_unref(cc->policy);
 		free(cc->req_headers);
 		free(cc->cancel_text);
 		if (cc->response != NULL)
@@ -1003,26 +1013,32 @@ client_call_time_left_ms(const ClientCall *cc, uint64_t now, uint64_t *ms)
 static bool
 client_call_speaks(ClientCall *cc, CallAttempt *a)
 {
-	if (cc->winner == NULL)
+	if (cc->winner == NULL) {
 		cc->winner = a;
+		free(cc->request);		/* no attempt will be made again */
+		cc->request = NULL;
+	}
 	return cc->winner == a;
 }
 
+/* A stream of `conn`. A client's is an attempt of `call`, or of a call made
+ * with it if that is NULL. */
 static CallAttempt *
-call_new(ProtobufCGrpcConn *conn, bool is_server)
+call_new_attempt(ProtobufCGrpcConn *conn, bool is_server, ClientCall *call)
 {
 	CallAttempt *c = calloc(1, sizeof(*c));
 
 	if (c == NULL)
 		return NULL;
-	if (!is_server) {		/* the call that it is an attempt of is made with it */
-		ClientCall *cc = calloc(1, sizeof(*cc));
-
-		if (cc == NULL) {
-			free(c);
-			return NULL;
+	if (!is_server) {
+		if (call == NULL) {
+			call = calloc(1, sizeof(*call));
+			if (call == NULL) {
+				free(c);
+				return NULL;
+			}
 		}
-		client_call_add_attempt(cc, c);
+		client_call_add_attempt(call, c);
 	}
 	c->conn = conn;
 	c->is_server = is_server;
@@ -1035,6 +1051,12 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 		conn->calls->prev = c;
 	conn->calls = c;
 	return c;
+}
+
+static CallAttempt *
+call_new(ProtobufCGrpcConn *conn, bool is_server)
+{
+	return call_new_attempt(conn, is_server, NULL);
 }
 
 static void
@@ -3155,6 +3177,8 @@ client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *messa
 					      cc->status_data);
 }
 
+static bool client_call_retry(ClientCall *cc, CallAttempt *a);
+
 static void
 client_complete_fail(CallAttempt *c, int status, const char *message,
 		     const ProtobufCGrpc__Failure *why)
@@ -3177,6 +3201,12 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 	}
 #endif
 	call_mark_done(c, status, message);
+	if (status != PROTOBUF_C_ERROR_OK && client_call_retry(c->call, c)) {
+		/* another attempt was made: this one's end is not the call's, and
+		 * the program is told nothing of it */
+		protobuf_c_error_clear(&error);
+		return;
+	}
 	call_report_done_error(c, status, message, &error);
 	c->refs++;		/* `message` may be the call's */
 	call_drained(c);
@@ -3709,6 +3739,113 @@ protobuf_c_grpc_conn_call_cancel(ProtobufCGrpcConn *conn, int64_t call_id)
 		protobuf_c_grpc__call_cancel(call);
 }
 
+/* Send an attempt whose request is queued, once its credentials are in. It may
+ * end the attempt (and drop its reference) if it cannot. */
+static void
+client_attempt_send(CallAttempt *c, ClientService *cs, uint64_t timeout_ms)
+{
+	ProtobufCGrpcConn *conn = c->conn;
+	const ProtobufCSvcDescriptor *d = cs->base.descriptor;
+	const ProtobufCSvcMethodDescriptor *m = c->method;
+	ProtobufCGrpcCallCredentials *creds;
+	int64_t sid;
+
+	creds = cs->client != NULL ? protobuf_c_grpc__client_credentials(cs->client)
+				   : NULL;
+	if (c->call->cancelled) {
+		/* from begin_call: nothing is sent; the loop completes it */
+	} else if (creds == NULL) {
+		sid = client_submit(c, timeout_ms, 0, NULL);
+		if (sid < 0) {
+			c->stream_gone = true;
+			c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT;
+			client_complete(c, PROTOBUF_C_ERROR_UNAVAILABLE,
+					nghttp2_strerror((int) sid));
+			call_unref(c);
+			return;
+		}
+		c->stream_id = sid;
+		conn_note_streams(conn);
+	} else {
+		ProtobufCGrpcAuthCallInfo info;
+
+		memset(&info, 0, sizeof info);
+		info.struct_size = sizeof info;
+		info.service = d;
+		info.method = m;
+		info.call_id = c->call_id;
+		c->cred_state = CRED_CHECKING;
+		creds->get(creds, protobuf_c_grpc__client_io(cs->client), &info,
+			   client_credentials_done, c);
+		if (c->cred_state == CRED_CHECKING) {
+			/* not answered yet: the call waits, with a reference
+			 * for the answer to drop */
+			c->cred_state = CRED_PENDING;
+			c->refs++;
+		} else if (c->done) {
+			/* answered at once, with a failure: reported by now */
+			call_unref(c);
+		}
+	}
+}
+
+/* An attempt ended and the call is not committed to any: if the server refused
+ * it, which says that it processed nothing, and the call has a policy, make the
+ * attempt again, once and at once (a transparent retry). True if another was
+ * made: the call is then not over with this one. */
+static bool
+client_call_retry(ClientCall *cc, CallAttempt *a)
+{
+	ClientService *cs = cc->service;
+	const ProtobufCSvcDescriptor *d;
+	ProtobufCGrpcConn *conn;
+	ProtobufCGrpcObservers *obs;
+	CallAttempt *n;
+	uint64_t left_ms;
+
+	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
+	    cc->winner != NULL || a->unprocessed != PROTOBUF_C_GRPC_UNPROCESSED_REFUSED ||
+	    cc->transparent_retries >= 1 || a->req_path == NULL)
+		return false;
+	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
+		return false;
+	conn = cs->client ? protobuf_c_grpc__client_acquire_conn(cs->client) : cs->conn;
+	if (conn == NULL || conn->ng == NULL || conn->drain != DRAIN_NONE)
+		return false;		/* nowhere to go: this attempt's end is the call's */
+	n = call_new_attempt(conn, false, cc);
+	if (n == NULL)
+		return false;
+	n->req_path = xstrdup(a->req_path);
+	if (n->req_path == NULL) {
+		n->stream_gone = true;
+		call_mark_done(n, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+		call_unref(n);
+		return false;
+	}
+	cc->transparent_retries++;
+	d = cs->base.descriptor;
+	obs = cs->client ? protobuf_c_grpc__client_obs(cs->client) : conn->obs;
+	n->call_id = a->call_id;
+	call_count_start(n, obs, d, a->method_index, cc->n_req_headers, cc->req_headers);
+	n->method = a->method;
+	n->method_index = a->method_index;
+	n->vreq = a->vreq;
+	n->vresp = a->vresp;
+	n->stream_flags = a->stream_flags;
+	n->out_comp = choose_compressor(conn, cc->compression, conn->accept->known,
+					conn->accept->mask);
+	n->deadline_ns = cc->deadline_ns;
+	if (call_queue_packed(n, cc->request_len, cc->request) != 0) {
+		n->stream_gone = true;
+		client_complete(n, PROTOBUF_C_ERROR_INTERNAL, "cannot send request");
+		call_unref(n);
+		return true;
+	}
+	n->out_finished = true;		/* one request: no more is queued */
+	client_attempt_send(n, cs, left_ms);
+	return true;
+}
+
 void
 protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 				      const ProtobufCAsyncInvokeData *data,
@@ -3724,11 +3861,9 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	const ProtobufCSvcMethodDescriptor *m = &d->methods[index];
 	const ProtobufCMessage *input = data->input;
 	CallAttempt *c;
-	ProtobufCGrpcCallCredentials *creds;
 	char *path;
 	const char *prefix;
 	size_t plen;
-	int64_t sid;
 	ProtobufCGrpcObservers *obs = cs->client
 		? protobuf_c_grpc__client_obs(cs->client) : conn != NULL ? conn->obs : NULL;
 	size_t hi;
@@ -3828,6 +3963,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c->stream_flags = d->methods[index].flags;
 	c->call->status_func = t->status_func;
 	c->call->status_data = t->status_data;
+	c->call->service = cs;
+	c->call->compression = t->compression;
 	c->out_comp = choose_compressor(conn, t->compression, conn->accept->known,
 					conn->accept->mask);
 	c->call->headers_func = t->headers_func;
@@ -3917,7 +4054,26 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		call_unref(c);
 	}
 
-	if ((input != NULL ? call_queue_message(c, input) != 0 :
+	if (input != NULL && !(c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING)) {
+		/* a policy keeps the request, packed once, for another attempt */
+		ProtobufCGrpcRetryPolicy *policy =
+			protobuf_c_grpc_client_service_retry_policy(service, index);
+
+		if (policy != NULL) {
+			size_t len = protobuf_c_message_get_packed_size(input);
+			uint8_t *bytes = malloc(len ? len : 1);
+
+			if (bytes != NULL) {
+				protobuf_c_message_pack(input, bytes);
+				c->call->request = bytes;
+				c->call->request_len = len;
+				c->call->policy = protobuf_c_grpc_retry_policy_ref(policy);
+			}
+		}
+	}
+	if ((c->call->request != NULL ? call_queue_packed(c, c->call->request_len,
+							  c->call->request) != 0 :
+	     input != NULL ? call_queue_message(c, input) != 0 :
 	     t->request_bytes != NULL &&
 	     call_queue_packed(c, t->request_len, t->request_bytes) != 0)) {
 		/* can't happen before submission except for size/ENOMEM */
@@ -3929,43 +4085,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING))
 		c->out_finished = true;
 
-	creds = cs->client != NULL ? protobuf_c_grpc__client_credentials(cs->client)
-				   : NULL;
-	if (c->call->cancelled) {
-		/* from begin_call: nothing is sent; the loop completes it */
-	} else if (creds == NULL) {
-		sid = client_submit(c, timeout_ms, 0, NULL);
-		if (sid < 0) {
-			c->stream_gone = true;
-			c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT;
-			client_complete(c, PROTOBUF_C_ERROR_UNAVAILABLE,
-					nghttp2_strerror((int) sid));
-			call_unref(c);
-			return;
-		}
-		c->stream_id = sid;
-		conn_note_streams(conn);
-	} else {
-		ProtobufCGrpcAuthCallInfo info;
-
-		memset(&info, 0, sizeof info);
-		info.struct_size = sizeof info;
-		info.service = d;
-		info.method = m;
-		info.call_id = c->call_id;
-		c->cred_state = CRED_CHECKING;
-		creds->get(creds, protobuf_c_grpc__client_io(cs->client), &info,
-			   client_credentials_done, c);
-		if (c->cred_state == CRED_CHECKING) {
-			/* not answered yet: the call waits, with a reference
-			 * for the answer to drop */
-			c->cred_state = CRED_PENDING;
-			c->refs++;
-		} else if (c->done) {
-			/* answered at once, with a failure: reported by now */
-			call_unref(c);
-		}
-	}
+	client_attempt_send(c, cs, timeout_ms);
 }
 
 static void client_invoke(ProtobufCAsyncSvc *service,
