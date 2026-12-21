@@ -151,13 +151,18 @@ To make one call without the handle's policy, a caller is given a policy with
 | Method | Retry | Hedging |
 |---|---|---|
 | Unary | yes | yes |
-| Server streaming | yes, until headers | no: `allow_hedging` is ignored |
+| Server streaming | yes, until headers | yes, until headers |
 | Client or bidirectional streaming | later, up to `buffer_limit` | no |
 
-A server-streaming call has one request, so retrying it is as cheap as a unary
-one. A stream of requests has to be kept message by message; past the limit the
-call is committed to the attempt it is on. We propose to leave request streams
-out until there is a use for them.
+A server-streaming call has one request, so retrying or hedging it is as cheap as
+a unary one, and the commit point is the same: the first attempt to receive
+response headers wins, and the others are cancelled. Hedging helps the time to
+headers, not the time to the first message: a server that sends its headers
+early commits the first attempt at once, and no hedge is started.
+
+A stream of requests has to be kept message by message; past the limit the call
+is committed to the attempt it is on. We propose to leave request streams out
+until there is a use for them.
 
 ## The request bytes
 
