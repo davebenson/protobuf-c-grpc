@@ -253,6 +253,7 @@ ProtobufCGrpcLogLevel protobuf_c_grpc__status_level(ProtobufCErrorCode status);
 /* ---- servers ---- */
 
 struct CallAttempt;	/* one stream of a connection; defined in protobuf-c-grpc.c */
+struct ClientCall;	/* a client's call, with its attempts; the same */
 
 /* thread_safe servers: shared by the server and by the response closures that
  * handlers hold, so that a closure may outlive the server. Only the loop
@@ -429,15 +430,15 @@ int64_t protobuf_c_grpc__client_new_call_id(ProtobufCGrpcClient *client);
 void protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 				    ProtobufCGrpc__IdMap *ids);
 /* cancel a call found in such a table */
-void protobuf_c_grpc__call_cancel(struct CallAttempt *call);
+void protobuf_c_grpc__call_cancel(struct ClientCall *call);
 /* stop, or resume, giving a client call's stream more window */
-void protobuf_c_grpc__call_set_paused(struct CallAttempt *call, bool paused);
+void protobuf_c_grpc__call_set_paused(struct ClientCall *call, bool paused);
 /* the same by ID, from any thread of a thread_safe client */
 void protobuf_c_grpc__client_set_paused(ProtobufCGrpcClient *client,
 					 int64_t call_id, bool paused);
 /* Call `func(data)`, once, on the loop thread, when what has been queued to be
  * sent on the call has gone out, or the call is over. */
-void protobuf_c_grpc__call_on_drained(struct CallAttempt *call, void (*func)(void *),
+void protobuf_c_grpc__call_on_drained(struct ClientCall *call, void (*func)(void *),
 				       void *data);
 /* the same by ID, from any thread; -1 (and `func` not to be called) on failure */
 int protobuf_c_grpc__client_on_drained(ProtobufCGrpcClient *client,

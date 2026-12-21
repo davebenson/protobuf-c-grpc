@@ -278,6 +278,7 @@ struct CallAttempt {
  * now it has the one attempt, which is made with it, in one block.
  */
 struct ClientCall {
+	CallAttempt *attempt;		/* the one, for now */
 	ProtobufCAsyncSvcClosure closure;
 	void *closure_data;
 	ProtobufCPushStream *responses;	/* until finished */
@@ -949,6 +950,7 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 			return NULL;
 		c = &block->attempt;
 		c->call = &block->call;
+		block->call.attempt = c;
 	}
 	c->conn = conn;
 	c->is_server = is_server;
@@ -967,7 +969,7 @@ static void
 call_unlink(CallAttempt *c)
 {
 	if (c->conn != NULL && !c->is_server &&
-	    protobuf_c_grpc__idmap_get(c->conn->ids, c->call_id) == c)
+	    c->call != NULL && protobuf_c_grpc__idmap_get(c->conn->ids, c->call_id) == c->call)
 		protobuf_c_grpc__idmap_remove(c->conn->ids, c->call_id);
 	if (c->conn == NULL)
 		return;
@@ -1497,8 +1499,8 @@ call_drained(CallAttempt *c)
 	}
 }
 
-void
-protobuf_c_grpc__call_on_drained(CallAttempt *c, void (*func)(void *), void *data)
+static void
+attempt_on_drained(CallAttempt *c, void (*func)(void *), void *data)
 {
 	call_drained(c);		/* one at a time */
 	c->drained = func;
@@ -1506,6 +1508,12 @@ protobuf_c_grpc__call_on_drained(CallAttempt *c, void (*func)(void *), void *dat
 	if (c->done || c->conn == NULL ||
 	    (c->stream_id >= 0 && c->pend_len == 0 && c->infl == NULL))
 		call_drained(c);
+}
+
+void
+protobuf_c_grpc__call_on_drained(ClientCall *call, void (*func)(void *), void *data)
+{
+	attempt_on_drained(call->attempt, func, data);
 }
 
 static int
@@ -3162,6 +3170,7 @@ client_finish_from_trailers(CallAttempt *c)
  * application writes. Finishing it drops the reference it holds. */
 
 static void call_cancel_with(CallAttempt *c, int code, const char *message);
+static void attempt_cancel(CallAttempt *c);
 
 static void
 client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
@@ -3214,7 +3223,7 @@ client_requests_error(ProtobufCPushStream *s, const ProtobufCError *error)
 
 	c->requests = NULL;
 	if (error == NULL || error->code == PROTOBUF_C_ERROR_OK) {
-		protobuf_c_grpc__call_cancel(c);
+		attempt_cancel(c);
 		return;
 	}
 	if (c->done || c->call->cancelled)
@@ -3230,8 +3239,8 @@ client_requests_destroy(ProtobufCPushStream *s)
 	call_unref(s->consumer_data);
 }
 
-void
-protobuf_c_grpc__call_set_paused(CallAttempt *c, bool paused)
+static void
+attempt_set_paused(CallAttempt *c, bool paused)
 {
 	c->paused = paused;
 	if (!paused && c->held_credit > 0 && c->conn != NULL &&
@@ -3243,17 +3252,23 @@ protobuf_c_grpc__call_set_paused(CallAttempt *c, bool paused)
 	}
 }
 
+void
+protobuf_c_grpc__call_set_paused(ClientCall *call, bool paused)
+{
+	attempt_set_paused(call->attempt, paused);
+}
+
 /* The pause() and cancel() of a client's stream of responses. */
 static void
 client_responses_pause(ProtobufCPushStream *s, protobuf_c_boolean paused)
 {
-	protobuf_c_grpc__call_set_paused(s->producer_data, paused != 0);
+	attempt_set_paused(s->producer_data, paused != 0);
 }
 
 static void
 client_responses_cancel(ProtobufCPushStream *s)
 {
-	protobuf_c_grpc__call_cancel(s->producer_data);
+	attempt_cancel(s->producer_data);
 }
 
 /* ---- sending a client call's request ----
@@ -3526,10 +3541,16 @@ call_cancel_with(CallAttempt *c, int code, const char *message)
 	(void) ng_out(c->conn);		/* have the connection looked at */
 }
 
-void
-protobuf_c_grpc__call_cancel(CallAttempt *c)
+static void
+attempt_cancel(CallAttempt *c)
 {
 	call_cancel_with(c, PROTOBUF_C_ERROR_CANCELLED, "cancelled");
+}
+
+void
+protobuf_c_grpc__call_cancel(ClientCall *call)
+{
+	attempt_cancel(call->attempt);
 }
 
 void
@@ -3549,13 +3570,13 @@ protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 void
 protobuf_c_grpc_conn_call_cancel(ProtobufCGrpcConn *conn, int64_t call_id)
 {
-	CallAttempt *c;
+	ClientCall *call;
 
 	if (conn == NULL)
 		return;
-	c = protobuf_c_grpc__idmap_get(conn->ids, call_id);
-	if (c != NULL)
-		protobuf_c_grpc__call_cancel(c);
+	call = protobuf_c_grpc__idmap_get(conn->ids, call_id);
+	if (call != NULL)
+		protobuf_c_grpc__call_cancel(call);
 }
 
 void
@@ -3703,7 +3724,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		}
 		c->call->n_req_headers = t->n_request_headers;
 	}
-	if (protobuf_c_grpc__idmap_insert(conn->ids, c->call_id, c) != 0) {
+	if (protobuf_c_grpc__idmap_insert(conn->ids, c->call_id, c->call) != 0) {
 		ProtobufCGrpc__Target known = *t;
 
 		known.call_id = c->call_id;

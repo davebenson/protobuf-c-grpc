@@ -833,7 +833,7 @@ protobuf_c_grpc_client_call_next_id(const ProtobufCGrpcClient *c)
 static void
 client_cancel_started(ProtobufCGrpcClient *c, int64_t call_id)
 {
-	struct CallAttempt *call = protobuf_c_grpc__idmap_get(&c->calls, call_id);
+	struct ClientCall *call = protobuf_c_grpc__idmap_get(&c->calls, call_id);
 
 	if (call != NULL)
 		protobuf_c_grpc__call_cancel(call);
@@ -842,7 +842,7 @@ client_cancel_started(ProtobufCGrpcClient *c, int64_t call_id)
 static void
 client_pause_started(ProtobufCGrpcClient *c, int64_t call_id, bool paused)
 {
-	struct CallAttempt *call = protobuf_c_grpc__idmap_get(&c->calls, call_id);
+	struct ClientCall *call = protobuf_c_grpc__idmap_get(&c->calls, call_id);
 
 	if (call != NULL)
 		protobuf_c_grpc__call_set_paused(call, paused);
@@ -911,7 +911,7 @@ op_run(void *arg)
 		client_cancel_started(c, op->cancel_id);
 		break;
 	case OP_DRAIN: {
-		struct CallAttempt *call = protobuf_c_grpc__idmap_get(&c->calls,
+		struct ClientCall *call = protobuf_c_grpc__idmap_get(&c->calls,
 							op->cancel_id);
 
 		if (call != NULL)
