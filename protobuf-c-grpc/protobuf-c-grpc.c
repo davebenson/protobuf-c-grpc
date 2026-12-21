@@ -244,6 +244,7 @@ struct CallAttempt {
 
 	/* client side */
 	ClientCall *call;		/* what this is an attempt of; NULL on a server */
+	CallAttempt *next_attempt, *prev_attempt;	/* of that call's */
 	bool send_paused;		/* we have paused our producer */
 	bool paused;			/* by their consumer... */
 	size_t held_credit;		/* ...so this much window is kept */
@@ -273,11 +274,17 @@ struct CallAttempt {
 
 /*
  * A client's call, which the program makes once: what it asked for and what it
- * is told, whatever happens to the streams (attempts) that carry it out. For
- * now it has the one attempt, which is made with it, in one block.
+ * is told, whatever happens to the streams (attempts) that carry it out. It
+ * lives while any attempt does (each holds a reference), and is made with the
+ * first. The program hears of one attempt, the winner: the first to receive
+ * response headers, or else to end.
  */
 struct ClientCall {
-	CallAttempt *attempt;		/* the one, for now */
+	int refs;			/* one for each of its attempts */
+	CallAttempt *attempts;		/* all that are not freed, newest first */
+	unsigned n_attempts;
+	CallAttempt *winner;		/* the attempt that the call is committed to,
+					 * which alone the program hears of; NULL: none yet */
 	ProtobufCAsyncSvcClosure closure;
 	void *closure_data;
 	ProtobufCPushStream *responses;	/* until finished */
@@ -296,12 +303,6 @@ struct ClientCall {
 	void *headers_data;
 };
 
-/* a client's attempt and its call, allocated together: freeing the attempt
- * (the first member) frees both */
-typedef struct {
-	CallAttempt attempt;
-	ClientCall call;
-} ClientCallBlock;
 
 /* ------------------------------------------------------------------ */
 /* the handler's view of a call (see ProtobufCGrpcServerCall) */
@@ -934,23 +935,69 @@ protobuf_c_grpc__conn_set_wake(ProtobufCGrpcConn *conn, void (*wake)(void *),
 	conn->wake_data = data;
 }
 
+/* An attempt is made for a call: it holds a reference to it. */
+static void
+client_call_add_attempt(ClientCall *cc, CallAttempt *a)
+{
+	a->call = cc;
+	a->prev_attempt = NULL;
+	a->next_attempt = cc->attempts;
+	if (cc->attempts != NULL)
+		cc->attempts->prev_attempt = a;
+	cc->attempts = a;
+	cc->n_attempts++;
+	cc->refs++;
+}
+
+/* The attempt is freed: the call lets go of it, and goes with the last. */
+static void
+client_call_remove_attempt(CallAttempt *a)
+{
+	ClientCall *cc = a->call;
+
+	if (a->prev_attempt != NULL)
+		a->prev_attempt->next_attempt = a->next_attempt;
+	else
+		cc->attempts = a->next_attempt;
+	if (a->next_attempt != NULL)
+		a->next_attempt->prev_attempt = a->prev_attempt;
+	cc->n_attempts--;
+	if (cc->winner == a)
+		cc->winner = NULL;	/* it is over: nobody is told of any more */
+	if (--cc->refs == 0) {
+		free(cc->req_headers);
+		free(cc->cancel_text);
+		if (cc->response != NULL)
+			protobuf_c_message_free_unpacked(cc->response, NULL);
+		free(cc);
+	}
+}
+
+/* May this attempt speak for the call, to the program? If none has yet, it
+ * is the one that does: the call is committed to it. */
+static bool
+client_call_speaks(ClientCall *cc, CallAttempt *a)
+{
+	if (cc->winner == NULL)
+		cc->winner = a;
+	return cc->winner == a;
+}
+
 static CallAttempt *
 call_new(ProtobufCGrpcConn *conn, bool is_server)
 {
-	CallAttempt *c;
+	CallAttempt *c = calloc(1, sizeof(*c));
 
-	if (is_server) {
-		c = calloc(1, sizeof(*c));
-		if (c == NULL)
-			return NULL;
-	} else {			/* the call that it is an attempt of comes with it */
-		ClientCallBlock *block = calloc(1, sizeof(*block));
+	if (c == NULL)
+		return NULL;
+	if (!is_server) {		/* the call that it is an attempt of is made with it */
+		ClientCall *cc = calloc(1, sizeof(*cc));
 
-		if (block == NULL)
+		if (cc == NULL) {
+			free(c);
 			return NULL;
-		c = &block->attempt;
-		c->call = &block->call;
-		block->call.attempt = c;
+		}
+		client_call_add_attempt(cc, c);
 	}
 	c->conn = conn;
 	c->is_server = is_server;
@@ -1068,10 +1115,6 @@ call_unref(CallAttempt *c)
 	free(c->principal);
 	free(c->held);
 	free(c->req_path);
-	if (c->call != NULL) {
-		free(c->call->req_headers);
-		free(c->call->cancel_text);
-	}
 	free(c->rq_buf);
 	if (c->meta != NULL) {
 		pthread_mutex_lock(&c->meta->mu);
@@ -1081,10 +1124,10 @@ call_unref(CallAttempt *c)
 	}
 	rcv_clear(c);
 	free(c->rcv);
-	if (c->call != NULL && c->call->response != NULL)
-		protobuf_c_message_free_unpacked(c->call->response, NULL);
 	if (c->request != NULL)
 		protobuf_c_message_free_unpacked(c->request, NULL);
+	if (c->call != NULL)
+		client_call_remove_attempt(c);
 	free(c);
 }
 
@@ -1513,7 +1556,9 @@ attempt_on_drained(CallAttempt *c, void (*func)(void *), void *data)
 void
 protobuf_c_grpc__call_on_drained(ClientCall *call, void (*func)(void *), void *data)
 {
-	attempt_on_drained(call->attempt, func, data);
+	/* the requests go out on the attempt that the call has committed to, or the
+	 * only one there is */
+	attempt_on_drained(call->winner != NULL ? call->winner : call->attempts, func, data);
 }
 
 static int
@@ -3050,6 +3095,8 @@ static void
 client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *message,
 		   const ProtobufCError *error)
 {
+	if (!client_call_speaks(cc, a))
+		return;			/* an attempt that lost ends unheard */
 	/* the producer of the requests is told that no more are wanted... */
 	if (a->requests != NULL) {
 		protobuf_c_push_stream_cancel(a->requests);
@@ -3122,6 +3169,10 @@ client_complete(CallAttempt *c, int status, const char *message)
 static void
 client_call_message(ClientCall *cc, CallAttempt *a, ProtobufCMessage *msg)
 {
+	if (!client_call_speaks(cc, a)) {
+		protobuf_c_message_free_unpacked(msg, NULL);
+		return;
+	}
 	cc->delivered = true;
 	if (!(a->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
 		/* the outcome waits for the status */
@@ -3280,7 +3331,10 @@ attempt_set_paused(CallAttempt *c, bool paused)
 void
 protobuf_c_grpc__call_set_paused(ClientCall *call, bool paused)
 {
-	attempt_set_paused(call->attempt, paused);
+	CallAttempt *a;
+
+	for (a = call->attempts; a != NULL; a = a->next_attempt)
+		attempt_set_paused(a, paused);
 }
 
 /* The pause() and cancel() of a client's stream of responses. */
@@ -3553,17 +3607,32 @@ protobuf_c_grpc__fail_unstarted(const ProtobufCGrpc__Target *t,
 }
 
 static void
-call_cancel_with(CallAttempt *c, int code, const char *message)
+client_call_cancel(ClientCall *cc, int code, const char *message)
 {
-	if (c->done || c->call->cancelled || c->conn == NULL)
+	CallAttempt *a;
+	bool live = false;
+
+	for (a = cc->attempts; a != NULL; a = a->next_attempt)
+		if (!a->done && a->conn != NULL)
+			live = true;
+	if (!live || cc->cancelled)
 		return;
 	/* handle_expiry() finishes the job, so that no callback runs from in
-	 * here: make this call due at once */
-	c->call->cancelled = true;
-	c->call->cancel_code = code;
-	c->call->cancel_message = message;
-	c->deadline_ns = 1;
-	(void) ng_out(c->conn);		/* have the connection looked at */
+	 * here: make each attempt due at once */
+	cc->cancelled = true;
+	cc->cancel_code = code;
+	cc->cancel_message = message;
+	for (a = cc->attempts; a != NULL; a = a->next_attempt)
+		if (!a->done && a->conn != NULL) {
+			a->deadline_ns = 1;
+			(void) ng_out(a->conn);	/* have the connection looked at */
+		}
+}
+
+static void
+call_cancel_with(CallAttempt *c, int code, const char *message)
+{
+	client_call_cancel(c->call, code, message);
 }
 
 static void
@@ -3575,7 +3644,7 @@ attempt_cancel(CallAttempt *c)
 void
 protobuf_c_grpc__call_cancel(ClientCall *call)
 {
-	attempt_cancel(call->attempt);
+	client_call_cancel(call, PROTOBUF_C_ERROR_CANCELLED, "cancelled");
 }
 
 void
@@ -4201,8 +4270,11 @@ client_call_headers(ClientCall *cc, CallAttempt *a, ProtobufCGrpcHeadersKind kin
 	PeerAddress remote;
 	char *identity = NULL;
 
-	if (cc->headers_func == NULL || a->n_rcv == 0 || a->done || cc->cancelled ||
-	    a->rcv_informational)
+	if (a->rcv_informational)	/* a 1xx: nobody is told, and nothing is decided */
+		return;
+	if (!client_call_speaks(cc, a))
+		return;			/* its headers are heard by none */
+	if (cc->headers_func == NULL || a->n_rcv == 0 || a->done || cc->cancelled)
 		return;
 	memset(&info, 0, sizeof info);
 	info.struct_size = sizeof info;
