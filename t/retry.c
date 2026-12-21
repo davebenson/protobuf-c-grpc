@@ -20,6 +20,55 @@
 static TestLoop *loop;
 static ProtobufCGrpcClient *client;
 
+/* ---- what an observer of the client hears ---- */
+
+typedef struct {
+	ProtobufCGrpcEventKind kind;
+	int attempt;
+	ProtobufCErrorCode status;
+	uint64_t duration_ns;
+} Seen;
+
+static Seen seen[64];
+static int n_seen;
+static ProtobufCGrpcObserver observer;
+
+static void
+observe(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	if (ev->state != NULL && ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_STARTED)
+		*ev->state = &observer;	/* a call's pointer: any */
+	if (n_seen < 64) {
+		seen[n_seen].kind = ev->kind;
+		seen[n_seen].attempt = ev->attempt;
+		seen[n_seen].status = ev->status;
+		seen[n_seen].duration_ns = ev->duration_ns;
+		n_seen++;
+	}
+}
+
+static int
+count_seen(ProtobufCGrpcEventKind kind)
+{
+	int i, n = 0;
+
+	for (i = 0; i < n_seen; i++)
+		n += seen[i].kind == kind;
+	return n;
+}
+
+static const Seen *
+find_seen(ProtobufCGrpcEventKind kind, int attempt)
+{
+	int i;
+
+	for (i = 0; i < n_seen; i++)
+		if (seen[i].kind == kind && seen[i].attempt == attempt)
+			return &seen[i];
+	return NULL;
+}
+
 /* ---- the server: fails the first `fail_first` requests with `fail_code` ---- */
 
 static int fail_first, n_requests;
@@ -171,6 +220,19 @@ run_case(const Case *c, Result *r)
 	co.host = "127.0.0.1";
 	co.port = port;
 	co.io = test_loop_new_io(loop);
+	{
+		static ProtobufCGrpcObserver *list[1] = { &observer };
+
+		memset(&observer, 0, sizeof observer);
+		observer.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
+				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) |
+				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED);
+		observer.wants_duration = 1;
+		observer.event = observe;
+		n_seen = 0;
+		co.observers = list;
+		co.n_observers = 1;
+	}
 	client = protobuf_c_grpc_client_new(&co);
 	po.max_attempts = c->max_attempts;
 	po.retryable_codes = c->codes;
@@ -229,11 +291,39 @@ test_retries(void)
 	test_assert(previous[0] == -1 && previous[1] == 1 && previous[2] == 2);
 	puts("retry: after a listed status ok");
 
+	/* the observers hear of each attempt (numbered), and of the call, once */
+	{
+		const Seen *fin = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3);
+		const Seen *a1 = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 1);
+		const Seen *a2 = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 2);
+		const Seen *a3 = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 3);
+
+		test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) == 3);
+		test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_STARTED, 1) != NULL &&
+			    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_STARTED, 2) != NULL &&
+			    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_STARTED, 3) != NULL);
+		test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) == 3);
+		test_assert(a1 != NULL && a1->status == PROTOBUF_C_ERROR_UNAVAILABLE &&
+			    a2 != NULL && a2->status == PROTOBUF_C_ERROR_UNAVAILABLE &&
+			    a3 != NULL && a3->status == PROTOBUF_C_ERROR_OK);
+		test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1);
+		test_assert(fin != NULL && fin->status == PROTOBUF_C_ERROR_OK);
+		/* the call lasted from the first attempt to the end: the attempts and the
+		 * waits between them */
+		test_assert(fin->duration_ns >= a1->duration_ns + a2->duration_ns + a3->duration_ns);
+		test_assert(fin->duration_ns > a3->duration_ns);
+	}
+	puts("retry: events of attempts and of the call ok");
+
 	/* no more attempts than the policy allows: the call ends as the last did */
 	c.fail_first = 100;
 	c.max_attempts = 3;
 	run_case(&c, &r);
 	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 3);
+	/* the call's end says how it ended, and after how many attempts */
+	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1 &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3) != NULL &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3)->status == PROTOBUF_C_ERROR_UNAVAILABLE);
 	puts("retry: no more than max_attempts ok");
 
 	/* a status that is not listed is not retried */

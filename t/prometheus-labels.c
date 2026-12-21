@@ -73,6 +73,118 @@ v_histogram(void *d, size_t n, const ProtobufCGrpcMetricLabel *l, size_t nb, con
 		} \
 	} while (0)
 
+/* ---- a client's attempts and its call ---- */
+
+typedef struct {
+	char name[64], status[32];
+	uint64_t count;
+	double sum;
+} Row;
+
+static Row rows[32];
+static int n_rows;
+static char current[64];
+
+static void
+rec_begin(void *d, const char *n, const char *u, const char *h, int hist)
+{
+	(void) d; (void) u; (void) h; (void) hist;
+	snprintf(current, sizeof current, "%s", n);
+}
+
+static void
+rec_counter(void *d, size_t n, const ProtobufCGrpcMetricLabel *l, uint64_t v)
+{
+	(void) d; (void) n; (void) l; (void) v;
+}
+
+static void
+rec_histogram(void *d, size_t n, const ProtobufCGrpcMetricLabel *l, size_t nb, const double *b,
+	      const uint64_t *c, uint64_t count, double sum)
+{
+	size_t i;
+
+	(void) d; (void) nb; (void) b; (void) c;
+	if (n_rows == 32)
+		return;
+	snprintf(rows[n_rows].name, sizeof rows[n_rows].name, "%s", current);
+	rows[n_rows].status[0] = 0;
+	for (i = 0; i < n; i++)
+		if (strcmp(l[i].name, "grpc.status") == 0)
+			snprintf(rows[n_rows].status, sizeof rows[n_rows].status, "%s", l[i].value);
+	rows[n_rows].count = count;
+	rows[n_rows].sum = sum;
+	n_rows++;
+}
+
+static const Row *
+row(const char *name, const char *status)
+{
+	int i;
+
+	for (i = 0; i < n_rows; i++)
+		if (strcmp(rows[i].name, name) == 0 && strcmp(rows[i].status, status) == 0)
+			return &rows[i];
+	return NULL;
+}
+
+static void
+fire_client(ProtobufCGrpcObserver *o, ProtobufCGrpcEventKind kind, void **state, ProtobufCErrorCode status,
+	    uint64_t ns, int attempt)
+{
+	ProtobufCGrpcEvent ev;
+
+	memset(&ev, 0, sizeof ev);
+	ev.struct_size = sizeof ev;
+	ev.kind = kind;
+	ev.state = state;
+	ev.service = &example__greeter__svc_descriptor;
+	ev.status = status;
+	ev.duration_ns = ns;
+	ev.attempt = attempt;
+	test_assert(o->interest & PROTOBUF_C_GRPC_EVENT_BIT(kind));
+	o->event(o, &ev);
+}
+
+/* a call that took two attempts: the exporter's attempt histograms have both, by their
+ * statuses, and the call's has the one, with how it ended and how long it all took */
+static void
+check_client_attempts_and_calls(void)
+{
+	ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+	ProtobufCGrpcMetricVisitor vis = { NULL, rec_begin, rec_counter, rec_histogram };
+	ProtobufCGrpcPrometheus *prom;
+	ProtobufCGrpcObserver *o;
+	void *first = NULL, *second = NULL;
+	const Row *r;
+
+	po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;
+	prom = protobuf_c_grpc_prometheus_new(&po);
+	test_assert(prom != NULL);
+	o = protobuf_c_grpc_prometheus_observer_new_client(prom);
+	test_assert(o != NULL && o->attached(o, 0, "dns:///x:1") == 0);
+	test_assert(o->service_added(o, &example__greeter__svc_descriptor) == 0);
+	fire_client(o, PROTOBUF_C_GRPC_EVENT_CALL_STARTED, &first, 0, 0, 1);
+	fire_client(o, PROTOBUF_C_GRPC_EVENT_CALL_ENDED, &first, PROTOBUF_C_ERROR_UNAVAILABLE, 1000000, 1);
+	fire_client(o, PROTOBUF_C_GRPC_EVENT_CALL_STARTED, &second, 0, 0, 2);
+	fire_client(o, PROTOBUF_C_GRPC_EVENT_CALL_ENDED, &second, PROTOBUF_C_ERROR_OK, 2000000, 2);
+	fire_client(o, PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, NULL, PROTOBUF_C_ERROR_OK, 10000000, 2);
+	n_rows = 0;
+	test_assert(protobuf_c_grpc_prometheus_visit_otel(prom, &vis) == 0);
+
+	r = row("grpc.client.attempt.duration", "UNAVAILABLE");
+	test_assert(r != NULL && r->count == 1 && r->sum > 0.0009 && r->sum < 0.0011);
+	r = row("grpc.client.attempt.duration", "OK");
+	test_assert(r != NULL && r->count == 1 && r->sum > 0.0019 && r->sum < 0.0021);
+	r = row("grpc.client.call.duration", "OK");
+	test_assert(r != NULL && r->count == 1 && r->sum > 0.0099 && r->sum < 0.0101);
+	/* the call did not end as the first attempt did */
+	test_assert(row("grpc.client.call.duration", "UNAVAILABLE") == NULL);
+	protobuf_c_grpc_stats_observer_free(o);
+	protobuf_c_grpc_prometheus_free(prom);
+	puts("prometheus-labels: attempts and calls of a client ok");
+}
+
 int
 main(void)
 {
@@ -169,6 +281,7 @@ main(void)
 	free(text);
 	protobuf_c_grpc_stats_observer_free(o);
 	protobuf_c_grpc_prometheus_free(prom);
+	check_client_attempts_and_calls();
 	puts("prometheus-labels: ok");
 	return 0;
 }

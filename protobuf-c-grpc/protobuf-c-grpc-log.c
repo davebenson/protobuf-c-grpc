@@ -236,7 +236,11 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, size_t
 		field_str(&f, "path", ev->path);
 	if (ev->headers != NULL && ev->n_headers > 0)
 		field_headers(&f, ev->n_headers, ev->headers);
-	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED ||
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED)
+		field_u64(&f, "attempts", (uint64_t) ev->attempt);
+	else if (ev->attempt > 1)		/* the first is the usual one: said when it is not */
+		field_u64(&f, "attempt", (uint64_t) ev->attempt);
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED || ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_REJECTED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED)

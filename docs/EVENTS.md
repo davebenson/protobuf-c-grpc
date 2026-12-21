@@ -42,8 +42,8 @@ WARN up, a JSON one with everything to a file or a collector.
 | `keepalive` | a PING was sent (`"ping"`), or went unanswered (`"timeout"`) | `message` | DEBUG, ERROR |
 | `drain` | a server connection winds down: `"idle"` or `"age"` | `message` | INFO |
 | `protocol_error` | an HTTP/2 error ends the connection (a flood, a bad frame) | `message` | ERROR |
-| `call_started` | a server found the method; a client invoked it | `service`, `method_index`, `stream_id` | DEBUG |
-| `call_ended` | the call has its status | `status`, `message`, `duration_ns`, `n_messages_in`/`out`, `bytes_in`/`out` (of the messages, as they travelled) | by status: INFO for OK, CANCELLED, INVALID_ARGUMENT, NOT_FOUND, ALREADY_EXISTS, UNAUTHENTICATED; ERROR for UNKNOWN, UNIMPLEMENTED, INTERNAL, DATA_LOSS; else WARN (as go-grpc-middleware) |
+| `call_started` | a server found the method; a client made an attempt (the first, when the program invoked it; see `attempt`) | `service`, `method_index`, `stream_id`, and for a client `attempt` (from 1) | DEBUG |
+| `call_ended` | the call (on a client: the attempt) has its status | `status`, `message`, `duration_ns`, `n_messages_in`/`out`, `bytes_in`/`out` (of the messages, as they travelled) | by status: INFO for OK, CANCELLED, INVALID_ARGUMENT, NOT_FOUND, ALREADY_EXISTS, UNAUTHENTICATED; ERROR for UNKNOWN, UNIMPLEMENTED, INTERNAL, DATA_LOSS; else WARN (as go-grpc-middleware) |
 | `call_rejected` | a server turned a request away before it was a call of a method: a bad path or content type, an unknown service or method, an unknown encoding | `path`, `status`, `message` | WARN |
 | `stream_reset` | RST_STREAM sent or received | `remote`, `http2_error`, `message`, `stream_id` | DEBUG for the peer's CANCEL, else WARN |
 | `message_received`, `message_sent` | each message | `message_bytes` (as protobuf), `wire_bytes` | DEBUG |
@@ -51,6 +51,7 @@ WARN up, a JSON one with everything to a file or a collector.
 | `validation_failed` | a validator refused a message (protobuf-c-grpc-validator.h): a request that a server received or a client was to send, or a response that a server was to send or a client received. The call ends with the validator's status. | `status`, `message` (the validator's words), `response` (else it was a request) | WARN for a request (the caller's doing), ERROR for a response (a bug) |
 | `subchannel_state` | a client's connection to one address (a subchannel; a plain client has one, a load-balancing client one for each address) changed state: `idle`, `connecting`, `ready`, `backoff`, or `gone` (the address left the list, or the client was freed); a new one comes from `gone` | `address`, `subchannel_state`, `subchannel_old_state`, `conn_id` (of the attempt, as on its `conn_opened` and `conn_closed`), `message` (for `backoff`, why) | WARN for `backoff`, INFO for `ready`, else DEBUG |
 | `lb_addresses` | a load-balancing client (protobuf-c-grpc-lb.h) has a new list of addresses | `n_addresses`, `n_added`, `n_removed` | INFO |
+| `call_finished` | a client's call is over: the program has been told how it ended, after however many attempts. It is not told to a `get_optional_tracer` observer, and has no per-call `state` | `status`, `message`, `duration_ns` (from the first attempt: retry waits included), `attempt` (how many were made), `service`, `method_index`, `call_id` | by the status, as `call_ended` |
 | `lb_resolve_failed` | its resolver could not find the addresses (those it had stay in use) | `status`, `message` | WARN |
 | `call_headers` | the response's headers (`"initial"`) or trailers (`"trailers"`) came, or are being sent; only for a traced call, or if an observer asks | `headers`, `message` | DEBUG |
 

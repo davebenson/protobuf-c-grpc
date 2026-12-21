@@ -60,6 +60,9 @@ typedef struct {
 typedef struct OtelStatus {
 	Counter *lat, *sent, *rcvd;	/* n + 1 each, the last is +Inf */
 	Counter lat_count, lat_sum_ns, sent_count, sent_sum, rcvd_count, rcvd_sum;
+	/* a client's calls (not its attempts): their durations */
+	Counter *call_lat;		/* n + 1, the last is +Inf */
+	Counter call_lat_count, call_lat_sum_ns;
 } OtelStatus;
 
 typedef struct OtelMethod {
@@ -234,7 +237,7 @@ otel_status(ProtobufCGrpcPrometheus *p, OtelMethod *om, unsigned code)
 	OtelStatus *s = atomic_load_explicit(&om->status[code], memory_order_acquire);
 
 	if (s == NULL) {
-		size_t n = p->n_otel_lat + 1 + 2 * (p->n_otel_size + 1);
+		size_t n = 2 * (p->n_otel_lat + 1) + 2 * (p->n_otel_size + 1);
 
 		pthread_mutex_lock(&p->mu);
 		s = atomic_load_explicit(&om->status[code], memory_order_acquire);
@@ -248,6 +251,7 @@ otel_status(ProtobufCGrpcPrometheus *p, OtelMethod *om, unsigned code)
 				} else {
 					s->sent = s->lat + p->n_otel_lat + 1;
 					s->rcvd = s->sent + p->n_otel_size + 1;
+					s->call_lat = s->rcvd + p->n_otel_size + 1;
 					atomic_store_explicit(&om->status[code], s,
 							      memory_order_release);
 				}
@@ -617,6 +621,24 @@ bucket_of(size_t n, const double *bounds, double v)
 	return i;
 }
 
+/* a client's call is over, after however many attempts: how long it took */
+static void
+otel_observe_call(ProtobufCGrpcPrometheus *p, OtelMethod *om, ProtobufCErrorCode status,
+		  uint64_t ns)
+{
+	unsigned code = (unsigned) status < N_CODES ? (unsigned) status
+						     : PROTOBUF_C_ERROR_UNKNOWN;
+	OtelStatus *s = otel_status(p, om, code);
+
+	if (s == NULL)
+		return;
+	atomic_fetch_add_explicit(&s->call_lat[bucket_of(p->n_otel_lat, p->otel_lat,
+							 (double) ns / 1e9)], 1,
+				  memory_order_relaxed);
+	atomic_fetch_add_explicit(&s->call_lat_count, 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&s->call_lat_sum_ns, ns, memory_order_relaxed);
+}
+
 /* the call is over (and `method_end` has been told): what the totals say */
 static void
 otel_observe(ProtobufCGrpcPrometheus *p, CallState *cs, ProtobufCErrorCode status,
@@ -710,6 +732,14 @@ pu_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 		m = cookie_method(c, cookie);
 		if (m != NULL)
 			pu_end(c, ev, cookie, m);
+		break;
+	case PROTOBUF_C_GRPC_EVENT_CALL_FINISHED:
+		if (STYLE_OTEL) {
+			OtelMethod *om = otel_method_of(c, ev->service, ev->method_index);
+
+			if (om != NULL)
+				otel_observe_call(p, om, ev->status, ev->duration_ns);
+		}
 		break;
 	case PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED:
 		m = cookie_method(c, cookie);
@@ -842,7 +872,7 @@ observer_new(ProtobufCGrpcPrometheus *p, bool server,
 	b->c.prom = p;
 	b->c.role = &p->role[server ? ROLE_SERVER : ROLE_CLIENT];
 	b->c.inner = inner;
-	b->base.interest = inner->interest;
+	b->base.interest = inner->interest | PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED);
 	b->base.wants_duration = 1;
 	b->base.event = pu_event;
 	b->base.service_added = pu_service_added;
@@ -1163,9 +1193,11 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 					if (f == O_DURATION || f == O_CALL_DURATION) {
 						bounds = p->otel_lat;
 						nb = p->n_otel_lat;
-						buckets = s->lat;
-						count = load(&s->lat_count);
-						sum = (double) load(&s->lat_sum_ns) / 1e9;
+						buckets = f == O_CALL_DURATION ? s->call_lat : s->lat;
+						count = load(f == O_CALL_DURATION ? &s->call_lat_count
+										  : &s->lat_count);
+						sum = (double) load(f == O_CALL_DURATION ? &s->call_lat_sum_ns
+											 : &s->lat_sum_ns) / 1e9;
 					} else {
 						bounds = p->otel_size;
 						nb = p->n_otel_size;
@@ -1173,6 +1205,8 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 						count = load(f == O_SENT ? &s->sent_count : &s->rcvd_count);
 						sum = (double) load(f == O_SENT ? &s->sent_sum : &s->rcvd_sum);
 					}
+					if (f == O_CALL_DURATION && count == 0)
+						continue;	/* only attempts ended with this status */
 					for (kk = 0; kk <= nb; kk++)
 						counts[kk] = load(&buckets[kk]);
 					v->histogram(v->data, n_labels + 1, labels, nb, bounds, counts,

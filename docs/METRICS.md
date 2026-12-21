@@ -182,8 +182,11 @@ Prometheus exporter writes them), set the `styles` option:
 there is no `other`), `grpc_status` the name of the code (`OK`,
 `DEADLINE_EXCEEDED`), and `grpc_target` the target as gRPC canonicalizes it:
 `dns:///host:port` (an IPv6 literal in brackets), or `unix:path`. A client has
-no retries, so its attempt is its call, and the two duration histograms are the
-same numbers. The buckets are those of the proposal, 0 to 100 seconds and 0 to
+no retries without a retry policy, so its attempt is its call. With one, the attempts are
+counted as calls are (the statistics above, and `grpc_client_attempt_*`), and a call, which may
+have several, has a duration of its own, `grpc_client_call_duration_seconds`: from the first
+attempt to the end, retry waits included, by the status that the program was told. A call with
+one attempt has the same number in both histograms. The buckets are those of the proposal, 0 to 100 seconds and 0 to
 4 GiB; `otel_buckets` and `otel_size_buckets` change them. These histograms are
 by status, so a method has one set of 42 and two of 15 buckets for each status
 that has happened. Setting both styles writes both families, which is how to

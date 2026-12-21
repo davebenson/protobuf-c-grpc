@@ -4,7 +4,9 @@ Status: proposed, and stage 1 begun: the policy object
 (`protobuf-c-grpc-retry.h`), the policies in the options of `add_service()`,
 transparent retry of a refused stream, and retry after a listed status, with the
 wait between attempts (both for a call that has one request), exist, with throttling (off by default).
-Hedging and the events of attempts do not yet. It follows gRPC's retry design,
+Hedging does not yet. The events `call_started` and `call_ended`, and the
+attempt metrics, are those of attempts (with an `attempt` number), and
+`call_finished` and `grpc.client.call.duration` those of the call. It follows gRPC's retry design,
 [gRFC A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md),
 where it can.
 

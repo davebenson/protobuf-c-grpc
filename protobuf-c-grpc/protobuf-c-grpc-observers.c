@@ -17,7 +17,8 @@ protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind)
 		"conn_opened", "conn_closed", "connect_failed", "goaway", "keepalive",
 		"drain", "protocol_error", "call_started", "call_ended", "call_rejected",
 		"stream_reset", "message_received", "message_sent", "message_error",
-		"call_headers", "validation_failed", "subchannel_state", "lb_addresses", "lb_resolve_failed"
+		"call_headers", "validation_failed", "subchannel_state", "lb_addresses", "lb_resolve_failed",
+		"call_finished"
 	};
 
 	return (unsigned) kind < PROTOBUF_C_GRPC_EVENT_N_KINDS ? names[kind] : "?";
@@ -92,7 +93,8 @@ set_add(ProtobufCGrpcObservers *set, ProtobufCGrpcObserver *o)
 	set->obs[k] = o;
 	if (set->stats == NULL && o->get_stats != NULL)
 		set->stats = o;
-	if (o->wants_duration && (interest & PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED)))
+	if (o->wants_duration && (interest & (PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) |
+					      PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED))))
 		set->wants_duration = 1;
 	for (kind = 0; kind < PROTOBUF_C_GRPC_EVENT_N_KINDS; kind++)
 		if (interest & PROTOBUF_C_GRPC_EVENT_BIT(kind)) {

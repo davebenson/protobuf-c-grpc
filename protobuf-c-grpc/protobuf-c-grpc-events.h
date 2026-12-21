@@ -72,11 +72,12 @@ typedef enum ProtobufCGrpcEventKind {
 	 *  a bad frame): `message` is nghttp2's text. */
 	PROTOBUF_C_GRPC_EVENT_PROTOCOL_ERROR,
 	/** A call begins: on a server, when its method is known; on a client, when
-	 *  it is invoked. `service`, `method_index`, `stream_id` (-1 until the client
-	 *  has one). Every call that begins ends, with CALL_ENDED. `state`: this
-	 *  observer's pointer for the call (see ProtobufCGrpcEvent). */
+	 *  an attempt of it is made (its first, when it is invoked: see `attempt`).
+	 *  `service`, `method_index`, `stream_id` (-1 until the client has one). Every
+	 *  call that begins ends, with CALL_ENDED. `state`: this observer's pointer
+	 *  for the call (see ProtobufCGrpcEvent). */
 	PROTOBUF_C_GRPC_EVENT_CALL_STARTED,
-	/** A call is over: `status`, `message` (the status message), `duration_ns`
+	/** A call (on a client: an attempt) is over: `status`, `message` (the status message), `duration_ns`
 	 *  (if some observer asked for durations: `wants_duration`), and the totals
 	 *  of the call: `n_messages_in`/`_out` and `bytes_in`/`bytes_out` (the bytes of
 	 *  its messages as they travelled: compressed if they were, without the 5 of
@@ -125,6 +126,14 @@ typedef enum ProtobufCGrpcEventKind {
 	/** The resolver of a load-balancing client could not find the addresses (the ones that there were stay in use):
 	 *  `message`. WARN. */
 	PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED,
+	/** A client's call is over: the program has been told how it ended, after
+	 *  however many attempts (CALL_STARTED and CALL_ENDED are of the attempts, and
+	 *  with no retry policy there is one). `status`, `message`, `duration_ns` (from
+	 *  the start of the first attempt: the time the application waited, retry waits
+	 *  included), `call_id`, `service` and `method_index` are set, and `attempt` is
+	 *  the number of attempts that were made. There is no `state`, and a client's
+	 *  `get_optional_tracer` observer does not hear it. */
+	PROTOBUF_C_GRPC_EVENT_CALL_FINISHED,
 
 	PROTOBUF_C_GRPC_EVENT_N_KINDS
 } ProtobufCGrpcEventKind;
@@ -211,6 +220,10 @@ typedef struct ProtobufCGrpcEvent {
 	/** The events of a call: its ID, a client's as `begin_call` is told it, a
 	 *  server's as ProtobufCGrpcServerCall has it. 0 for other events. */
 	int64_t call_id;
+	/** A client's call events (CALL_STARTED, MESSAGE_*, CALL_HEADERS, STREAM_RESET, CALL_ENDED
+	 *  and VALIDATION_FAILED): which attempt of its call it is of, from 1 (a call without a retry
+	 *  policy has the one). CALL_FINISHED: how many there were. 0 for the others, and for a server's. */
+	int attempt;
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;

@@ -245,6 +245,7 @@ struct CallAttempt {
 	/* client side */
 	ClientCall *call;		/* what this is an attempt of; NULL on a server */
 	CallAttempt *next_attempt, *prev_attempt;	/* of that call's */
+	unsigned number;		/* client: which attempt of its call, from 1 */
 	bool aborted;			/* ended from outside, by the call or the connection */
 	int abort_code;			/* with this... */
 	const char *abort_message;	/* ...and this (a literal) */
@@ -297,6 +298,9 @@ struct ClientCall {
 					 * call is committed to an attempt */
 	size_t request_len;
 	unsigned transparent_retries;	/* how many attempts were made again for a refusal */
+	/* for the event of the call's end */
+	ProtobufCGrpcObservers *obs;	/* NULL: none is told */
+	uint64_t start_ns;		/* of the call, if an observer wants durations */
 	/* to make an attempt when no earlier one is left to copy from */
 	char *path;			/* of the method, as an attempt sends it */
 	const ProtobufCSvcMethodDescriptor *method;
@@ -728,6 +732,7 @@ call_event_init(CallAttempt *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind k
 	ev->service = c->desc;
 	ev->method_index = c->method_index;
 	ev->call_id = c->call_id;
+	ev->attempt = c->call != NULL ? (int) c->number : 0;
 }
 
 /* Does anybody want an event of this kind and level for the call: an observer
@@ -978,7 +983,7 @@ client_call_add_attempt(ClientCall *cc, CallAttempt *a)
 		cc->attempts->prev_attempt = a;
 	cc->attempts = a;
 	cc->n_attempts++;
-	cc->n_started++;
+	a->number = ++cc->n_started;
 	cc->refs++;
 }
 
@@ -3149,6 +3154,27 @@ status_from_http2_error(uint32_t error_code)
 
 /* `why` is what made the connection fail, if that is the reason: it becomes
  * details of the error that the call's consumers are given. */
+/* Tell the observers that the call is over (CALL_FINISHED): once, for the call
+ * and not for each attempt. */
+static void
+client_call_emit_finished(const ClientCall *cc, int status, const char *message)
+{
+	ProtobufCGrpcLogLevel level = protobuf_c_grpc__status_level((ProtobufCErrorCode) status);
+	ProtobufCGrpcEvent ev;
+
+	if (cc->obs == NULL || !OBS_WANTS_AT(cc->obs, PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, level))
+		return;
+	ev = (ProtobufCGrpcEvent) EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, level);
+	ev.call_id = cc->call_id;
+	ev.service = cc->service->base.descriptor;
+	ev.method_index = cc->method_index;
+	ev.status = (ProtobufCErrorCode) status;
+	ev.message = message;
+	ev.duration_ns = cc->start_ns != 0 ? now_ns() - cc->start_ns : 0;
+	ev.attempt = (int) cc->n_started;
+	protobuf_c_grpc__obs_emit(cc->obs, &ev, NULL);
+}
+
 /* What the call ends with, when an attempt ends with `status`: what the program
  * cancelled it with, if it did; and a call that is to have a response, and has
  * none, has failed. */
@@ -3178,6 +3204,7 @@ client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *messa
 	if (a != NULL ? !client_call_speaks(cc, a) : cc->finished)
 		return;			/* an attempt that lost ends unheard */
 	cc->finished = true;
+	client_call_emit_finished(cc, status, message);
 	if (cc->ids != NULL)		/* no longer to be cancelled */
 		protobuf_c_grpc__idmap_remove(cc->ids, cc->call_id);
 	if (cc->timer != NULL) {
@@ -4178,6 +4205,9 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c->call->status_data = t->status_data;
 	c->call->service = cs;
 	c->call->compression = t->compression;
+	c->call->obs = obs;
+	if (obs != NULL && obs->wants_duration)
+		c->call->start_ns = now_ns();
 	c->call->call_id = c->call_id;
 	c->call->method = m;
 	c->call->method_index = index;
