@@ -315,6 +315,7 @@ struct ClientCall {
 	uint64_t backoff_ms;		/* what the next wait is a share of; 0: not yet */
 	void *timer;			/* of the I/O system: the wait; NULL: none made */
 	bool waiting;			/* the timer is running, with a reference of the call's */
+	bool hedge_running;		/* the timer is running for the next hedged attempt, likewise */
 	int last_code;			/* how the last attempt ended, which is how the call */
 	char *last_message;		/* ends if no other is made */
 	int last_unprocessed;
@@ -1043,14 +1044,35 @@ client_call_time_left_ms(const ClientCall *cc, uint64_t now, uint64_t *ms)
 
 /* May this attempt speak for the call, to the program? If none has yet, it
  * is the one that does: the call is committed to it. */
+static void client_attempt_abort(CallAttempt *a, int code, const char *message);
+
+/* The call is committed to `a`: no other attempt will be made, and those that there
+ * are (hedged ones) are ended; what they come to is not heard of. */
+static void
+client_call_commit(ClientCall *cc, CallAttempt *a)
+{
+	CallAttempt *o;
+
+	cc->winner = a;
+	free(cc->request);
+	cc->request = NULL;
+	if (cc->hedge_running) {
+		ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+
+		io->timer_stop(io, cc->timer);
+		cc->hedge_running = false;
+		client_call_unref(cc);		/* the timer's: the attempts hold the call */
+	}
+	for (o = cc->attempts; o != NULL; o = o->next_attempt)
+		if (o != a)
+			client_attempt_abort(o, PROTOBUF_C_ERROR_CANCELLED, "another attempt won");
+}
+
 static bool
 client_call_speaks(ClientCall *cc, CallAttempt *a)
 {
-	if (cc->winner == NULL) {
-		cc->winner = a;
-		free(cc->request);		/* no attempt will be made again */
-		cc->request = NULL;
-	}
+	if (cc->winner == NULL)
+		client_call_commit(cc, a);
 	return cc->winner == a;
 }
 
@@ -3268,9 +3290,10 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 #endif
 	call_mark_done(c, status, message);
 	client_call_throttle_note(c->call, c, status);
-	if (status != PROTOBUF_C_ERROR_OK && client_call_retry(c->call, c, status, message)) {
-		/* another attempt was made: this one's end is not the call's, and
-		 * the program is told nothing of it */
+	if ((status != PROTOBUF_C_ERROR_OK && client_call_retry(c->call, c, status, message)) ||
+	    c->call->finished || (c->call->winner != NULL && c->call->winner != c)) {
+		/* another attempt was made, or is under way, or won: this one's end is
+		 * not the call's, and the program is told nothing of it */
 		protobuf_c_error_clear(&error);
 		return;
 	}
@@ -3756,6 +3779,13 @@ client_call_cancel(ClientCall *cc, int code, const char *message)
 	cc->cancel_code = code;
 	cc->cancel_message = message;
 	cc->deadline_ns = 1;
+	if (cc->hedge_running) {
+		ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+
+		io->timer_stop(io, cc->timer);
+		cc->hedge_running = false;
+		client_call_unref(cc);	/* the timer's: the attempts hold the call */
+	}
 	for (a = cc->attempts; a != NULL; a = a->next_attempt)
 		if (!a->done && a->conn != NULL) {
 			a->deadline_ns = 1;
@@ -3940,7 +3970,7 @@ client_call_throttle_note(ClientCall *cc, const CallAttempt *a, int status)
 {
 	const ProtobufCGrpcRetryPolicyOptions *o;
 
-	if (cc->policy == NULL || cc->service->client == NULL || cc->cancelled ||
+	if (cc->policy == NULL || cc->service->client == NULL || cc->cancelled || a->aborted ||
 	    a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED)
 		return;
 	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
@@ -3949,6 +3979,18 @@ client_call_throttle_note(ClientCall *cc, const CallAttempt *a, int status)
 	else if (status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
 		 (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0)
 		protobuf_c_grpc__client_throttle_failure(cc->service->client);
+}
+
+/* How many attempts of the call have not ended. */
+static unsigned
+client_call_live_attempts(const ClientCall *cc)
+{
+	const CallAttempt *a;
+	unsigned n = 0;
+
+	for (a = cc->attempts; a != NULL; a = a->next_attempt)
+		n += !a->done;
+	return n;
 }
 
 /* Would the policy have the call try again after a wait, if an attempt ended
@@ -3963,14 +4005,95 @@ client_call_retries_after(const ClientCall *cc, int status, bool counted)
 	    cc->winner != NULL || cc->service->client == NULL)
 		return false;
 	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
-	if (o->transparent_only || o->allow_hedging || cc->attempts_made >= o->max_attempts)
+	if (o->transparent_only)
 		return false;
 	if (!(status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
 	      (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0))
 		return false;
+	if (o->allow_hedging) {
+		/* the call goes on with the attempts that are under way, or one more */
+		unsigned live = client_call_live_attempts(cc) - (counted ? 0 : 1);
+
+		if (live > 0)
+			return true;
+	} else if (cc->attempts_made >= o->max_attempts) {
+		return false;
+	}
+	if (o->allow_hedging && cc->attempts_made >= o->max_attempts)
+		return false;
 	return counted ? protobuf_c_grpc__client_throttle_allows(cc->service->client)
 		       : protobuf_c_grpc__client_throttle_would_allow_after_failure(
 				cc->service->client);
+}
+
+static void client_call_wait_over(void *data);
+
+/* Hedging: (re)start the delay to the next attempt, if the policy has one more. */
+static void
+client_call_hedge_schedule(ClientCall *cc)
+{
+	const ProtobufCGrpcRetryPolicyOptions *o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
+	ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+
+	if (cc->finished || cc->winner != NULL || cc->cancelled || cc->attempts_made >= o->max_attempts)
+		return;
+	if (cc->timer == NULL)
+		cc->timer = io->timer_new(io, client_call_wait_over, cc);
+	if (cc->timer == NULL)
+		return;
+	if (!cc->hedge_running) {
+		cc->hedge_running = true;
+		cc->refs++;		/* the timer's, until it runs or the call is committed */
+	}
+	io->timer_start(io, cc->timer, o->hedging_delay_ms);
+}
+
+/* Make one more attempt of a hedged call now. False if there is none to make:
+ * the policy has no more, or the throttle holds them back, or there is nowhere
+ * to make it. */
+static bool
+client_call_hedge_now(ClientCall *cc)
+{
+	const ProtobufCGrpcRetryPolicyOptions *o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
+
+	if (cc->finished || cc->winner != NULL || cc->cancelled ||
+	    cc->attempts_made >= o->max_attempts ||
+	    !protobuf_c_grpc__client_throttle_allows(cc->service->client))
+		return false;
+	if (!client_call_start_attempt(cc))
+		return false;
+	cc->attempts_made++;
+	return true;
+}
+
+/* The first attempt of a call that may hedge has been made: the others follow,
+ * all at once if the delay is 0, else one after another. */
+static void
+client_call_hedge_begin(ClientCall *cc)
+{
+	const ProtobufCGrpcRetryPolicyOptions *o;
+
+	if (cc->policy == NULL || cc->request == NULL || cc->service->client == NULL)
+		return;
+	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
+	if (!o->allow_hedging || o->max_attempts < 2)
+		return;
+	if (o->hedging_delay_ms == 0) {
+		while (client_call_hedge_now(cc))
+			;
+	} else {
+		client_call_hedge_schedule(cc);
+	}
+}
+
+/* The delay has passed with no attempt committed to: make the next. */
+static void
+client_call_hedge_fire(ClientCall *cc)
+{
+	cc->hedge_running = false;
+	if (client_call_hedge_now(cc))
+		client_call_hedge_schedule(cc);
+	client_call_unref(cc);		/* the timer's */
 }
 
 /* End a call that has no attempt, because it was waiting to make one. */
@@ -4000,6 +4123,10 @@ client_call_wait_over(void *data)
 {
 	ClientCall *cc = data;
 
+	if (cc->hedge_running) {
+		client_call_hedge_fire(cc);
+		return;
+	}
 	cc->waiting = false;
 	if (cc->cancelled)
 		client_call_end(cc, cc->cancel_code, cc->cancel_message,
@@ -4051,15 +4178,31 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
 	    cc->winner != NULL)
 		return false;
+	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
 	if (a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED) {
-		if (cc->transparent_retries >= 1)
+		if (cc->transparent_retries < 1) {
+			cc->transparent_retries++;
+			if (client_call_start_attempt(cc))
+				return true;
+		}
+		/* a hedged call has its other attempts to go on with */
+		return o->allow_hedging && client_call_live_attempts(cc) > 0;
+	}
+	if (o->allow_hedging) {
+		/* a status that the policy lists is not the call's end: the next attempt is
+		 * made at once, and the delay to the one after it starts again; or, if
+		 * there is no next, the call goes on with those that are under way */
+		if (!(status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
+		      (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0))
 			return false;
-		cc->transparent_retries++;
-		return client_call_start_attempt(cc);
+		if (client_call_hedge_now(cc)) {
+			client_call_hedge_schedule(cc);
+			return true;
+		}
+		return client_call_live_attempts(cc) > 0;
 	}
 	if (!client_call_retries_after(cc, status, true))
 		return false;
-	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
 	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
 		return false;
 	/* the wait is a random share of the backoff, which then grows */
@@ -4341,7 +4484,15 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING))
 		c->out_finished = true;
 
-	client_attempt_send(c, cs, timeout_ms);
+	{
+		ClientCall *cc = c->call;
+
+		cc->refs++;		/* sending may end the attempt, and the call with it */
+		client_attempt_send(c, cs, timeout_ms);
+		if (!cc->finished)
+			client_call_hedge_begin(cc);
+		client_call_unref(cc);
+	}
 }
 
 static void client_invoke(ProtobufCAsyncSvc *service,
@@ -5490,7 +5641,9 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 			 * did, the request may have been (and is not claimed unprocessed) */
 			if (!conn->opened)
 				c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT;
-			if (conn->failure.has_tls || conn->failure.has_io)
+			if (c->aborted)		/* it was told how to end: the connection does not change that */
+				client_complete(c, c->abort_code, c->abort_message);
+			else if (conn->failure.has_tls || conn->failure.has_io)
 				client_complete_fail(c, PROTOBUF_C_ERROR_UNAVAILABLE,
 						     conn->failure.text, &conn->failure);
 			else

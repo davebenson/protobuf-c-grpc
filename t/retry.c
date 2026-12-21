@@ -73,6 +73,44 @@ find_seen(ProtobufCGrpcEventKind kind, int attempt)
 
 static int fail_first, n_requests;
 static ProtobufCErrorCode fail_code;
+
+/* A script, if there is one: what each request gets, in turn: after `delay_ms`, an answer
+ * or the failure `fail` (OK: an answer). */
+typedef struct {
+	unsigned delay_ms;
+	ProtobufCErrorCode fail;
+} Step;
+
+static const Step *script;
+static int script_n;
+static ProtobufCGrpcIoSystem *delay_io;
+
+typedef struct {
+	Example__HelloReply__AsyncSvcClosure cl;
+	void *d;
+	ProtobufCErrorCode fail;
+	char text[128];
+	void *timer;
+} Pending;
+
+static Pending pending[16];
+static int n_pending;
+
+static void
+answer(void *arg)
+{
+	Pending *p = arg;
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+
+	if (p->fail != PROTOBUF_C_ERROR_OK) {
+		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(p->fail, "scripted");
+
+		p->cl(NULL, &e, p->d);
+		return;
+	}
+	reply.message = p->text;
+	p->cl(&reply, NULL, p->d);
+}
 static int previous[16];	/* what each request said of the attempts before it, or -1 */
 
 static void
@@ -92,6 +130,23 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 			seen = atoi(h[i].value);
 	if (n_requests < 16)
 		previous[n_requests] = seen;
+	if (script != NULL) {
+		Step step = n_requests < script_n ? script[n_requests] : (Step) { 0, PROTOBUF_C_ERROR_OK };
+		Pending *p = &pending[n_pending < 16 ? n_pending++ : 15];
+
+		n_requests++;
+		p->cl = cl;
+		p->d = d;
+		p->fail = step.fail;
+		snprintf(p->text, sizeof p->text, "Hello, %s!", req->name);
+		if (step.delay_ms == 0) {
+			answer(p);
+		} else {
+			p->timer = delay_io->timer_new(delay_io, answer, p);
+			delay_io->timer_start(delay_io, p->timer, step.delay_ms);
+		}
+		return;
+	}
 	if (++n_requests <= fail_first) {
 		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(fail_code, "try again");
 
@@ -131,6 +186,10 @@ typedef struct {
 	uint64_t deadline_ms;		/* 0: none */
 	enum { NOTHING, CANCEL, FREE_CLIENT } action;
 	unsigned action_at_ms;
+	bool hedge;			/* hedge, with this delay, instead of retrying */
+	uint64_t hedge_delay_ms;
+	const Step *script;		/* what each request gets */
+	int script_n;
 } Case;
 
 typedef struct {
@@ -210,9 +269,14 @@ run_case(const Case *c, Result *r)
 	fail_first = c->fail_first;
 	fail_code = c->fail_code;
 	n_requests = 0;
+	n_pending = 0;
+	script = c->script;
+	script_n = c->script_n;
 	result = r;
 	loop = test_loop_new();
 	so.io = test_loop_new_io(loop);
+	delay_io = test_loop_new_io(loop);
+	delay_io->ref(delay_io);
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
@@ -235,6 +299,8 @@ run_case(const Case *c, Result *r)
 	}
 	client = protobuf_c_grpc_client_new(&co);
 	po.max_attempts = c->max_attempts;
+	po.allow_hedging = c->hedge;
+	po.hedging_delay_ms = c->hedge_delay_ms;
 	po.retryable_codes = c->codes;
 	po.initial_backoff_ms = c->initial_ms;
 	po.max_backoff_ms = c->max_ms;
@@ -270,6 +336,15 @@ run_case(const Case *c, Result *r)
 		tio->timer_free(tio, timer);
 		tio->destroy(tio);
 	}
+	/* the answers that were still to come are not wanted */
+	for (i = 0; i < n_pending; i++)
+		if (pending[i].timer != NULL) {
+			delay_io->timer_free(delay_io, pending[i].timer);
+			pending[i].timer = NULL;
+		}
+	delay_io->destroy(delay_io);
+	delay_io = NULL;
+	script = NULL;
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);
 	result = NULL;
@@ -359,6 +434,80 @@ test_waiting(void)
 	run_case(&c, &r);
 	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1500);
 	puts("retry: freeing the client during the wait ok");
+}
+
+static void
+test_hedging(void)
+{
+	/* hedge after 60 ms, up to 3 attempts; UNAVAILABLE is not fatal */
+	Case c = { 0, PROTOBUF_C_ERROR_UNAVAILABLE, 3, UNAVAILABLE, 0, 0, 0, NOTHING, 0, true, 60, NULL, 0 };
+	Result r;
+	const Step slow_then_quick[] = { { 600, PROTOBUF_C_ERROR_OK }, { 0, PROTOBUF_C_ERROR_OK } };
+	const Step fails_then_ok[] = { { 0, PROTOBUF_C_ERROR_UNAVAILABLE }, { 0, PROTOBUF_C_ERROR_OK } };
+	const Step fatal[] = { { 0, PROTOBUF_C_ERROR_NOT_FOUND } };
+	const Step both_fail[] = { { 0, PROTOBUF_C_ERROR_UNAVAILABLE }, { 0, PROTOBUF_C_ERROR_UNAVAILABLE } };
+	const Step three[] = { { 400, PROTOBUF_C_ERROR_OK }, { 400, PROTOBUF_C_ERROR_OK }, { 0, PROTOBUF_C_ERROR_OK } };
+	const Step stuck[] = { { 3000, PROTOBUF_C_ERROR_OK }, { 3000, PROTOBUF_C_ERROR_OK }, { 3000, PROTOBUF_C_ERROR_OK } };
+
+	/* the first is slow: after the delay a second is made, and answers first */
+	c.script = slow_then_quick;
+	c.script_n = 2;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && strcmp(r.reply, "Hello, x!") == 0);
+	test_assert(n_requests == 2 && r.elapsed_ms < 400);
+	test_assert(previous[0] == -1 && previous[1] == 1);
+	/* the program hears of one call; the observers of two attempts, the first ended by
+	 * the second's win, and of the call once */
+	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) == 2);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 2) != NULL &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 2)->status == PROTOBUF_C_ERROR_OK);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 1) != NULL &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 1)->status == PROTOBUF_C_ERROR_CANCELLED);
+	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1 &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2) != NULL);
+	puts("hedging: a second attempt that answers first wins ok");
+
+	/* a status that the policy lists makes the next attempt at once, not after the delay */
+	c.script = fails_then_ok;
+	c.hedge_delay_ms = 5000;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && n_requests == 2 && r.elapsed_ms < 2000);
+	puts("hedging: a failure that is not fatal starts the next at once ok");
+
+	/* any other status is the call's, and no more attempts are made */
+	c.script = fatal;
+	c.script_n = 1;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_NOT_FOUND && n_requests == 1 && r.elapsed_ms < 2000);
+	puts("hedging: a fatal failure ends the call ok");
+
+	/* every attempt fails with a status that is not fatal: the call ends with the last, after all of them */
+	c.script = both_fail;
+	c.script_n = 2;
+	c.max_attempts = 2;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 2);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2) != NULL);
+	puts("hedging: every attempt failing ends the call ok");
+
+	/* a delay of 0 makes them all at once */
+	c.script = three;
+	c.script_n = 3;
+	c.max_attempts = 3;
+	c.hedge_delay_ms = 0;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && n_requests == 3 && r.elapsed_ms < 300);
+	puts("hedging: all at once ok");
+
+	/* a cancel ends them all */
+	c.script = stuck;
+	c.hedge_delay_ms = 30;
+	c.action = CANCEL;
+	c.action_at_ms = 120;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_CANCELLED && r.elapsed_ms < 1500);
+	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1);
+	puts("hedging: a cancel ends all the attempts ok");
 }
 
 /* a call on a client that already exists, with the server failing `fails` times */
@@ -460,5 +609,6 @@ main(void)
 	test_retries();
 	test_waiting();
 	test_throttling();
+	test_hedging();
 	return 0;
 }
