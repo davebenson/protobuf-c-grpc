@@ -173,6 +173,20 @@ typedef struct ProtobufCGrpcClientOptions {
 	 * validator's status. NULL: nothing is checked. It stays yours and must outlive the client.
 	 */
 	ProtobufCGrpcValidatorFactory *validator_factory;
+	/**
+	 * Retry throttling (docs/RETRY.md; gRPC's `retryThrottling`): a budget, so
+	 * that retries do not multiply the load on a server that is failing. A
+	 * `retry_max_tokens` above 0 turns it on: the client starts with that many
+	 * tokens; an attempt of a call that has a retry policy takes one when it
+	 * ends with a status that the policy lists (down to 0), and gives back
+	 * `retry_token_ratio` when it ends OK (up to `retry_max_tokens`); while the
+	 * tokens are half of `retry_max_tokens`, or fewer, no attempt is made after
+	 * a wait. A refused stream, tried again at once, is neither counted nor
+	 * held back. 0, the default: no throttling.
+	 */
+	unsigned retry_max_tokens;
+	/** Positive, when `retry_max_tokens` is above 0. */
+	double retry_token_ratio;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \

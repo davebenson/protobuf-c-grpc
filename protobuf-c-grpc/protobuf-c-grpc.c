@@ -3216,6 +3216,7 @@ client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *messa
 }
 
 static bool client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *message);
+static void client_call_throttle_note(ClientCall *cc, const CallAttempt *a, int status);
 
 static void
 client_complete_fail(CallAttempt *c, int status, const char *message,
@@ -3239,6 +3240,7 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 	}
 #endif
 	call_mark_done(c, status, message);
+	client_call_throttle_note(c->call, c, status);
 	if (status != PROTOBUF_C_ERROR_OK && client_call_retry(c->call, c, status, message)) {
 		/* another attempt was made: this one's end is not the call's, and
 		 * the program is told nothing of it */
@@ -3904,10 +3906,29 @@ client_call_start_attempt(ClientCall *cc)
 	return true;
 }
 
+/* An attempt of the call ended with `status`: it counts for the client's retry
+ * throttling, if it is on, by whether the policy lists the status. */
+static void
+client_call_throttle_note(ClientCall *cc, const CallAttempt *a, int status)
+{
+	const ProtobufCGrpcRetryPolicyOptions *o;
+
+	if (cc->policy == NULL || cc->service->client == NULL || cc->cancelled ||
+	    a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED)
+		return;
+	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
+	if (status == PROTOBUF_C_ERROR_OK)
+		protobuf_c_grpc__client_throttle_success(cc->service->client);
+	else if (status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
+		 (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0)
+		protobuf_c_grpc__client_throttle_failure(cc->service->client);
+}
+
 /* Would the policy have the call try again after a wait, if an attempt ended
- * with `status`? */
+ * with `status`? `counted`: the attempt has been counted by the throttle
+ * already (else it is told what it will be, once it is). */
 static bool
-client_call_retries_after(const ClientCall *cc, int status)
+client_call_retries_after(const ClientCall *cc, int status, bool counted)
 {
 	const ProtobufCGrpcRetryPolicyOptions *o;
 
@@ -3917,8 +3938,12 @@ client_call_retries_after(const ClientCall *cc, int status)
 	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
 	if (o->transparent_only || o->allow_hedging || cc->attempts_made >= o->max_attempts)
 		return false;
-	return status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
-	       (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0;
+	if (!(status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
+	      (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0))
+		return false;
+	return counted ? protobuf_c_grpc__client_throttle_allows(cc->service->client)
+		       : protobuf_c_grpc__client_throttle_would_allow_after_failure(
+				cc->service->client);
 }
 
 /* End a call that has no attempt, because it was waiting to make one. */
@@ -4005,7 +4030,7 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 		cc->transparent_retries++;
 		return client_call_start_attempt(cc);
 	}
-	if (!client_call_retries_after(cc, status))
+	if (!client_call_retries_after(cc, status, true))
 		return false;
 	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
 	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
@@ -4869,7 +4894,7 @@ end_headers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 	if (fin) {
 		/* the headers and the trailers in one: a status that the call is to
 		 * try again after is not a response, and the program hears nothing of it */
-		if (c->grpc_status >= 0 && client_call_retries_after(c->call, c->grpc_status))
+		if (c->grpc_status >= 0 && client_call_retries_after(c->call, c->grpc_status, false))
 			rcv_clear(c);
 		else
 			client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILERS_ONLY);

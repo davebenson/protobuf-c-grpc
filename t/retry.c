@@ -271,6 +271,97 @@ test_waiting(void)
 	puts("retry: freeing the client during the wait ok");
 }
 
+/* a call on a client that already exists, with the server failing `fails` times */
+static void
+call_again(ProtobufCGrpcClientCaller *caller, Result *r, int fails)
+{
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+
+	memset(r, 0, sizeof *r);
+	fail_first = fails;
+	fail_code = PROTOBUF_C_ERROR_UNAVAILABLE;
+	n_requests = 0;
+	result = r;
+	caller->data = r;
+	req.name = "x";
+	clock_gettime(CLOCK_MONOTONIC, &began);
+	example__greeter__async_svc__say_hello(&caller->service, &req, on_reply, NULL);
+	test_loop_run(loop);
+	test_assert(r->calls == 1);
+	result = NULL;
+}
+
+static void
+test_throttling(void)
+{
+	Example__Greeter__AsyncSvc greeter =
+		(Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	ProtobufCAsyncSvc *services[] = { &greeter.base };
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcClientServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
+	ProtobufCGrpcRetryPolicy *policy;
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClientCaller caller;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	unsigned port = test_free_port();
+	Result r;
+	int i;
+
+	loop = test_loop_new();
+	so.io = test_loop_new_io(loop);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
+	co.host = "127.0.0.1";
+	co.port = port;
+	co.retry_max_tokens = 4;
+	co.retry_token_ratio = 0;	/* throttling on, with no ratio: refused */
+	co.io = test_loop_new_io(loop);
+	test_assert(protobuf_c_grpc_client_try_new(&co, &error) == NULL);
+	test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT &&
+		    strstr(error.message, "retry_token_ratio") != NULL);
+	protobuf_c_error_clear(&error);
+	co.retry_token_ratio = 1.0;
+	client = protobuf_c_grpc_client_new(&co);
+	test_assert(client != NULL);
+	po.max_attempts = 10;
+	po.retryable_codes = UNAVAILABLE;
+	po.initial_backoff_ms = 2;
+	po.max_backoff_ms = 5;
+	po.backoff_multiplier = 2;
+	policy = protobuf_c_grpc_retry_policy_new(&po);
+	cso.retry = policy;
+	test_assert(protobuf_c_grpc_client_caller_init(&caller,
+		protobuf_c_grpc_client_add_service(client,
+			&example__greeter__svc_descriptor, &cso)) == 0);
+	protobuf_c_grpc_retry_policy_unref(policy);
+	caller.status = on_status;
+
+	/* 4 tokens: a failure takes one, and a retry needs more than 2 to be left */
+	call_again(&caller, &r, 100);	/* 4 to 3: tried again; 3 to 2: not */
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 2);
+	call_again(&caller, &r, 100);	/* 2 to 1: not tried again */
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 1);
+	puts("throttling: retries stop when the budget is spent ok");
+
+	/* each success gives one back (the ratio): 1 to 4 */
+	for (i = 0; i < 3; i++) {
+		call_again(&caller, &r, 0);
+		test_assert(r.code == PROTOBUF_C_ERROR_OK);
+	}
+	call_again(&caller, &r, 1);	/* 4 to 3: tried again, and served */
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && n_requests == 2);
+	puts("throttling: successes refill it ok");
+
+	protobuf_c_grpc_client_free(client);
+	client = NULL;
+	protobuf_c_grpc_server_free(server);
+	test_loop_run(loop);
+	test_assert(test_loop_close(loop) == 0);
+}
+
 int
 main(void)
 {
@@ -278,5 +369,6 @@ main(void)
 	alarm(90);			/* a hang is a failure */
 	test_retries();
 	test_waiting();
+	test_throttling();
 	return 0;
 }

@@ -68,6 +68,9 @@ struct ProtobufCGrpcClient {
 	void *hook;
 	atomic_int_least64_t last_call_id;
 	ProtobufCGrpc__IdMap calls;	/* under way, whatever connection */
+	double retry_max_tokens;	/* the options': 0: no throttling */
+	double retry_token_ratio;
+	double retry_tokens;		/* what is left */
 
 	size_t n_handles;
 	ProtobufCAsyncSvc **handles;
@@ -187,6 +190,11 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 			"no host");
 		return NULL;
 	}
+	if (o.retry_max_tokens > 0 && !(o.retry_token_ratio > 0.0)) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"retry_token_ratio must be positive when retry_max_tokens is");
+		return NULL;
+	}
 	if (o.io == NULL && (o.io = protobuf_c_grpc_main_get_io()) == NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNAVAILABLE,
 			"cannot make the default I/O system");
@@ -301,6 +309,9 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 			"out of memory");
 		return NULL;
 	}
+	c->retry_max_tokens = o.retry_max_tokens;
+	c->retry_token_ratio = o.retry_token_ratio;
+	c->retry_tokens = o.retry_max_tokens;
 	c->options.struct_size = sizeof c->options;
 	c->options.max_message_size = o.max_message_size;
 	c->options.default_timeout_ms = o.default_timeout_ms;
@@ -840,6 +851,37 @@ protobuf_c_grpc_client_call_next_id(const ProtobufCGrpcClient *c)
 	if (c == NULL || c->thread_safe)
 		return 0;
 	return atomic_load(&c->last_call_id) + 1;
+}
+
+/* Retry throttling: an attempt that a policy lists the status of took a token, an
+ * OK one gives some back, and a wait before another is made only if enough are left. */
+void
+protobuf_c_grpc__client_throttle_failure(ProtobufCGrpcClient *c)
+{
+	if (c->retry_max_tokens > 0 && (c->retry_tokens -= 1.0) < 0.0)
+		c->retry_tokens = 0.0;
+}
+
+void
+protobuf_c_grpc__client_throttle_success(ProtobufCGrpcClient *c)
+{
+	if (c->retry_max_tokens > 0 &&
+	    (c->retry_tokens += c->retry_token_ratio) > c->retry_max_tokens)
+		c->retry_tokens = c->retry_max_tokens;
+}
+
+bool
+protobuf_c_grpc__client_throttle_allows(const ProtobufCGrpcClient *c)
+{
+	return c->retry_max_tokens <= 0 || c->retry_tokens > c->retry_max_tokens / 2;
+}
+
+bool
+protobuf_c_grpc__client_throttle_would_allow_after_failure(const ProtobufCGrpcClient *c)
+{
+	double t = c->retry_tokens - 1.0;
+
+	return c->retry_max_tokens <= 0 || (t > 0.0 ? t : 0.0) > c->retry_max_tokens / 2;
 }
 
 /* On the loop thread: the call is on a connection, or over. */

@@ -3,8 +3,8 @@
 Status: proposed, and stage 1 begun: the policy object
 (`protobuf-c-grpc-retry.h`), the policies in the options of `add_service()`,
 transparent retry of a refused stream, and retry after a listed status, with the
-wait between attempts (both for a call that has one request), exist. Throttling,
-hedging and the events of attempts do not yet. It follows gRPC's retry design,
+wait between attempts (both for a call that has one request), exist, with throttling (off by default).
+Hedging and the events of attempts do not yet. It follows gRPC's retry design,
 [gRFC A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md),
 where it can.
 
@@ -119,10 +119,14 @@ even when nothing fails, and cancelling does not undo it.
 A policy with retries or hedging is only for methods that are safe to repeat;
 the library cannot tell which those are.
 
-**Throttling.** Each client counts tokens, from a `max_tokens` option: a failed
-attempt takes one, a success gives back `token_ratio`. No retry or hedge is
-started while the count is at half or less. This stops retries from multiplying
-the load on a server that is already failing.
+**Throttling.** Off by default. A client counts tokens if its options have a
+`retry_max_tokens` above 0 (and a positive `retry_token_ratio`): it starts with
+that many; an attempt of a call that has a policy takes one when it ends with a
+status that the policy lists, and gives back `retry_token_ratio` when it ends OK
+(never above `retry_max_tokens`, or below 0). No attempt is made after a wait while
+the count is at half or less. This stops retries from multiplying the load on a
+server that is already failing. A refused stream, tried again at once, is not
+counted and not held back.
 
 **Deadline.** One for the call, over all its attempts and the waits between
 them. Each attempt sends what is left as `grpc-timeout`.

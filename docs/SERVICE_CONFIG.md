@@ -105,7 +105,7 @@ The same name in two entries is an error.
 | `timeout` | a timeout by method | per-method timeouts in the service options |
 | `retryPolicy` | a retry policy | [RETRY.md](RETRY.md) |
 | `hedgingPolicy` | the same, with `allow_hedging`; its non-fatal codes are the codes | [RETRY.md](RETRY.md) |
-| `retryThrottling` | the client's `max_tokens` and `token_ratio` | [RETRY.md](RETRY.md) |
+| `retryThrottling` | the client's `retry_max_tokens` and `retry_token_ratio` | [RETRY.md](RETRY.md) |
 | `waitForReady` | | wait-for-ready, which we do not have |
 | `maxRequestMessageBytes`, `maxResponseMessageBytes` | | limits by method |
 | `outlier_detection_experimental` | the balancer's outlier detection | see below |

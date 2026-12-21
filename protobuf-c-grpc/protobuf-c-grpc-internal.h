@@ -425,6 +425,13 @@ void protobuf_c_grpc__tell_begin(const ProtobufCGrpc__Target *target,
 				  const ProtobufCSvcMethodDescriptor *method);
 /* a new call ID of the client's; any thread */
 int64_t protobuf_c_grpc__client_new_call_id(ProtobufCGrpcClient *client);
+/* Retry throttling (the client's retry_max_tokens): see the options. `would_allow`
+ * says what `allows` will, once a failure has been counted. */
+void protobuf_c_grpc__client_throttle_failure(ProtobufCGrpcClient *client);
+void protobuf_c_grpc__client_throttle_success(ProtobufCGrpcClient *client);
+bool protobuf_c_grpc__client_throttle_allows(const ProtobufCGrpcClient *client);
+bool protobuf_c_grpc__client_throttle_would_allow_after_failure(
+	const ProtobufCGrpcClient *client);
 /* The table a client connection lists its calls in, by ID, while they are
  * under way: its own, unless it is told to share its client's. */
 void protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
