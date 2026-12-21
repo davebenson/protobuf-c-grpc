@@ -249,7 +249,6 @@ struct CallAttempt {
 	size_t held_credit;		/* ...so this much window is kept */
 	void (*drained)(void *);	/* once the requests have gone out */
 	void *drained_data;
-	ProtobufCMessage *response;	/* of one response, until the status */
 	int unprocessed;		/* a ProtobufCGrpcUnprocessed: what is known of whether
 					 * a server can have seen the request */
 	int64_t call_id;		/* 0: none */
@@ -282,6 +281,7 @@ struct ClientCall {
 	ProtobufCAsyncSvcClosure closure;
 	void *closure_data;
 	ProtobufCPushStream *responses;	/* until finished */
+	ProtobufCMessage *response;	/* of a call with one, until the status */
 	int cancel_code;		/* what `cancelled` ends with */
 	const char *cancel_message;
 	char *cancel_text;		/* its copy, if it was the program's */
@@ -1081,8 +1081,8 @@ call_unref(CallAttempt *c)
 	}
 	rcv_clear(c);
 	free(c->rcv);
-	if (c->response != NULL)
-		protobuf_c_message_free_unpacked(c->response, NULL);
+	if (c->call != NULL && c->call->response != NULL)
+		protobuf_c_message_free_unpacked(c->call->response, NULL);
 	if (c->request != NULL)
 		protobuf_c_message_free_unpacked(c->request, NULL);
 	free(c);
@@ -3026,6 +3026,59 @@ status_from_http2_error(uint32_t error_code)
 
 /* `why` is what made the connection fail, if that is the reason: it becomes
  * details of the error that the call's consumers are given. */
+/* What the call ends with, when an attempt ends with `status`: what the program
+ * cancelled it with, if it did; and a call that is to have a response, and has
+ * none, has failed. */
+static void
+client_call_resolve(ClientCall *cc, int *status, const char **message)
+{
+	if (cc->cancelled) {		/* whatever else has happened meanwhile */
+		*status = cc->cancel_code;
+		*message = cc->cancel_message;
+	}
+	if (*status == PROTOBUF_C_ERROR_OK && cc->closure != NULL &&
+	    cc->response == NULL) {
+		*status = PROTOBUF_C_ERROR_INTERNAL;
+		*message = "no response";
+	}
+}
+
+/* The call is over, and it ended as `status` says (see client_call_resolve()),
+ * with `error` as its error: the program is told, last of all by its status
+ * callback. */
+static void
+client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *message,
+		   const ProtobufCError *error)
+{
+	/* the producer of the requests is told that no more are wanted... */
+	if (a->requests != NULL) {
+		protobuf_c_push_stream_cancel(a->requests);
+		call_resume_producer(a);
+	}
+	/* ...and then the outcome is delivered */
+	if (cc->responses != NULL) {
+		ProtobufCPushStream *s = cc->responses;
+
+		cc->responses = NULL;
+		if (status == PROTOBUF_C_ERROR_OK)
+			protobuf_c_push_stream_end(s);
+		else
+			protobuf_c_push_stream_error(s, error);
+	} else if (cc->closure != NULL) {
+		ProtobufCAsyncSvcClosure closure = cc->closure;
+
+		cc->closure = NULL;
+		if (status == PROTOBUF_C_ERROR_OK)
+			closure(cc->response, NULL, cc->closure_data);
+		else
+			closure(NULL, error, cc->closure_data);
+	}
+	if (cc->status_func != NULL)	/* the very last thing */
+		protobuf_c_grpc__tell_status(cc->status_func, status, message,
+					      error, a->unprocessed,
+					      cc->status_data);
+}
+
 static void
 client_complete_fail(CallAttempt *c, int status, const char *message,
 		     const ProtobufCGrpc__Failure *why)
@@ -3036,15 +3089,7 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 		return;
 	if (c->conn != NULL)	/* no longer to be cancelled */
 		protobuf_c_grpc__idmap_remove(c->conn->ids, c->call_id);
-	if (c->call->cancelled) {	/* whatever else has happened meanwhile */
-		status = c->call->cancel_code;
-		message = c->call->cancel_message;
-	}
-	if (status == PROTOBUF_C_ERROR_OK && c->call->closure != NULL &&
-	    c->response == NULL) {
-		status = PROTOBUF_C_ERROR_INTERNAL;
-		message = "no response";
-	}
+	client_call_resolve(c->call, &status, &message);
 	protobuf_c_error_init(&error);
 	error.code = (ProtobufCErrorCode) status;
 	error.message = message;
@@ -3061,35 +3106,7 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 	call_report_done_error(c, status, message, &error);
 	c->refs++;		/* `message` may be the call's */
 	call_drained(c);
-	/* the producer of the requests is told that no more are wanted... */
-	if (c->requests != NULL) {
-		protobuf_c_push_stream_cancel(c->requests);
-		call_resume_producer(c);
-	}
-	/* ...and then the outcome is delivered */
-	{
-		if (c->call->responses != NULL) {
-			ProtobufCPushStream *s = c->call->responses;
-
-			c->call->responses = NULL;
-			if (status == PROTOBUF_C_ERROR_OK)
-				protobuf_c_push_stream_end(s);
-			else
-				protobuf_c_push_stream_error(s, &error);
-		} else if (c->call->closure != NULL) {
-			ProtobufCAsyncSvcClosure closure = c->call->closure;
-
-			c->call->closure = NULL;
-			if (status == PROTOBUF_C_ERROR_OK)
-				closure(c->response, NULL, c->call->closure_data);
-			else
-				closure(NULL, &error, c->call->closure_data);
-		}
-	}
-	if (c->call->status_func != NULL)	/* the very last thing */
-		protobuf_c_grpc__tell_status(c->call->status_func, status, message,
-					      &error, c->unprocessed,
-					      c->call->status_data);
+	client_call_finish(c->call, c, status, message, &error);
 	protobuf_c_error_clear(&error);	/* the details' list: the data is not ours */
 	call_unref(c);
 }
@@ -3098,6 +3115,22 @@ static void
 client_complete(CallAttempt *c, int status, const char *message)
 {
 	client_complete_fail(c, status, message, NULL);
+}
+
+/* An attempt received a response message, which has been checked: the call has
+ * it, to give to the program now (in a stream) or with the status. */
+static void
+client_call_message(ClientCall *cc, CallAttempt *a, ProtobufCMessage *msg)
+{
+	cc->delivered = true;
+	if (!(a->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
+		/* the outcome waits for the status */
+		cc->response = msg;
+		return;
+	}
+	if (cc->responses != NULL)
+		protobuf_c_push_stream_message(cc->responses, msg);
+	protobuf_c_message_free_unpacked(msg, NULL);
 }
 
 static int
@@ -3130,15 +3163,7 @@ client_on_message(CallAttempt *c, size_t len, const uint8_t *data)
 			return f.status;
 		}
 	}
-	c->call->delivered = true;
-	if (!(c->stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING)) {
-		/* the outcome waits for the status */
-		c->response = msg;
-		return 0;
-	}
-	if (c->call->responses != NULL)
-		protobuf_c_push_stream_message(c->call->responses, msg);
-	protobuf_c_message_free_unpacked(msg, NULL);
+	client_call_message(c->call, c, msg);
 	return 0;
 }
 
@@ -4168,6 +4193,41 @@ client_learn_accept(CallAttempt *c)
 	c->conn->accept->mask = c->accept_mask;
 }
 
+/* An attempt's headers (or trailers) have come in: tell the program, if it asked. */
+static void
+client_call_headers(ClientCall *cc, CallAttempt *a, ProtobufCGrpcHeadersKind kind)
+{
+	ProtobufCGrpcHeadersInfo info;
+	PeerAddress remote;
+	char *identity = NULL;
+
+	if (cc->headers_func == NULL || a->n_rcv == 0 || a->done || cc->cancelled ||
+	    a->rcv_informational)
+		return;
+	memset(&info, 0, sizeof info);
+	info.struct_size = sizeof info;
+	info.call_id = a->call_id;
+	info.kind = kind;
+	info.headers = a->rcv;
+	info.n_headers = a->n_rcv;
+	if (a->conn != NULL) {
+		/* copies: cancelling may free the connection */
+		remote = a->conn->remote;
+		identity = a->conn->peer != NULL ? strdup(a->conn->peer) : NULL;
+		if (remote.text[0] != 0)
+			info.peer_address = remote.text;
+		if (remote.len > 0) {
+			info.peer_sockaddr = &remote.addr;
+			info.peer_sockaddr_len = remote.len;
+		}
+		info.peer_identity = identity;
+	}
+	a->refs++;		/* it may cancel the call, or free the client */
+	cc->headers_func(&info, cc->headers_data);
+	call_unref(a);
+	free(identity);
+}
+
 /* A part of the response is complete: tell the caller (if it has headers),
  * before anything that could end the call. */
 static void
@@ -4176,35 +4236,7 @@ client_deliver_headers(CallAttempt *c, ProtobufCGrpcHeadersKind kind)
 	if (c->n_rcv > 0 && !c->done && !c->call->cancelled && !c->rcv_informational)
 		call_note_headers(c, kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "initial" : "trailers",
 				  c->n_rcv, c->rcv);
-	if (c->n_rcv > 0 && c->call->headers_func != NULL && !c->done && !c->call->cancelled &&
-	    !c->rcv_informational) {
-		ProtobufCGrpcHeadersInfo info;
-		PeerAddress remote;
-		char *identity = NULL;
-
-		memset(&info, 0, sizeof info);
-		info.struct_size = sizeof info;
-		info.call_id = c->call_id;
-		info.kind = kind;
-		info.headers = c->rcv;
-		info.n_headers = c->n_rcv;
-		if (c->conn != NULL) {
-			/* copies: cancelling may free the connection */
-			remote = c->conn->remote;
-			identity = c->conn->peer != NULL ? strdup(c->conn->peer) : NULL;
-			if (remote.text[0] != 0)
-				info.peer_address = remote.text;
-			if (remote.len > 0) {
-				info.peer_sockaddr = &remote.addr;
-				info.peer_sockaddr_len = remote.len;
-			}
-			info.peer_identity = identity;
-		}
-		c->refs++;		/* it may cancel the call, or free the client */
-		c->call->headers_func(&info, c->call->headers_data);
-		call_unref(c);
-		free(identity);
-	}
+	client_call_headers(c->call, c, kind);
 	rcv_clear(c);
 }
 
