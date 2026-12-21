@@ -124,6 +124,7 @@ typedef struct {
 	ProtobufCErrorCode code;
 	ProtobufCGrpcUnprocessed unprocessed;
 	size_t struct_size;
+	char message[96];
 } Outcome;
 
 static void
@@ -135,6 +136,8 @@ on_status(const ProtobufCGrpcCallStatus *status, void *data)
 	o->code = status->code;
 	o->struct_size = status->struct_size;
 	o->unprocessed = status->unprocessed;
+	snprintf(o->message, sizeof o->message, "%s",
+		 status->message != NULL ? status->message : "");
 	test_loop_stop(loop);
 }
 
@@ -191,6 +194,8 @@ test_refused(int mode, const char *what)
 	test_assert(o.struct_size >= offsetof(ProtobufCGrpcCallStatus, unprocessed) +
 				      sizeof o.unprocessed);
 	test_assert(o.unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED);
+	if (mode == GO_AWAY)	/* the attempt was ended by the connection, not cancelled */
+		test_assert(strcmp(o.message, "the server is going away") == 0);
 	protobuf_c_grpc_client_free(client);
 	test_loop_run(loop);
 	test_assert(test_loop_close(loop) == 0);

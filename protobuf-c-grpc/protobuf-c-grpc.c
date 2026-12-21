@@ -245,6 +245,9 @@ struct CallAttempt {
 	/* client side */
 	ClientCall *call;		/* what this is an attempt of; NULL on a server */
 	CallAttempt *next_attempt, *prev_attempt;	/* of that call's */
+	bool aborted;			/* ended from outside, by the call or the connection */
+	int abort_code;			/* with this... */
+	const char *abort_message;	/* ...and this (a literal) */
 	bool send_paused;		/* we have paused our producer */
 	bool paused;			/* by their consumer... */
 	size_t held_credit;		/* ...so this much window is kept */
@@ -285,6 +288,7 @@ struct ClientCall {
 	unsigned n_attempts;
 	CallAttempt *winner;		/* the attempt that the call is committed to,
 					 * which alone the program hears of; NULL: none yet */
+	bool finished;			/* the program has been told how it ended */
 	ProtobufCAsyncSvcClosure closure;
 	void *closure_data;
 	ProtobufCPushStream *responses;	/* until finished */
@@ -1015,8 +1019,9 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 static void
 call_unlink(CallAttempt *c)
 {
-	if (c->conn != NULL && !c->is_server &&
-	    c->call != NULL && protobuf_c_grpc__idmap_get(c->conn->ids, c->call_id) == c->call)
+	/* the last attempt to go takes the call out of the table, if it is still there */
+	if (c->conn != NULL && !c->is_server && c->call != NULL && c->call->n_attempts == 1 &&
+	    protobuf_c_grpc__idmap_get(c->conn->ids, c->call_id) == c->call)
 		protobuf_c_grpc__idmap_remove(c->conn->ids, c->call_id);
 	if (c->conn == NULL)
 		return;
@@ -3097,6 +3102,9 @@ client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *messa
 {
 	if (!client_call_speaks(cc, a))
 		return;			/* an attempt that lost ends unheard */
+	cc->finished = true;
+	if (a->conn != NULL)		/* no longer to be cancelled */
+		protobuf_c_grpc__idmap_remove(a->conn->ids, a->call_id);
 	/* the producer of the requests is told that no more are wanted... */
 	if (a->requests != NULL) {
 		protobuf_c_push_stream_cancel(a->requests);
@@ -3134,8 +3142,6 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 
 	if (c->done)
 		return;
-	if (c->conn != NULL)	/* no longer to be cancelled */
-		protobuf_c_grpc__idmap_remove(c->conn->ids, c->call_id);
 	client_call_resolve(c->call, &status, &message);
 	protobuf_c_error_init(&error);
 	error.code = (ProtobufCErrorCode) status;
@@ -3615,7 +3621,7 @@ client_call_cancel(ClientCall *cc, int code, const char *message)
 	for (a = cc->attempts; a != NULL; a = a->next_attempt)
 		if (!a->done && a->conn != NULL)
 			live = true;
-	if (!live || cc->cancelled)
+	if (!live || cc->cancelled || cc->finished)
 		return;
 	/* handle_expiry() finishes the job, so that no callback runs from in
 	 * here: make each attempt due at once */
@@ -3627,6 +3633,21 @@ client_call_cancel(ClientCall *cc, int code, const char *message)
 			a->deadline_ns = 1;
 			(void) ng_out(a->conn);	/* have the connection looked at */
 		}
+}
+
+/* End one attempt, and not the call: the loop completes it with `code`, as
+ * handle_expiry() does a cancelled one, so that no callback runs from in here.
+ * What the call does of that is for it to say: it is told of the end like any. */
+static void
+client_attempt_abort(CallAttempt *a, int code, const char *message)
+{
+	if (a->done || a->aborted || a->conn == NULL)
+		return;
+	a->aborted = true;
+	a->abort_code = code;
+	a->abort_message = message;
+	a->deadline_ns = 1;
+	(void) ng_out(a->conn);		/* have the connection looked at */
 }
 
 static void
@@ -4872,11 +4893,11 @@ shutdown_cb(nghttp2_conn *ng, int64_t last_stream_id, uint32_t error_code,
 		CallAttempt *c;
 
 		for (c = conn->calls; c != NULL; c = c->next)
-			if (!c->is_server && !c->done && !c->call->cancelled &&
+			if (!c->is_server && !c->done && !c->aborted &&
 			    c->stream_id > last_stream_id) {
 				c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_REFUSED;
-				call_cancel_with(c, PROTOBUF_C_ERROR_UNAVAILABLE,
-						 "the server is going away");
+				client_attempt_abort(c, PROTOBUF_C_ERROR_UNAVAILABLE,
+						     "the server is going away");
 			}
 	}
 	if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
@@ -5218,8 +5239,11 @@ expire_calls(ProtobufCGrpcConn *conn, uint64_t now)
 							     c->stream_id,
 							     HTTP2_CANCEL);
 			c->out_finished = true;
-			client_complete(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
-					"deadline exceeded");
+			if (c->aborted)
+				client_complete(c, c->abort_code, c->abort_message);
+			else
+				client_complete(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
+						"deadline exceeded");
 			if (c->stream_id < 0 && !c->stream_gone) {
 				/* still waiting for its credentials: there is
 				 * no stream to close, so let go of it here */
