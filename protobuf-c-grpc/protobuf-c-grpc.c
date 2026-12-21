@@ -289,6 +289,9 @@ struct ClientCall {
 	CallAttempt *winner;		/* the attempt that the call is committed to,
 					 * which alone the program hears of; NULL: none yet */
 	bool finished;			/* the program has been told how it ended */
+	uint64_t deadline_ns;		/* absolute (now_ns() clock); 0: none; 1: it is due at
+					 * once, as a cancelled call is. Each attempt has a copy,
+					 * which its connection looks at. */
 	ProtobufCAsyncSvcClosure closure;
 	void *closure_data;
 	ProtobufCPushStream *responses;	/* until finished */
@@ -975,6 +978,24 @@ client_call_remove_attempt(CallAttempt *a)
 			protobuf_c_message_free_unpacked(cc->response, NULL);
 		free(cc);
 	}
+}
+
+/* How long the call has, as of `now`, in whole milliseconds, rounded up so
+ * that a call that has any has at least 1 (what grpc-timeout wants): 0 if it
+ * has no deadline. False if it has passed. */
+static bool
+client_call_time_left_ms(const ClientCall *cc, uint64_t now, uint64_t *ms)
+{
+	uint64_t left;
+
+	*ms = 0;
+	if (cc->deadline_ns == 0)
+		return true;
+	if (cc->deadline_ns <= now)
+		return false;
+	left = cc->deadline_ns - now;
+	*ms = left / 1000000u + (left % 1000000u != 0);
+	return true;
 }
 
 /* May this attempt speak for the call, to the program? If none has yet, it
@@ -3491,19 +3512,12 @@ client_credentials_done(void *data, ProtobufCErrorCode status, const char *messa
 				   !fast);
 		goto out;
 	}
-	if (c->deadline_ns != 0) {
-		/* The wait counts against the deadline. It may have passed
-		 * without handle_expiry() having run yet: then the call must
-		 * not reach the server. */
-		uint64_t now = now_ns(), left;
-
-		if (c->deadline_ns <= now) {
-			client_fail_unsent(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
-					   "deadline exceeded", !fast);
-			goto out;
-		}
-		left = c->deadline_ns - now;
-		timeout_ms = left / 1000000u + (left % 1000000u != 0);
+	/* The wait counts against the deadline. It may have passed without
+	 * handle_expiry() having run yet: then the call must not reach the server. */
+	if (!client_call_time_left_ms(c->call, now_ns(), &timeout_ms)) {
+		client_fail_unsent(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
+				   "deadline exceeded", !fast);
+		goto out;
 	}
 	sid = client_submit(c, timeout_ms, n_headers, headers);
 	if (sid < 0) {
@@ -3628,6 +3642,7 @@ client_call_cancel(ClientCall *cc, int code, const char *message)
 	cc->cancelled = true;
 	cc->cancel_code = code;
 	cc->cancel_message = message;
+	cc->deadline_ns = 1;
 	for (a = cc->attempts; a != NULL; a = a->next_attempt)
 		if (!a->done && a->conn != NULL) {
 			a->deadline_ns = 1;
@@ -3880,17 +3895,18 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		c->call->closure_data = data->closure_data;
 	}
 	if (timeout_ms > 0)
-		c->deadline_ns = add_sat(now_ns(),
-					 timeout_ms > UINT64_MAX / 1000000u
-						 ? UINT64_MAX
-						 : timeout_ms * 1000000u);
+		c->call->deadline_ns = add_sat(now_ns(),
+					       timeout_ms > UINT64_MAX / 1000000u
+						       ? UINT64_MAX
+						       : timeout_ms * 1000000u);
 	if (t->cancelled) {
 		c->call->cancelled = true;
 		c->call->cancel_code = PROTOBUF_C_ERROR_CANCELLED;
 		c->call->cancel_message = "cancelled";
-		c->deadline_ns = 1;
+		c->call->deadline_ns = 1;
 		(void) ng_out(conn);
 	}
+	c->deadline_ns = c->call->deadline_ns;
 	if (t->call_id == 0 && t->begin_call != NULL) {
 		c->refs++;
 		protobuf_c_grpc__tell_begin(t, c->call_id, m);
