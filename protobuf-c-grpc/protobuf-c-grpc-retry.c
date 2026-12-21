@@ -39,8 +39,7 @@ protobuf_c_grpc_retry_policy_try_new(const ProtobufCGrpcRetryPolicyOptions *opti
 	if (!options->transparent_only) {
 		unsigned n = options->max_attempts;
 
-		if (!check(error, n >= 1 && n <= PROTOBUF_C_GRPC_RETRY_MAX_ATTEMPTS,
-			   "max_attempts must be from 1 to 5") ||
+		if (!check(error, n >= 1, "max_attempts must be at least 1") ||
 		    !check(error, (options->retryable_codes & ~VALID_CODE_BITS) == 0,
 			   "retryable_codes has bits that are not status codes"))
 			return NULL;

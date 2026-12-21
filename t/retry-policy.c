@@ -57,7 +57,11 @@ test_accepted(void)
 	protobuf_c_grpc_retry_policy_unref(p);
 
 	o.buffer_limit = 1000;
-	o.max_attempts = PROTOBUF_C_GRPC_RETRY_MAX_ATTEMPTS;
+	o.max_attempts = 1000000;	/* no limit */
+	p = make(&o, NULL);
+	test_assert(protobuf_c_grpc_retry_policy_get_options(p)->max_attempts == 1000000);
+	protobuf_c_grpc_retry_policy_unref(p);
+	o.max_attempts = 3;
 	p = make(&o, NULL);
 	test_assert(protobuf_c_grpc_retry_policy_get_options(p)->buffer_limit == 1000);
 	protobuf_c_grpc_retry_policy_unref(p);
@@ -108,8 +112,6 @@ test_refused(void)
 	test_assert(make(&o, "too small") == NULL);
 	o = good_retry();
 	o.max_attempts = 0;
-	test_assert(make(&o, "max_attempts") == NULL);
-	o.max_attempts = PROTOBUF_C_GRPC_RETRY_MAX_ATTEMPTS + 1;
 	test_assert(make(&o, "max_attempts") == NULL);
 	o = good_retry();
 	o.retryable_codes = 0;

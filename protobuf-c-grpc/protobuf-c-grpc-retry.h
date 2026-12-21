@@ -15,8 +15,6 @@
 #include <protobuf-c-grpc/protobuf-c-grpc-common.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-error.h>
 
-/** The most attempts a policy allows for a call, the first included. */
-#define PROTOBUF_C_GRPC_RETRY_MAX_ATTEMPTS 5
 /** What `buffer_limit` 0 means: bytes of requests kept for retrying. */
 #define PROTOBUF_C_GRPC_RETRY_DEFAULT_BUFFER_LIMIT (256u * 1024u)
 /** The bit of `retryable_codes` for a status code, such as
@@ -36,9 +34,10 @@ typedef struct ProtobufCGrpcRetryPolicyOptions {
 	 * other members are then not used.
 	 */
 	bool transparent_only;
-	/** Attempts for a call, the first included: 1 to
-	 *  PROTOBUF_C_GRPC_RETRY_MAX_ATTEMPTS. 1 asks for no retries, which is
-	 *  how a caller turns the handle's policy off. */
+	/** Attempts for a call, the first included; at least 1, and not limited
+	 *  (the call's deadline and `max_backoff_ms` bound the time it takes).
+	 *  1 asks for no retries, which is how a caller turns the handle's policy
+	 *  off. */
 	unsigned max_attempts;
 	/**
 	 * The status codes that are tried again, as bits:
@@ -73,7 +72,7 @@ typedef struct ProtobufCGrpcRetryPolicyOptions {
  * drop theirs as soon as it has handed the policy over.
  *
  * Refused (as protobuf_c_grpc_retry_policy_try_new() reports): `max_attempts`
- * out of range, retrying without codes or with backoffs that are not positive,
+ * of 0, retrying without codes or with backoffs that are not positive,
  * hedging with a single attempt, bits that are not status codes.
  *
  * Stops the program if it cannot.

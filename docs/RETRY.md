@@ -68,7 +68,7 @@ once made, so calls, methods, services and clients can share it, on any thread.
 typedef struct ProtobufCGrpcRetryPolicyOptions {
 	size_t struct_size;
 	bool transparent_only;		/* the rest below is then not used */
-	unsigned max_attempts;		/* the first included; at most 5 */
+	unsigned max_attempts;		/* the first included */
 	uint32_t retryable_codes;	/* bits: 1u << PROTOBUF_C_ERROR_... */
 	size_t buffer_limit;		/* bytes of requests kept; 0: 256 KiB */
 
