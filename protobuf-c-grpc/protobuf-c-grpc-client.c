@@ -2,6 +2,7 @@
  * The client "channel": creation, lazy connect, queued calls,
  * reconnect and backoff on top of the pluggable I/O and TLS interfaces.
  */
+#include <assert.h>
 #include <stdbool.h>
 #include <pthread.h>
 #include <errno.h>
@@ -1161,7 +1162,10 @@ protobuf_c_grpc__client_invoke_foreign(const ProtobufCGrpc__Target *t,
 	ForeignSink *sink = NULL;
 	ResponsesProducer *producer = NULL;
 	ProtobufCGrpc__Target failed = *t;
-	Op *op = op_new(c, OP_CALL, m->input, data->input);
+	Op *op;
+
+	assert(t->request_bytes == NULL);	/* the bytes would be gone by the time the loop looks */
+	op = op_new(c, OP_CALL, m->input, data->input);
 
 	if (op == NULL)
 		goto fail;

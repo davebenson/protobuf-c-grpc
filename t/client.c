@@ -143,6 +143,8 @@ note_io_failure(const ProtobufCGrpcCallStatus *call_status)
 		 call_status->message);
 }
 
+static int last_unprocessed[8];	/* of each call, as the status said */
+
 static void
 on_call_done(const ProtobufCSvcMethodDescriptor *m,
 	const ProtobufCGrpcCallStatus *call_status, void *ud)
@@ -156,8 +158,10 @@ on_call_done(const ProtobufCSvcMethodDescriptor *m,
 		sync_status = status;
 		return;
 	}
-	if (n_done < 8)
+	if (n_done < 8) {
 		last_status[n_done] = status;
+		last_unprocessed[n_done] = call_status->unprocessed;
+	}
 	n_done++;
 	if (--pending == 0)
 		timer_io->timer_start(timer_io, step_timer, 0);
@@ -190,6 +194,8 @@ step_cb(void *unused)
 	case 0:
 		/* A: nobody is listening, so connecting fails */
 		test_assert(n_done == 1 && last_status[0] == PROTOBUF_C_ERROR_UNAVAILABLE);
+		/* it never left the client */
+		test_assert(last_unprocessed[0] == PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT);
 		/* the call that was queued behind the failed attempt says why:
 		 * refused, by the server at this address */
 		test_assert(last_io.seen && last_io.os_errno == ECONNREFUSED);
@@ -226,6 +232,7 @@ step_cb(void *unused)
 		test_assert(n_done == 3);
 		test_assert(last_status[1] == PROTOBUF_C_ERROR_OK);
 		test_assert(last_status[2] == PROTOBUF_C_ERROR_OK);
+		test_assert(last_unprocessed[2] == PROTOBUF_C_GRPC_PROCESSED);
 		test_assert(strcmp(last_reply, "Hello, c2!") == 0 ||
 		       strcmp(last_reply, "Hello, c!") == 0);
 		/* the user agent is the application's, then the library's */

@@ -400,6 +400,10 @@ typedef struct {
 	void *begin_data;
 	ProtobufCGrpcStatusFunc status_func;
 	void *status_data;
+	/* Instead of `input`: the request, already packed (borrowed: it is copied
+	 * into the call). Not for a call from another thread. */
+	size_t request_len;
+	const uint8_t *request_bytes;
 	size_t n_request_headers;
 	const ProtobufCGrpcHeader *request_headers;	/* borrowed */
 	ProtobufCGrpcHeadersFunc headers_func;

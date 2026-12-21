@@ -56,8 +56,10 @@ nothing else (`transparent_only`). It does not count towards `max_attempts`.
 Like any retrying it keeps the request until the response headers, as a refusal
 can come at any time before them.
 
-What is missing for it: `shutdown_cb` ignores the last stream ID of a `GOAWAY`,
-and a call does not record whether its request was written.
+Done: `ProtobufCGrpcCallStatus::unprocessed` says so, as `NOT_SENT` (the request
+never left the client) or `REFUSED` (the server refused the stream, or sent a
+`GOAWAY` that names an earlier one; the HTTP/2 library does not close such
+streams, so the connection's `shutdown_cb` ends their calls).
 
 ## The retry policy
 
@@ -170,8 +172,10 @@ until there is a use for them.
 
 The request is packed once, when the call is made, so the program may free its
 message at once, as now. The packed bytes are kept in one buffer that the
-attempts share: no copy per attempt, with or without a delay. It is freed when
-the call is committed, or when every attempt that can still be made has sent it.
+attempts share: an attempt takes them as bytes (`request_bytes` of the internal
+call target), so a message is not packed again, only framed, which copies it
+into the attempt's output until that has gone out. The buffer is freed when the
+call is committed, or when every attempt that can still be made has sent it.
 
 Compression is chosen per attempt, as two servers may accept different
 algorithms, so what is kept is uncompressed.
@@ -180,7 +184,7 @@ algorithms, so what is kept is uncompressed.
 
 The layer owns the program's callbacks, the public call ID, the deadline, the
 timers and the kept bytes. An attempt is a `Call` with the layer's own
-callbacks. `Call` needs:
+callbacks. `Call` needed two things, which it now has:
 
 1. To send bytes that are already packed, and shared.
 2. To say that no server processed it.

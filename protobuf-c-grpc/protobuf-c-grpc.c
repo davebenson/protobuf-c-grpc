@@ -248,6 +248,8 @@ struct Call {
 	void (*drained)(void *);	/* once the requests have gone out */
 	void *drained_data;
 	ProtobufCMessage *response;	/* of one response, until the status */
+	int unprocessed;		/* a ProtobufCGrpcUnprocessed: what is known of whether
+					 * a server can have seen the request */
 	int cancel_code;		/* what `cancelled` ends with */
 	const char *cancel_message;
 	char *cancel_text;		/* its copy, if it was the program's */
@@ -584,10 +586,11 @@ nv_lit(const char *name, const char *value)
 void
 protobuf_c_grpc__tell_status(ProtobufCGrpcStatusFunc func, int code,
 			      const char *message, const ProtobufCError *error,
-			      void *data)
+			      int unprocessed, void *data)
 {
 	ProtobufCGrpcCallStatus st = {
-		sizeof st, (ProtobufCErrorCode) code, message, error
+		sizeof st, (ProtobufCErrorCode) code, message, error,
+		(ProtobufCGrpcUnprocessed) unprocessed
 	};
 
 	func(&st, data);
@@ -597,10 +600,11 @@ void
 protobuf_c_grpc__call_done(ProtobufCGrpcCallDoneFunc func,
 			    const ProtobufCSvcMethodDescriptor *method, int code,
 			    const char *message, const ProtobufCError *error,
-			    void *user_data)
+			    int unprocessed, void *user_data)
 {
 	ProtobufCGrpcCallStatus st = {
-		sizeof st, (ProtobufCErrorCode) code, message, error
+		sizeof st, (ProtobufCErrorCode) code, message, error,
+		(ProtobufCGrpcUnprocessed) unprocessed
 	};
 
 	func(method, &st, user_data);
@@ -1295,10 +1299,12 @@ protobuf_c_grpc_stream_write(ProtobufCPushStream *stream, const ProtobufCMessage
 
 /* Frame `msg` (gRPC length-prefixed) and queue it; `write_flags` are those of
  * ProtobufCGrpcWriteFlags. */
+/* Queue one message, framed (and compressed, if the call does): either `msg`,
+ * or, if `bytes` is not NULL, the `size` bytes that are its packed form. */
 static int
-call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_flags)
+call_queue_frame(Call *c, const ProtobufCMessage *msg, size_t size,
+		 const uint8_t *bytes, unsigned write_flags)
 {
-	size_t size = protobuf_c_message_get_packed_size(msg);
 	uint8_t *p;
 
 	uint8_t *packed = NULL, *zipped = NULL;
@@ -1317,10 +1323,14 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 	     size >= (c->conn->options.compression_min_size
 		      ? c->conn->options.compression_min_size
 		      : DEFAULT_COMPRESSION_MIN_SIZE))) {
-		packed = malloc(size ? size : 1);
-		if (packed != NULL) {
-			protobuf_c_message_pack(msg, packed);
-			if (c->out_comp->compress(c->out_comp, size, packed,
+		if (bytes == NULL) {
+			packed = malloc(size ? size : 1);
+			if (packed != NULL)
+				protobuf_c_message_pack(msg, packed);
+		}
+		if (bytes != NULL || packed != NULL) {
+			if (c->out_comp->compress(c->out_comp, size,
+						  bytes != NULL ? bytes : packed,
 						  &zsize, &zipped) != 0 ||
 			    ((zsize >= size && !(write_flags & PROTOBUF_C_GRPC_WRITE_COMPRESS))) ||
 			    zsize > 0xffffffffu) {
@@ -1353,7 +1363,9 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 		p[2] = (uint8_t) (size >> 16);
 		p[3] = (uint8_t) (size >> 8);
 		p[4] = (uint8_t) size;
-		if (packed != NULL)
+		if (bytes != NULL)
+			memcpy(p + FRAME_HEADER_LEN, bytes, size);
+		else if (packed != NULL)
 			memcpy(p + FRAME_HEADER_LEN, packed, size);
 		else
 			protobuf_c_message_pack(msg, p + FRAME_HEADER_LEN);
@@ -1379,9 +1391,25 @@ call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_fl
 }
 
 static int
+call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_flags)
+{
+	return call_queue_frame(c, msg, protobuf_c_message_get_packed_size(msg),
+				NULL, write_flags);
+}
+
+static int
 call_queue_message(Call *c, const ProtobufCMessage *msg)
 {
 	return call_queue_message_flags(c, msg, 0);
+}
+
+/* A message that has been packed already: queued as `call_queue_message()`
+ * does, but the bytes are not packed again, so they can be shared by the
+ * attempts of a call (they are copied into the frame). */
+static int
+call_queue_packed(Call *c, size_t size, const uint8_t *bytes)
+{
+	return call_queue_frame(c, NULL, size, bytes, 0);
 }
 
 static void
@@ -1668,6 +1696,7 @@ call_report_done_error(Call *c, int status, const char *message,
 	if (c->conn != NULL && c->conn->options.on_call_done != NULL)
 		protobuf_c_grpc__call_done(c->conn->options.on_call_done,
 					    c->method, status, message, error,
+					    c->unprocessed,
 					    c->conn->options.user_data);
 }
 
@@ -3017,7 +3046,8 @@ client_complete_fail(Call *c, int status, const char *message,
 	}
 	if (c->status_func != NULL)	/* the very last thing */
 		protobuf_c_grpc__tell_status(c->status_func, status, message,
-					      &error, c->status_data);
+					      &error, c->unprocessed,
+					      c->status_data);
 	protobuf_c_error_clear(&error);	/* the details' list: the data is not ours */
 	call_unref(c);
 }
@@ -3289,6 +3319,8 @@ client_fail_unsent(Call *c, int status, const char *message, int drop)
 {
 	int had_stream_ref = !c->stream_gone;
 
+	if (status == PROTOBUF_C_ERROR_UNAVAILABLE)
+		c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT;
 	c->stream_gone = true;		/* there never was a stream */
 	client_complete(c, status, message);
 	if (drop && had_stream_ref)
@@ -3401,6 +3433,9 @@ protobuf_c_grpc__fail_unstarted_why(const ProtobufCGrpc__Target *t,
 				     const ProtobufCGrpc__Failure *why)
 {
 	ProtobufCError error;
+	/* a call that fails as unavailable never reached a server */
+	int unprocessed = code == PROTOBUF_C_ERROR_UNAVAILABLE && !t->cancelled
+		? PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT : PROTOBUF_C_GRPC_PROCESSED;
 
 	if (t->call_id == 0) {
 		/* every call takes an ID, wanted or not: see _client_call_next_id() */
@@ -3420,14 +3455,14 @@ protobuf_c_grpc__fail_unstarted_why(const ProtobufCGrpc__Target *t,
 		protobuf_c_grpc__error_add_failure(&error, why);
 	if (on_call_done != NULL)
 		protobuf_c_grpc__call_done(on_call_done, method, code, message,
-					    &error, user_data);
+					    &error, unprocessed, user_data);
 	if (data->responses != NULL)
 		protobuf_c_push_stream_error(data->responses, &error);
 	else if (data->closure != NULL)
 		data->closure(NULL, &error, data->closure_data);
 	if (t->status_func != NULL)
 		protobuf_c_grpc__tell_status(t->status_func, code, message, &error,
-					      t->status_data);
+					      unprocessed, t->status_data);
 	protobuf_c_error_clear(&error);
 }
 
@@ -3696,7 +3731,9 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		call_unref(c);
 	}
 
-	if (input != NULL && call_queue_message(c, input) != 0) {
+	if ((input != NULL ? call_queue_message(c, input) != 0 :
+	     t->request_bytes != NULL &&
+	     call_queue_packed(c, t->request_len, t->request_bytes) != 0)) {
 		/* can't happen before submission except for size/ENOMEM */
 		c->stream_gone = true;
 		client_complete(c, PROTOBUF_C_ERROR_INTERNAL, "cannot send request");
@@ -3714,6 +3751,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		sid = client_submit(c, timeout_ms, 0, NULL);
 		if (sid < 0) {
 			c->stream_gone = true;
+			c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT;
 			client_complete(c, PROTOBUF_C_ERROR_UNAVAILABLE,
 					nghttp2_strerror((int) sid));
 			call_unref(c);
@@ -4463,6 +4501,9 @@ stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 		/* No more responses can be sent; the closure's reference goes
 		 * only when the handler has finished with it. */
 	} else if (!c->done) {
+		if ((flags & NGHTTP2_STREAM_CLOSE_FLAG_ERROR_CODE_SET_REMOTE) != 0 &&
+		    error_code == NGHTTP2_REFUSED_STREAM)
+			c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_REFUSED;
 		if (c->grpc_status >= 0)
 			client_complete(c, c->grpc_status, c->grpc_message);
 		else if (c->http_status != 200 && c->http_status != 0) {
@@ -4663,8 +4704,22 @@ shutdown_cb(nghttp2_conn *ng, int64_t last_stream_id, uint32_t error_code,
 	    void *conn_ud)
 {
 	ProtobufCGrpcConn *conn = conn_ud;
-	(void) ng; (void) last_stream_id;
+	(void) ng;
 
+	if (!conn->is_server) {
+		/* A stream above the last one that the server processed has not
+		 * been, and never will be: end its call, as one that was refused.
+		 * (It is the loop that completes it: no callback runs from here.) */
+		Call *c;
+
+		for (c = conn->calls; c != NULL; c = c->next)
+			if (!c->is_server && !c->done && !c->cancelled &&
+			    c->stream_id > last_stream_id) {
+				c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_REFUSED;
+				call_cancel_with(c, PROTOBUF_C_ERROR_UNAVAILABLE,
+						 "the server is going away");
+			}
+	}
 	if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
 		ProtobufCGrpcEvent ev;
 
@@ -4855,6 +4910,10 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 			server_abort(c, PROTOBUF_C_ERROR_CANCELLED,
 				     "connection closed");
 		} else {
+			/* a connection that never opened has sent nothing; on one that
+			 * did, the request may have been (and is not claimed unprocessed) */
+			if (!conn->opened)
+				c->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT;
 			if (conn->failure.has_tls || conn->failure.has_io)
 				client_complete_fail(c, PROTOBUF_C_ERROR_UNAVAILABLE,
 						     conn->failure.text, &conn->failure);

@@ -37,6 +37,24 @@ extern "C" {
  * (ProtobufCErrorCode). The library fills these in, and may add members at the
  * end: `struct_size` says how many it knows of.
  */
+/**
+ * What a client knows of whether a server's application can have seen the
+ * request of a call that failed: if not, the call is safe to repeat, whatever
+ * the method does (it is what a "transparent retry" relies on).
+ */
+typedef enum {
+	/** A server may have processed the request (the usual case, and what a
+	 *  call that succeeded reports). */
+	PROTOBUF_C_GRPC_PROCESSED = 0,
+	/** The request never left the client: there was no connection, or the
+	 *  stream could not be opened. */
+	PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT = 1,
+	/** The server refused the stream (RST_STREAM with REFUSED_STREAM), or
+	 *  sent a GOAWAY that names an earlier stream than the call's: it did
+	 *  not process the request. */
+	PROTOBUF_C_GRPC_UNPROCESSED_REFUSED = 2
+} ProtobufCGrpcUnprocessed;
+
 typedef struct ProtobufCGrpcCallStatus {
 	size_t struct_size;
 	ProtobufCErrorCode code;
@@ -46,6 +64,9 @@ typedef struct ProtobufCGrpcCallStatus {
 	 *  struct_size that covers this member says there is one. Valid only
 	 *  during the callback. */
 	const ProtobufCError *error;
+	/** Of a client's call: whether no server can have processed it. Only a
+	 *  struct_size that covers this member says that it is set. */
+	ProtobufCGrpcUnprocessed unprocessed;
 } ProtobufCGrpcCallStatus;
 
 /** Upper-case name of a status code, e.g. "NOT_FOUND". */
