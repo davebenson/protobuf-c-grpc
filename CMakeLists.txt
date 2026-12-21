@@ -1147,6 +1147,14 @@ if(BUILD_TESTS)
     target_link_libraries(test-unprocessed protobuf-c-grpc-poll)
     add_test(NAME unprocessed COMMAND test-unprocessed)
     set_tests_properties(unprocessed PROPERTIES TIMEOUT 90)
+    add_executable(test-retry t/retry.c t/loop-backend-poll.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+    target_include_directories(test-retry PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t
+      ${CMAKE_CURRENT_BINARY_DIR}/examples)
+    target_link_libraries(test-retry protobuf-c-grpc-poll)
+    add_test(NAME retry COMMAND test-retry)
+    set_tests_properties(retry PROPERTIES TIMEOUT 120)
     if(TARGET protobuf-c-grpc-gcp AND BUILD_EXAMPLES)
       add_executable(gcp-service-account examples/gcp-service-account.c)
       target_link_libraries(gcp-service-account protobuf-c-grpc-gcp

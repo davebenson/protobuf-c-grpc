@@ -431,6 +431,9 @@ void protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 				    ProtobufCGrpc__IdMap *ids);
 /* cancel a call found in such a table */
 void protobuf_c_grpc__call_cancel(struct ClientCall *call);
+/* The client is being freed: a call that waits to try again ends instead. */
+void protobuf_c_grpc__call_abandon_wait(struct ClientCall *call);
+bool protobuf_c_grpc__call_is_waiting(const struct ClientCall *call);
 /* stop, or resume, giving a client call's stream more window */
 void protobuf_c_grpc__call_set_paused(struct ClientCall *call, bool paused);
 /* the same by ID, from any thread of a thread_safe client */

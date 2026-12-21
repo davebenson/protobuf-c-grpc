@@ -1,0 +1,282 @@
+/*
+ * Retrying after a status that the policy lists, with a wait between attempts:
+ * how many attempts, what the server is told, the deadline, a cancel, and a
+ * client that is freed, while the call waits. The server is a real one, whose
+ * handler fails a set number of times.
+ */
+#include "t/test-assert.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "protobuf-c-grpc/protobuf-c-grpc.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-retry.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-server-call.h"
+#include "greeter.svc.pb-c.h"
+#include "free-port.h"
+#include "loop-backend.h"
+
+static TestLoop *loop;
+static ProtobufCGrpcClient *client;
+
+/* ---- the server: fails the first `fail_first` requests with `fail_code` ---- */
+
+static int fail_first, n_requests;
+static ProtobufCErrorCode fail_code;
+static int previous[16];	/* what each request said of the attempts before it, or -1 */
+
+static void
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
+{
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+	size_t n, i;
+	const ProtobufCGrpcHeader *h =
+		protobuf_c_grpc_server_call_request_headers(protobuf_c_grpc_current_call(), &n);
+	char text[128];
+	int seen = -1;
+
+	(void) s;
+	for (i = 0; i < n; i++)
+		if (strcmp(h[i].name, "grpc-previous-rpc-attempts") == 0)
+			seen = atoi(h[i].value);
+	if (n_requests < 16)
+		previous[n_requests] = seen;
+	if (++n_requests <= fail_first) {
+		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(fail_code, "try again");
+
+		cl(NULL, &e, d);
+		return;
+	}
+	snprintf(text, sizeof text, "Hello, %s!", req->name);
+	reply.message = text;
+	cl(&reply, NULL, d);
+}
+
+static void
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		       ProtobufCPushStream *responses)
+{
+	(void) s; (void) req;
+	protobuf_c_push_stream_end(responses);
+}
+
+static void
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
+		Example__HelloReply__AsyncSvcClosure cl, void *d)
+{
+	(void) s;
+	protobuf_c_push_stream_discard(requests);
+	cl(NULL, NULL, d);
+}
+
+/* ---- one call ---- */
+
+typedef struct {
+	int fail_first;
+	ProtobufCErrorCode fail_code;
+	unsigned max_attempts;
+	uint32_t codes;
+	uint64_t initial_ms, max_ms;
+	uint64_t deadline_ms;		/* 0: none */
+	enum { NOTHING, CANCEL, FREE_CLIENT } action;
+	unsigned action_at_ms;
+} Case;
+
+typedef struct {
+	int calls;
+	ProtobufCErrorCode code;
+	char reply[64];
+	double elapsed_ms;
+} Result;
+
+static Result *result;
+static struct timespec began;
+static int64_t call_id;
+static int action;
+
+static double
+since(const struct timespec *t0)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (double) (t.tv_sec - t0->tv_sec) * 1e3 + (double) (t.tv_nsec - t0->tv_nsec) / 1e6;
+}
+
+static void
+on_status(const ProtobufCGrpcCallStatus *status, void *data)
+{
+	Result *r = data;
+
+	r->calls++;
+	r->code = status->code;
+	r->elapsed_ms = since(&began);
+	test_loop_stop(loop);
+}
+
+static void
+on_reply(const Example__HelloReply *r, const ProtobufCError *error, void *d)
+{
+	(void) error; (void) d;
+	if (r != NULL && result != NULL)
+		snprintf(result->reply, sizeof result->reply, "%s", r->message);
+}
+
+static void
+act(void *data)
+{
+	(void) data;
+	if (action == CANCEL)
+		protobuf_c_grpc_client_call_cancel(client, call_id);
+	else if (action == FREE_CLIENT) {
+		protobuf_c_grpc_client_free(client);
+		client = NULL;
+	}
+}
+
+static void
+run_case(const Case *c, Result *r)
+{
+	Example__Greeter__AsyncSvc greeter =
+		(Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	ProtobufCAsyncSvc *services[] = { &greeter.base };
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcClientServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
+	ProtobufCGrpcRetryPolicy *policy;
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClientCaller caller;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	ProtobufCGrpcIoSystem *tio = NULL;
+	void *timer = NULL;
+	unsigned port = test_free_port();
+	int i;
+
+	memset(r, 0, sizeof *r);
+	for (i = 0; i < 16; i++)
+		previous[i] = -2;
+	fail_first = c->fail_first;
+	fail_code = c->fail_code;
+	n_requests = 0;
+	result = r;
+	loop = test_loop_new();
+	so.io = test_loop_new_io(loop);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
+	co.host = "127.0.0.1";
+	co.port = port;
+	co.io = test_loop_new_io(loop);
+	client = protobuf_c_grpc_client_new(&co);
+	po.max_attempts = c->max_attempts;
+	po.retryable_codes = c->codes;
+	po.initial_backoff_ms = c->initial_ms;
+	po.max_backoff_ms = c->max_ms;
+	po.backoff_multiplier = 2;
+	policy = protobuf_c_grpc_retry_policy_new(&po);
+	cso.retry = policy;
+	test_assert(protobuf_c_grpc_client_caller_init(&caller,
+		protobuf_c_grpc_client_add_service(client,
+			&example__greeter__svc_descriptor, &cso)) == 0);
+	protobuf_c_grpc_retry_policy_unref(policy);
+	caller.status = on_status;
+	caller.data = r;
+	caller.timeout_ms = c->deadline_ms;
+	req.name = "x";
+	action = c->action;
+	if (c->action != NOTHING) {
+		tio = test_loop_new_io(loop);
+		tio->ref(tio);
+		timer = tio->timer_new(tio, act, NULL);
+		tio->timer_start(tio, timer, c->action_at_ms);
+	}
+	call_id = protobuf_c_grpc_client_call_next_id(client);
+	clock_gettime(CLOCK_MONOTONIC, &began);
+	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, NULL);
+	test_loop_run(loop);
+	test_assert(r->calls == 1);
+
+	if (client != NULL)
+		protobuf_c_grpc_client_free(client);
+	client = NULL;
+	protobuf_c_grpc_server_free(server);
+	if (tio != NULL) {
+		tio->timer_free(tio, timer);
+		tio->destroy(tio);
+	}
+	test_loop_run(loop);
+	test_assert(test_loop_close(loop) == 0);
+	result = NULL;
+}
+
+#define UNAVAILABLE PROTOBUF_C_GRPC_RETRY_CODE(PROTOBUF_C_ERROR_UNAVAILABLE)
+
+static void
+test_retries(void)
+{
+	Case c = { 2, PROTOBUF_C_ERROR_UNAVAILABLE, 5, UNAVAILABLE, 10, 40, 0, NOTHING, 0 };
+	Result r;
+
+	/* two failures, then the server takes it: the program sees only that */
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && strcmp(r.reply, "Hello, x!") == 0);
+	test_assert(n_requests == 3);
+	/* the server is told how many attempts came before: nothing the first time */
+	test_assert(previous[0] == -1 && previous[1] == 1 && previous[2] == 2);
+	puts("retry: after a listed status ok");
+
+	/* no more attempts than the policy allows: the call ends as the last did */
+	c.fail_first = 100;
+	c.max_attempts = 3;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 3);
+	puts("retry: no more than max_attempts ok");
+
+	/* a status that is not listed is not retried */
+	c.fail_first = 1;
+	c.fail_code = PROTOBUF_C_ERROR_NOT_FOUND;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_NOT_FOUND && n_requests == 1);
+	puts("retry: a status that is not listed ok");
+
+	/* a wait that the deadline does not allow is not made: the call ends now */
+	c.fail_first = 100;
+	c.fail_code = PROTOBUF_C_ERROR_UNAVAILABLE;
+	c.max_attempts = 5;
+	c.initial_ms = c.max_ms = 5000;
+	c.deadline_ms = 50;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1000);
+	puts("retry: the deadline ok");
+}
+
+static void
+test_waiting(void)
+{
+	/* always failing, with long waits: the call is waiting when the program acts */
+	Case c = { 1000, PROTOBUF_C_ERROR_UNAVAILABLE, 100, UNAVAILABLE, 3000, 3000, 0, CANCEL, 60 };
+	Result r;
+
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_CANCELLED && r.elapsed_ms < 1500);
+	puts("retry: a cancel during the wait ok");
+
+	c.action = FREE_CLIENT;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1500);
+	puts("retry: freeing the client during the wait ok");
+}
+
+int
+main(void)
+{
+	setvbuf(stdout, NULL, _IONBF, 0);
+	alarm(90);			/* a hang is a failure */
+	test_retries();
+	test_waiting();
+	return 0;
+}

@@ -297,6 +297,23 @@ struct ClientCall {
 					 * call is committed to an attempt */
 	size_t request_len;
 	unsigned transparent_retries;	/* how many attempts were made again for a refusal */
+	/* to make an attempt when no earlier one is left to copy from */
+	char *path;			/* of the method, as an attempt sends it */
+	const ProtobufCSvcMethodDescriptor *method;
+	unsigned method_index;
+	unsigned stream_flags;
+	ProtobufCGrpcValidator *vreq, *vresp;
+	int64_t call_id;
+	ProtobufCGrpc__IdMap *ids;	/* the table that the call is in */
+	unsigned n_started;		/* attempts made, transparent ones too */
+	/* retrying after a wait */
+	unsigned attempts_made;		/* by the policy: the first, and each after a wait */
+	uint64_t backoff_ms;		/* what the next wait is a share of; 0: not yet */
+	void *timer;			/* of the I/O system: the wait; NULL: none made */
+	bool waiting;			/* the timer is running, with a reference of the call's */
+	int last_code;			/* how the last attempt ended, which is how the call */
+	char *last_message;		/* ends if no other is made */
+	int last_unprocessed;
 	uint64_t deadline_ns;		/* absolute (now_ns() clock); 0: none; 1: it is due at
 					 * once, as a cancelled call is. Each attempt has a copy,
 					 * which its connection looks at. */
@@ -961,7 +978,26 @@ client_call_add_attempt(ClientCall *cc, CallAttempt *a)
 		cc->attempts->prev_attempt = a;
 	cc->attempts = a;
 	cc->n_attempts++;
+	cc->n_started++;
 	cc->refs++;
+}
+
+/* The attempt is freed: the call lets go of it, and goes with the last. */
+/* Let go of a reference to the call; the last frees it. */
+static void
+client_call_unref(ClientCall *cc)
+{
+	if (--cc->refs > 0)
+		return;
+	free(cc->request);
+	free(cc->path);
+	free(cc->last_message);
+	protobuf_c_grpc_retry_policy_unref(cc->policy);
+	free(cc->req_headers);
+	free(cc->cancel_text);
+	if (cc->response != NULL)
+		protobuf_c_message_free_unpacked(cc->response, NULL);
+	free(cc);
 }
 
 /* The attempt is freed: the call lets go of it, and goes with the last. */
@@ -979,15 +1015,7 @@ client_call_remove_attempt(CallAttempt *a)
 	cc->n_attempts--;
 	if (cc->winner == a)
 		cc->winner = NULL;	/* it is over: nobody is told of any more */
-	if (--cc->refs == 0) {
-		free(cc->request);
-		protobuf_c_grpc_retry_policy_unref(cc->policy);
-		free(cc->req_headers);
-		free(cc->cancel_text);
-		if (cc->response != NULL)
-			protobuf_c_message_free_unpacked(cc->response, NULL);
-		free(cc);
-	}
+	client_call_unref(cc);
 }
 
 /* How long the call has, as of `now`, in whole milliseconds, rounded up so
@@ -1062,8 +1090,10 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 static void
 call_unlink(CallAttempt *c)
 {
-	/* the last attempt to go takes the call out of the table, if it is still there */
+	/* the last attempt to go takes the call out of the table, if it is still there
+	 * (unless the call is waiting to make another, and is to be found) */
 	if (c->conn != NULL && !c->is_server && c->call != NULL && c->call->n_attempts == 1 &&
+	    !c->call->waiting &&
 	    protobuf_c_grpc__idmap_get(c->conn->ids, c->call_id) == c->call)
 		protobuf_c_grpc__idmap_remove(c->conn->ids, c->call_id);
 	if (c->conn == NULL)
@@ -3143,13 +3173,21 @@ static void
 client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *message,
 		   const ProtobufCError *error)
 {
-	if (!client_call_speaks(cc, a))
+	int unprocessed = a != NULL ? a->unprocessed : cc->last_unprocessed;
+
+	if (a != NULL ? !client_call_speaks(cc, a) : cc->finished)
 		return;			/* an attempt that lost ends unheard */
 	cc->finished = true;
-	if (a->conn != NULL)		/* no longer to be cancelled */
-		protobuf_c_grpc__idmap_remove(a->conn->ids, a->call_id);
+	if (cc->ids != NULL)		/* no longer to be cancelled */
+		protobuf_c_grpc__idmap_remove(cc->ids, cc->call_id);
+	if (cc->timer != NULL) {
+		ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+
+		io->timer_free(io, cc->timer);
+		cc->timer = NULL;
+	}
 	/* the producer of the requests is told that no more are wanted... */
-	if (a->requests != NULL) {
+	if (a != NULL && a->requests != NULL) {
 		protobuf_c_push_stream_cancel(a->requests);
 		call_resume_producer(a);
 	}
@@ -3173,11 +3211,11 @@ client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *messa
 	}
 	if (cc->status_func != NULL)	/* the very last thing */
 		protobuf_c_grpc__tell_status(cc->status_func, status, message,
-					      error, a->unprocessed,
+					      error, unprocessed,
 					      cc->status_data);
 }
 
-static bool client_call_retry(ClientCall *cc, CallAttempt *a);
+static bool client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *message);
 
 static void
 client_complete_fail(CallAttempt *c, int status, const char *message,
@@ -3201,7 +3239,7 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 	}
 #endif
 	call_mark_done(c, status, message);
-	if (status != PROTOBUF_C_ERROR_OK && client_call_retry(c->call, c)) {
+	if (status != PROTOBUF_C_ERROR_OK && client_call_retry(c->call, c, status, message)) {
 		/* another attempt was made: this one's end is not the call's, and
 		 * the program is told nothing of it */
 		protobuf_c_error_clear(&error);
@@ -3446,12 +3484,12 @@ client_submit(CallAttempt *c, uint64_t timeout_ms,
 	ProtobufCGrpcConn *conn = c->conn;
 	nghttp2_nv small[16], *nva = small;
 	size_t nnv = 0, i;
-	char timeout_hdr[16];
+	char timeout_hdr[16], previous[16];
 	nghttp2_data_reader dr;
 	int64_t sid;
 
-	if (n_extra + c->call->n_req_headers + 10 > sizeof small / sizeof small[0]) {
-		nva = malloc((n_extra + c->call->n_req_headers + 10) * sizeof(*nva));
+	if (n_extra + c->call->n_req_headers + 11 > sizeof small / sizeof small[0]) {
+		nva = malloc((n_extra + c->call->n_req_headers + 11) * sizeof(*nva));
 		if (nva == NULL)
 			return NGHTTP2_ERR_NOMEM;
 	}
@@ -3480,6 +3518,10 @@ client_submit(CallAttempt *c, uint64_t timeout_ms,
 		nv->value = (const uint8_t *) extra[i].value;
 		nv->valuelen = strlen(extra[i].value);
 		nv->flags = NGHTTP2_NV_FLAG_NEVER_INDEX;	/* both are copied */
+	}
+	if (c->call->n_started > 1) {	/* an attempt that is not the first */
+		snprintf(previous, sizeof previous, "%u", c->call->n_started - 1);
+		nva[nnv++] = nv_lit("grpc-previous-rpc-attempts", previous);
 	}
 	for (i = 0; i < c->call->n_req_headers; i++) {	/* the call's own */
 		nghttp2_nv *nv = &nva[nnv++];
@@ -3662,6 +3704,18 @@ client_call_cancel(ClientCall *cc, int code, const char *message)
 	CallAttempt *a;
 	bool live = false;
 
+	if (cc->waiting) {
+		/* the wait ends the call, from the loop: no callback runs from in here */
+		if (!cc->cancelled && !cc->finished) {
+			ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+
+			cc->cancelled = true;
+			cc->cancel_code = code;
+			cc->cancel_message = message;
+			io->timer_start(io, cc->timer, 0);
+		}
+		return;
+	}
 	for (a = cc->attempts; a != NULL; a = a->next_attempt)
 		if (!a->done && a->conn != NULL)
 			live = true;
@@ -3789,49 +3843,53 @@ client_attempt_send(CallAttempt *c, ClientService *cs, uint64_t timeout_ms)
 	}
 }
 
-/* An attempt ended and the call is not committed to any: if the server refused
- * it, which says that it processed nothing, and the call has a policy, make the
- * attempt again, once and at once (a transparent retry). True if another was
- * made: the call is then not over with this one. */
+/* A uniform number from 0 to `max`. Only for spreading out retries. */
+static uint64_t
+random_share(uint64_t max)
+{
+	if (max == 0)
+		return 0;
+	return (uint64_t) (((double) rand() / ((double) RAND_MAX + 1.0)) * (double) (max + 1));
+}
+
+/* Make an attempt of the call now, on the connection that the client has, from
+ * the request that the call keeps. False if there is none to make it on or no
+ * time left: nothing has been made then. */
 static bool
-client_call_retry(ClientCall *cc, CallAttempt *a)
+client_call_start_attempt(ClientCall *cc)
 {
 	ClientService *cs = cc->service;
-	const ProtobufCSvcDescriptor *d;
+	const ProtobufCSvcDescriptor *d = cs->base.descriptor;
 	ProtobufCGrpcConn *conn;
 	ProtobufCGrpcObservers *obs;
 	CallAttempt *n;
 	uint64_t left_ms;
 
-	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
-	    cc->winner != NULL || a->unprocessed != PROTOBUF_C_GRPC_UNPROCESSED_REFUSED ||
-	    cc->transparent_retries >= 1 || a->req_path == NULL)
+	if (cc->request == NULL || cc->path == NULL)
 		return false;
 	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
 		return false;
 	conn = cs->client ? protobuf_c_grpc__client_acquire_conn(cs->client) : cs->conn;
 	if (conn == NULL || conn->ng == NULL || conn->drain != DRAIN_NONE)
-		return false;		/* nowhere to go: this attempt's end is the call's */
+		return false;		/* nowhere to go */
 	n = call_new_attempt(conn, false, cc);
 	if (n == NULL)
 		return false;
-	n->req_path = xstrdup(a->req_path);
+	n->req_path = xstrdup(cc->path);
 	if (n->req_path == NULL) {
 		n->stream_gone = true;
 		call_mark_done(n, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		call_unref(n);
 		return false;
 	}
-	cc->transparent_retries++;
-	d = cs->base.descriptor;
 	obs = cs->client ? protobuf_c_grpc__client_obs(cs->client) : conn->obs;
-	n->call_id = a->call_id;
-	call_count_start(n, obs, d, a->method_index, cc->n_req_headers, cc->req_headers);
-	n->method = a->method;
-	n->method_index = a->method_index;
-	n->vreq = a->vreq;
-	n->vresp = a->vresp;
-	n->stream_flags = a->stream_flags;
+	n->call_id = cc->call_id;
+	call_count_start(n, obs, d, cc->method_index, cc->n_req_headers, cc->req_headers);
+	n->method = cc->method;
+	n->method_index = cc->method_index;
+	n->vreq = cc->vreq;
+	n->vresp = cc->vresp;
+	n->stream_flags = cc->stream_flags;
 	n->out_comp = choose_compressor(conn, cc->compression, conn->accept->known,
 					conn->accept->mask);
 	n->deadline_ns = cc->deadline_ns;
@@ -3843,6 +3901,136 @@ client_call_retry(ClientCall *cc, CallAttempt *a)
 	}
 	n->out_finished = true;		/* one request: no more is queued */
 	client_attempt_send(n, cs, left_ms);
+	return true;
+}
+
+/* Would the policy have the call try again after a wait, if an attempt ended
+ * with `status`? */
+static bool
+client_call_retries_after(const ClientCall *cc, int status)
+{
+	const ProtobufCGrpcRetryPolicyOptions *o;
+
+	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
+	    cc->winner != NULL || cc->service->client == NULL)
+		return false;
+	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
+	if (o->transparent_only || o->allow_hedging || cc->attempts_made >= o->max_attempts)
+		return false;
+	return status > 0 && status <= PROTOBUF_C_ERROR_UNAUTHENTICATED &&
+	       (o->retryable_codes & PROTOBUF_C_GRPC_RETRY_CODE(status)) != 0;
+}
+
+/* End a call that has no attempt, because it was waiting to make one. */
+static void
+client_call_end(ClientCall *cc, int status, const char *message, int unprocessed)
+{
+	const ProtobufCGrpcConnOptions *o;
+	ProtobufCError error;
+
+	if (cc->finished)
+		return;
+	cc->last_unprocessed = unprocessed;
+	protobuf_c_error_init(&error);
+	error.code = (ProtobufCErrorCode) status;
+	error.message = message;
+	o = protobuf_c_grpc__client_options(cc->service->client);
+	if (o != NULL && o->on_call_done != NULL)
+		protobuf_c_grpc__call_done(o->on_call_done, cc->method, status, message,
+					    &error, unprocessed, o->user_data);
+	client_call_finish(cc, NULL, status, message, &error);
+}
+
+/* The wait is over: make the next attempt, or end the call as it ended (or as
+ * the program cancelled it, meanwhile). */
+static void
+client_call_wait_over(void *data)
+{
+	ClientCall *cc = data;
+
+	cc->waiting = false;
+	if (cc->cancelled)
+		client_call_end(cc, cc->cancel_code, cc->cancel_message,
+				PROTOBUF_C_GRPC_PROCESSED);
+	else if (client_call_start_attempt(cc))
+		cc->attempts_made++;
+	else
+		client_call_end(cc, cc->last_code, cc->last_message, cc->last_unprocessed);
+	client_call_unref(cc);		/* the timer's */
+}
+
+bool
+protobuf_c_grpc__call_is_waiting(const ClientCall *cc)
+{
+	return cc->waiting;
+}
+
+/* Called as the client is freed, for a call that is waiting: it will not make
+ * another attempt, and ends as the last did. */
+void
+protobuf_c_grpc__call_abandon_wait(ClientCall *cc)
+{
+	ProtobufCGrpcIoSystem *io;
+
+	if (!cc->waiting)
+		return;
+	io = protobuf_c_grpc__client_io(cc->service->client);
+	io->timer_stop(io, cc->timer);
+	cc->waiting = false;
+	cc->refs++;			/* the callbacks may drop the program's */
+	client_call_end(cc, cc->last_code, cc->last_message, cc->last_unprocessed);
+	client_call_unref(cc);		/* the timer's */
+	client_call_unref(cc);
+}
+
+/* The attempt `a` ended with `status` and the call is not committed to any. If
+ * the policy has the call try again, do so: the server refused the attempt
+ * (which says that it processed nothing), at once and only once; or the status
+ * is one that the policy lists, after a wait. True if that is so: the call is
+ * then not over with this attempt, and the program is told nothing of it. */
+static bool
+client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *message)
+{
+	ClientService *cs = cc->service;
+	const ProtobufCGrpcRetryPolicyOptions *o;
+	ProtobufCGrpcIoSystem *io;
+	uint64_t left_ms, delay;
+
+	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
+	    cc->winner != NULL)
+		return false;
+	if (a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED) {
+		if (cc->transparent_retries >= 1)
+			return false;
+		cc->transparent_retries++;
+		return client_call_start_attempt(cc);
+	}
+	if (!client_call_retries_after(cc, status))
+		return false;
+	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
+	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
+		return false;
+	/* the wait is a random share of the backoff, which then grows */
+	if (cc->backoff_ms == 0)
+		cc->backoff_ms = o->initial_backoff_ms;
+	delay = random_share(cc->backoff_ms);
+	if (left_ms != 0 && delay >= left_ms)
+		return false;		/* there would be no time to try again */
+	cc->backoff_ms = (uint64_t) ((double) cc->backoff_ms * o->backoff_multiplier);
+	if (cc->backoff_ms > o->max_backoff_ms)
+		cc->backoff_ms = o->max_backoff_ms;
+	io = protobuf_c_grpc__client_io(cs->client);
+	if (cc->timer == NULL)
+		cc->timer = io->timer_new(io, client_call_wait_over, cc);
+	if (cc->timer == NULL)
+		return false;
+	free(cc->last_message);
+	cc->last_message = message != NULL ? xstrdup(message) : NULL;
+	cc->last_code = status;
+	cc->last_unprocessed = a->unprocessed;
+	cc->waiting = true;
+	cc->refs++;			/* the timer's, until it runs */
+	io->timer_start(io, cc->timer, delay);
 	return true;
 }
 
@@ -3965,6 +4153,12 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	c->call->status_data = t->status_data;
 	c->call->service = cs;
 	c->call->compression = t->compression;
+	c->call->call_id = c->call_id;
+	c->call->method = m;
+	c->call->method_index = index;
+	c->call->stream_flags = c->stream_flags;
+	c->call->vreq = c->vreq;
+	c->call->vresp = c->vresp;
 	c->out_comp = choose_compressor(conn, t->compression, conn->accept->known,
 					conn->accept->mask);
 	c->call->headers_func = t->headers_func;
@@ -4008,6 +4202,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		return;
 	}
 	c->req_path = path;		/* owned by the call from here on */
+	c->call->ids = conn->ids;
 	/* From here on the call sees to the outcome and to both streams. */
 	if (data->requests != NULL) {
 		ProtobufCPushStream *s = data->requests;
@@ -4063,11 +4258,17 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			size_t len = protobuf_c_message_get_packed_size(input);
 			uint8_t *bytes = malloc(len ? len : 1);
 
-			if (bytes != NULL) {
+			c->call->path = bytes != NULL ? xstrdup(c->req_path) : NULL;
+			if (bytes != NULL && c->call->path != NULL) {
 				protobuf_c_message_pack(input, bytes);
 				c->call->request = bytes;
 				c->call->request_len = len;
 				c->call->policy = protobuf_c_grpc_retry_policy_ref(policy);
+				c->call->attempts_made = 1;
+			} else {
+				free(bytes);
+				free(c->call->path);
+				c->call->path = NULL;
 			}
 		}
 	}
@@ -4666,8 +4867,12 @@ end_headers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 	}
 	client_learn_accept(c);
 	if (fin) {
-		/* the headers and the trailers in one */
-		client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILERS_ONLY);
+		/* the headers and the trailers in one: a status that the call is to
+		 * try again after is not a response, and the program hears nothing of it */
+		if (c->grpc_status >= 0 && client_call_retries_after(c->call, c->grpc_status))
+			rcv_clear(c);
+		else
+			client_deliver_headers(c, PROTOBUF_C_GRPC_HEADERS_TRAILERS_ONLY);
 		c->remote_ended = true;
 		client_finish_from_trailers(c);
 	} else {

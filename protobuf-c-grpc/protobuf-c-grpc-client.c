@@ -668,6 +668,19 @@ protobuf_c_grpc_client_free(ProtobufCGrpcClient *c)
 	}
 	c->shutting_down = true;
 	c->prov.shutdown(c->prov.self);
+	/* a call that waits to try again, with no connection, ends too */
+	for (;;) {
+		size_t i;
+		struct ClientCall *waiting = NULL;
+
+		for (i = 0; i < c->calls.n_slots && waiting == NULL; i++)
+			if (c->calls.slots[i].id != 0 &&
+			    protobuf_c_grpc__call_is_waiting(c->calls.slots[i].value))
+				waiting = c->calls.slots[i].value;
+		if (waiting == NULL)
+			break;
+		protobuf_c_grpc__call_abandon_wait(waiting);
+	}
 	client_finalize_if_done(c);
 }
 
