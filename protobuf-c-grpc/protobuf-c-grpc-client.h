@@ -206,6 +206,19 @@ typedef struct ProtobufCGrpcClientServiceOptions {
 	 * ProtobufCGrpcServiceOptions::path if it has another. Copied.
 	 */
 	const char *path;
+	/**
+	 * A retry policy (protobuf-c-grpc-retry.h) for every method of the
+	 * service, or NULL for none. Give this or `method_retries`, not both. A
+	 * reference is taken.
+	 */
+	ProtobufCGrpcRetryPolicy *retry;
+	/**
+	 * Or one for each method, in the order of the descriptor's methods (so
+	 * `n_method_retries` is its `n_methods`); a NULL entry has none. A
+	 * reference is taken to each, and the array is copied.
+	 */
+	size_t n_method_retries;
+	ProtobufCGrpcRetryPolicy *const *method_retries;
 } ProtobufCGrpcClientServiceOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT \
@@ -252,6 +265,13 @@ ProtobufCAsyncSvc *protobuf_c_grpc_client_try_add_service(
 	ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *descriptor,
 	const ProtobufCGrpcClientServiceOptions *options, ProtobufCError *error);
+
+/** The retry policy of a method of a service that
+ *  protobuf_c_grpc_client_add_service() made, or NULL if it has none. It is
+ *  not a reference of the caller's; `method_index` is the index in the
+ *  descriptor. */
+ProtobufCGrpcRetryPolicy *protobuf_c_grpc_client_service_retry_policy(
+	const ProtobufCAsyncSvc *service, unsigned method_index);
 
 /** The handle that protobuf_c_grpc_client_add_service() made for the
  *  service of this name, or NULL if the client has none. */

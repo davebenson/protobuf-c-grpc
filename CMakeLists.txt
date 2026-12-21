@@ -223,6 +223,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-pump.c
   protobuf-c-grpc/protobuf-c-grpc-server.c
   protobuf-c-grpc/protobuf-c-grpc-client.c
+  protobuf-c-grpc/protobuf-c-grpc-retry.c
   protobuf-c-grpc/protobuf-c-grpc-subchannel.c
   protobuf-c-grpc/protobuf-c-grpc-sync.c
   protobuf-c-grpc/protobuf-c-grpc-threadpool.c
@@ -263,6 +264,7 @@ install(FILES
   protobuf-c-grpc/protobuf-c-grpc-server-call.h
   protobuf-c-grpc/protobuf-c-grpc-client.h
   protobuf-c-grpc/protobuf-c-grpc-client-call.h
+  protobuf-c-grpc/protobuf-c-grpc-retry.h
   protobuf-c-grpc/protobuf-c-grpc-error.h
   protobuf-c-grpc/protobuf-c-grpc-streams.h
   protobuf-c-grpc/protobuf-c-grpc-svc.h
@@ -1129,6 +1131,14 @@ if(BUILD_TESTS)
     target_link_libraries(test-poll protobuf-c-grpc-poll)
     add_test(NAME poll COMMAND test-poll)
     set_tests_properties(poll PROPERTIES TIMEOUT 60)
+    add_executable(test-retry-policy t/retry-policy.c
+      ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+    target_include_directories(test-retry-policy PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/t
+      ${CMAKE_CURRENT_BINARY_DIR}/examples)
+    target_link_libraries(test-retry-policy protobuf-c-grpc-poll)
+    add_test(NAME retry-policy COMMAND test-retry-policy)
+    set_tests_properties(retry-policy PROPERTIES TIMEOUT 60)
     if(TARGET protobuf-c-grpc-gcp AND BUILD_EXAMPLES)
       add_executable(gcp-service-account examples/gcp-service-account.c)
       target_link_libraries(gcp-service-account protobuf-c-grpc-gcp

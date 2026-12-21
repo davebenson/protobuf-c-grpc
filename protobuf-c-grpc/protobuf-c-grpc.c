@@ -19,6 +19,7 @@
 
 #include "protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-features.h"
+#include "protobuf-c-grpc-retry.h"
 #if PROTOBUF_C_GRPC_HAVE_REGISTRY
 #include "protobuf-c-grpc-status.h"
 #endif
@@ -97,6 +98,8 @@ struct ClientService {
 	ProtobufCGrpcMethodValidators *validators;	/* channel mode: by method, or NULL */
 	char *path;		/* channel mode: what its methods are under, or
 				 * NULL for "/" and the service's name */
+	ProtobufCGrpcRetryPolicy *retry;		/* for every method, or NULL */
+	ProtobufCGrpcRetryPolicy **method_retries;	/* or by method, or NULL */
 };
 
 /* ProtobufCGrpcConn::drain: winding a connection down */
@@ -3908,10 +3911,47 @@ void
 protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service)
 {
 	ClientService *cs = (ClientService *) service;
+	size_t i;
 
 	protobuf_c_grpc__validators_free(service->descriptor->n_methods, cs->validators);
-	free(((ClientService *) service)->path);
+	protobuf_c_grpc_retry_policy_unref(cs->retry);
+	for (i = 0; cs->method_retries != NULL && i < service->descriptor->n_methods; i++)
+		protobuf_c_grpc_retry_policy_unref(cs->method_retries[i]);
+	free(cs->method_retries);
+	free(cs->path);
 	free(service);
+}
+
+int
+protobuf_c_grpc__client_service_set_retry(ProtobufCAsyncSvc *service,
+					  ProtobufCGrpcRetryPolicy *retry, size_t n,
+					  ProtobufCGrpcRetryPolicy *const *method_retries)
+{
+	ClientService *cs = (ClientService *) service;
+	size_t i;
+
+	if (method_retries != NULL) {
+		cs->method_retries = calloc(n, sizeof *cs->method_retries);
+		if (cs->method_retries == NULL)
+			return -1;
+		for (i = 0; i < n; i++)
+			cs->method_retries[i] =
+				protobuf_c_grpc_retry_policy_ref(method_retries[i]);
+	}
+	cs->retry = protobuf_c_grpc_retry_policy_ref(retry);
+	return 0;
+}
+
+ProtobufCGrpcRetryPolicy *
+protobuf_c_grpc_client_service_retry_policy(const ProtobufCAsyncSvc *service,
+					    unsigned method_index)
+{
+	const ClientService *cs = (const ClientService *) service;
+
+	if (cs->method_retries != NULL)
+		return method_index < service->descriptor->n_methods ?
+			cs->method_retries[method_index] : NULL;
+	return cs->retry;
 }
 
 const char *

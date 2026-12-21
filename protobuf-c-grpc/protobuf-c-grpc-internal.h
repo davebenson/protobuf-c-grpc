@@ -511,6 +511,11 @@ ProtobufCAsyncSvc *protobuf_c_grpc__client_service_new(
 	ProtobufCGrpcClient *client, const ProtobufCSvcDescriptor *d,
 	uint64_t timeout_ms);
 void protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service);
+/* Give a handle its retry policies (references are taken): `retry` for every
+ * method, or `method_retries` (`n` of them, or NULL). 0, or -1 if out of memory. */
+int protobuf_c_grpc__client_service_set_retry(ProtobufCAsyncSvc *service,
+	ProtobufCGrpcRetryPolicy *retry, size_t n,
+	ProtobufCGrpcRetryPolicy *const *method_retries);
 
 /* A copy of a message and everything it owns, in one allocation, released by
  * protobuf_c_grpc_message_copy_free() and nothing else

@@ -14,6 +14,10 @@
 #include <sys/types.h>
 
 #include <protobuf-c/protobuf-c.h>
+
+/** A client's retry policy; see protobuf-c-grpc-retry.h. */
+typedef struct ProtobufCGrpcRetryPolicy ProtobufCGrpcRetryPolicy;
+
 #include <protobuf-c-grpc/protobuf-c-grpc-svc.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-streams.h>
 

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "protobuf-c-grpc-internal.h"
+#include "protobuf-c-grpc-retry.h"
 #include "protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc-subchannel.h"
 
@@ -512,6 +513,9 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 	ProtobufCAsyncSvc **h;
 	char *path;
 	size_t i;
+	ProtobufCGrpcRetryPolicy *retry = NULL;
+	size_t n_method_retries = 0;
+	ProtobufCGrpcRetryPolicy *const *method_retries = NULL;
 
 	if (c->shutting_down) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
@@ -526,6 +530,25 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 	if (options != NULL && options->struct_size <
 	    offsetof(ProtobufCGrpcClientServiceOptions, path) + sizeof options->path)
 		options = NULL;
+	if (options != NULL && options->struct_size >=
+	    offsetof(ProtobufCGrpcClientServiceOptions, method_retries) +
+	    sizeof options->method_retries) {
+		retry = options->retry;
+		n_method_retries = options->n_method_retries;
+		method_retries = options->method_retries;
+	}
+	if (retry != NULL && method_retries != NULL) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"%s: give a retry policy for every method or for each, not both",
+			descriptor->name);
+		return NULL;
+	}
+	if (method_retries != NULL && n_method_retries != descriptor->n_methods) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"%s: %zu retry policies for %u methods", descriptor->name,
+			n_method_retries, (unsigned) descriptor->n_methods);
+		return NULL;
+	}
 	if (options != NULL && options->path != NULL) {
 		if (!protobuf_c_grpc__service_path_ok(options->path)) {
 			protobuf_c_grpc__error_set(error,
@@ -566,6 +589,13 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 		return NULL;
 	}
 	protobuf_c_grpc__client_service_set_path(svc, path);	/* now its own */
+	if (protobuf_c_grpc__client_service_set_retry(svc, retry, n_method_retries,
+						      method_retries) != 0) {
+		protobuf_c_grpc__client_service_free(svc);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
+		return NULL;
+	}
 	if (protobuf_c_grpc__obs_service_added(&c->obs, descriptor) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,

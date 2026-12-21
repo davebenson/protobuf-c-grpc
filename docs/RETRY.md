@@ -1,6 +1,8 @@
 # Retries and hedging: design note
 
-Status: proposed. Nothing here is implemented. It follows gRPC's retry design,
+Status: proposed, and stage 1 begun: the policy object
+(`protobuf-c-grpc-retry.h`) and the policies in the options of `add_service()`
+exist, and nothing uses them yet. It follows gRPC's retry design,
 [gRFC A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md),
 where it can.
 

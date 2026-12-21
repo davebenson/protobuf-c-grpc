@@ -68,7 +68,7 @@ EXTRA_DIST = CMakeLists.txt $(EXTRA_DIST_TOOLS) \
 	protobuf-c-grpc/protobuf-c-grpc-internal.h protobuf-c-grpc/protobuf-c-grpc-subchannel.h \
 	protobuf-c-grpc/protobuf-c-grpc-idmap.h \
 	t/unpack.proto t/unpack.c t/loopback.proto t/loopback.c t/endpoints.c t/client.c t/protocol.c \
-	t/bulk.c t/poll.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
+	t/bulk.c t/poll.c t/retry-policy.c t/dispatch.c t/loop-backend.h t/loop-backend-uv.c t/loop-backend-poll.c t/uring.c t/loop-backend-uring.c t/epoll.c t/loop-backend-epoll.c t/password.c t/oauth.c t/oauth-curl.c t/http1.c oauth/token-response.proto \
 	t/loop-backend-dispatch.c t/loop-backend-dispatch-embed.c \
 	t/threads.c t/threads-server.c t/idmap.c t/status.c t/status-calls.c t/sync.c t/syncclient.c t/flow-threads.c t/pipe.c t/file.c t/cancel.c t/keepalive.c t/lb.c t/syncsvc.c t/auth.c t/stats.c t/prometheus.c t/prometheus-labels.c t/otlp.c t/log.c t/trace.c t/validator.c docs/EVENTS.md libprotobuf-c-grpc-prometheus.pc.in docs/METRICS.md t/basic-auth.c t/mtls.c t/glib.c t/glib-iterate.h t/loop-backend-glib.c \
 	t/test-assert.h t/stream-helpers.h t/service-helpers.h t/free-port.h t/tls-backend.h t/tls-backend-openssl.c t/tls-backend-gnutls.c t/tls-test-certs.h t/tls-interop.c \
@@ -93,6 +93,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	protobuf-c-grpc/protobuf-c-grpc-pump.c \
 	protobuf-c-grpc/protobuf-c-grpc-server.c \
 	protobuf-c-grpc/protobuf-c-grpc-client.c \
+	protobuf-c-grpc/protobuf-c-grpc-retry.c \
 	protobuf-c-grpc/protobuf-c-grpc-subchannel.c \
 	protobuf-c-grpc/protobuf-c-grpc-sync.c \
 	protobuf-c-grpc/protobuf-c-grpc-threadpool.c \
@@ -158,6 +159,7 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc-server-call.h \
 	protobuf-c-grpc/protobuf-c-grpc-client.h \
 	protobuf-c-grpc/protobuf-c-grpc-client-call.h \
+	protobuf-c-grpc/protobuf-c-grpc-retry.h \
 	protobuf-c-grpc/protobuf-c-grpc-conn.h \
 	protobuf-c-grpc/protobuf-c-grpc-synchronous.h \
 	protobuf-c-grpc/protobuf-c-grpc-io.h \
@@ -662,8 +664,12 @@ t_test_endpoints_uv_LDADD = libprotobuf-c-grpc-uv.la libprotobuf-c-grpc-openssl.
 	libprotobuf-c-grpc.la $(LIBUV_LIBS) $(OPENSSL_LIBS) $(PROTOBUF_C_LIBS)
 endif
 if BUILD_POLL_TESTS
-check_PROGRAMS += t/test-poll t/test-client-poll t/test-bulk-poll
-TESTS += t/test-poll t/test-client-poll t/test-bulk-poll
+check_PROGRAMS += t/test-poll t/test-client-poll t/test-bulk-poll t/test-retry-policy
+TESTS += t/test-poll t/test-client-poll t/test-bulk-poll t/test-retry-policy
+t_test_retry_policy_SOURCES = t/retry-policy.c
+nodist_t_test_retry_policy_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_retry_policy_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_retry_policy_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 t_test_poll_SOURCES = t/poll.c
 t_test_poll_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 t_test_client_poll_SOURCES = t/client.c t/loop-backend-poll.c

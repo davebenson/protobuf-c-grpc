@@ -530,7 +530,8 @@ def render_guide(g):
 GROUPS = [
     ("Core", {
         "grpc": "This Library", "grpc-server": "Server",
-        "grpc-client": "Client", "grpc-common": "Common",
+        "grpc-client": "Client", "grpc-retry": "Retry Policies",
+        "grpc-common": "Common",
         "grpc-synchronous": "Synchronous Clients",
         "grpc-conn": "Raw Connections",
         "grpc-svc-descriptor": "Service Descriptors",
