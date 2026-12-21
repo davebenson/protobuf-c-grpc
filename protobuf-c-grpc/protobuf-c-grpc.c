@@ -32,7 +32,7 @@
 #define SEND_LOW_WATER ((size_t) 32 * 1024)
 #define HTTP2_CANCEL 8u
 
-typedef struct Call Call;
+typedef struct CallAttempt CallAttempt;
 typedef struct ClientService ClientService;
 
 /* The address of the other end of a server connection, and as text. */
@@ -62,7 +62,7 @@ struct ProtobufCGrpcConn {
 	ProtobufCGrpc__AcceptState own_accept;
 	ProtobufCGrpc__AcceptState *accept;
 	ProtobufCGrpc__Failure failure;	/* why the connection failed */
-	Call *calls;			/* all live calls, doubly linked */
+	CallAttempt *calls;			/* all live calls, doubly linked */
 	ClientService *client_services;
 	int64_t last_call_id;		/* of a connection used by itself */
 	ProtobufCGrpc__IdMap *ids;	/* client calls under way, by ID: */
@@ -116,7 +116,7 @@ enum {
 #define DRAIN_LINGER_NS ((uint64_t) 100 * 1000000u)
 #define DEFAULT_KEEPALIVE_TIMEOUT_MS 20000u
 
-/* Call::auth_state: the authenticator's verdict for a server call */
+/* CallAttempt::auth_state: the authenticator's verdict for a server call */
 enum {
 	AUTH_NONE,		/* no authenticator, or not asked yet */
 	AUTH_CHECKING,		/* inside check(): a reply now is the fast path */
@@ -125,7 +125,7 @@ enum {
 	AUTH_DONE
 };
 
-/* Call::cred_state: the same for the credentials of a client call */
+/* CallAttempt::cred_state: the same for the credentials of a client call */
 enum {
 	CRED_NONE,
 	CRED_CHECKING,
@@ -134,15 +134,18 @@ enum {
 };
 
 /*
- * One RPC. Reference counted: one reference is held by the nghttp2 stream
+ * One HTTP/2 stream of a connection: on a server, the whole of an RPC; on a
+ * client, one attempt at one (so far the only one: see docs/RETRY.md, where
+ * the call that has the attempts is to be a Call of its own). Reference
+ * counted: one reference is held by the nghttp2 stream
  * (dropped at stream close or connection free), one by a client's stream of
  * requests until the application finishes it, and one by the server-side
  * response closure or stream until the handler has had its last chance to use
  * it.
  */
-struct Call {
+struct CallAttempt {
 	ProtobufCGrpcConn *conn;		/* NULL once the connection is gone */
-	Call *prev, *next;
+	CallAttempt *prev, *next;
 	int refs;
 	bool is_server;
 	int64_t stream_id;
@@ -295,7 +298,7 @@ typedef struct ServerCall_ {
 	int refs;			/* the call's, and the users' */
 	int user_refs;			/* those that came from _ref() */
 	bool in_handler;		/* the handler's invoke() is running */
-	Call *call;			/* NULL once the call is gone */
+	CallAttempt *call;			/* NULL once the call is gone */
 	bool thread_safe;		/* the server is: `home` is its loop thread */
 	pthread_t home;
 	char *principal;
@@ -324,8 +327,8 @@ typedef struct ServerCall_ {
 } ServerCall;
 
 static int credential_header_ok(const ProtobufCGrpcHeader *h);
-static void call_unref(Call *c);
-static void server_send_initial(Call *c);
+static void call_unref(CallAttempt *c);
+static void server_send_initial(CallAttempt *c);
 
 static void
 server_call_unref(ServerCall *m)
@@ -350,7 +353,7 @@ server_call_unref(ServerCall *m)
 /* The call is over, with `status`: tell whoever the handler asked to be told
  * (once). */
 static void
-server_call_ended(Call *c, int status)
+server_call_ended(CallAttempt *c, int status)
 {
 	ServerCall *m = c->meta;
 	ProtobufCGrpcStatusFunc func;
@@ -380,7 +383,7 @@ server_call_ended(Call *c, int status)
 /* The library ends the call, not the handler: the client cancelled it, the
  * deadline passed, the connection went. */
 static void
-server_note_cancelled(Call *c)
+server_note_cancelled(CallAttempt *c)
 {
 	if (c->meta != NULL) {
 		pthread_mutex_lock(&c->meta->mu);
@@ -664,7 +667,7 @@ conn_note(ProtobufCGrpcConn *conn, ProtobufCGrpcEventKind kind,
 }
 
 static void
-call_event_init(Call *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind kind,
+call_event_init(CallAttempt *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind kind,
 		ProtobufCGrpcLogLevel level)
 {
 	conn_event_init(c->conn, ev, kind, level);
@@ -678,7 +681,7 @@ call_event_init(Call *c, ProtobufCGrpcEvent *ev, ProtobufCGrpcEventKind kind,
 /* Does anybody want an event of this kind and level for the call: an observer
  * of the server or client, or the call's tracer? */
 static int
-call_wants(const Call *c, ProtobufCGrpcEventKind kind, ProtobufCGrpcLogLevel level)
+call_wants(const CallAttempt *c, ProtobufCGrpcEventKind kind, ProtobufCGrpcLogLevel level)
 {
 	return (c->obs != NULL && OBS_WANTS_AT(c->obs, kind, level)) ||
 	       (c->tracer != NULL && (c->tracer->interest & EV_BIT(kind)) &&
@@ -687,7 +690,7 @@ call_wants(const Call *c, ProtobufCGrpcEventKind kind, ProtobufCGrpcLogLevel lev
 
 /* Tell them, as call_wants() said. */
 static void
-call_emit(Call *c, ProtobufCGrpcEvent *ev)
+call_emit(CallAttempt *c, ProtobufCGrpcEvent *ev)
 {
 	if (c->obs != NULL && OBS_WANTS_AT(c->obs, ev->kind, ev->level))
 		protobuf_c_grpc__obs_emit(c->obs, ev, c->obs_state);
@@ -701,7 +704,7 @@ call_emit(Call *c, ProtobufCGrpcEvent *ev)
 /* The observers hear of the call from now on, if any wants to; and the
  * program is asked whether to trace it (`hdrs` are the request's headers). */
 static void
-call_count_start(Call *c, ProtobufCGrpcObservers *obs,
+call_count_start(CallAttempt *c, ProtobufCGrpcObservers *obs,
 		 const ProtobufCSvcDescriptor *d, unsigned method_index,
 		 size_t n_hdrs, const ProtobufCGrpcHeader *hdrs)
 {
@@ -752,7 +755,7 @@ call_count_start(Call *c, ProtobufCGrpcObservers *obs,
 /* Response headers (a client's, as they came; a server's, as it sends them):
  * `which` is "initial" or "trailers". */
 static void
-call_note_headers(Call *c, const char *which, size_t n, const ProtobufCGrpcHeader *h)
+call_note_headers(CallAttempt *c, const char *which, size_t n, const ProtobufCGrpcHeader *h)
 {
 	if (n > 0 && call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS, PROTOBUF_C_GRPC_LOG_DEBUG)) {
 		ProtobufCGrpcEvent ev;
@@ -766,7 +769,7 @@ call_note_headers(Call *c, const char *which, size_t n, const ProtobufCGrpcHeade
 	}
 }
 
-/* A call that fails before there is a Call to tell the observers of it with:
+/* A call that fails before there is a CallAttempt to tell the observers of it with:
  * it begins and ends at once. */
 static void
 count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor *d,
@@ -805,7 +808,7 @@ count_instant_failure(ProtobufCGrpcObservers *obs, const ProtobufCSvcDescriptor 
 
 /* A message could not be taken, or was refused by a validator: `text` is why. */
 static void
-call_message_error_text(Call *c, int status, ProtobufCGrpcLogLevel level, const char *text)
+call_message_error_text(CallAttempt *c, int status, ProtobufCGrpcLogLevel level, const char *text)
 {
 	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR, level)) {
 		ProtobufCGrpcEvent ev;
@@ -820,7 +823,7 @@ call_message_error_text(Call *c, int status, ProtobufCGrpcLogLevel level, const 
 /* A validator refused a message of the call: a request is the caller's doing, a
  * warning; a response is somebody's bug, an error. */
 static void
-call_validation_failed(Call *c, bool response, int status, const char *text)
+call_validation_failed(CallAttempt *c, bool response, int status, const char *text)
 {
 	ProtobufCGrpcLogLevel level = response ? PROTOBUF_C_GRPC_LOG_ERROR : PROTOBUF_C_GRPC_LOG_WARN;
 
@@ -839,7 +842,7 @@ call_validation_failed(Call *c, bool response, int status, const char *text)
  * c->val_msg: the message that a validator refused is a request on a server, a
  * response on a client). */
 static void
-call_message_error(Call *c, int status)
+call_message_error(CallAttempt *c, int status)
 {
 	if (c->val_msg != NULL)
 		call_validation_failed(c, !c->is_server, status, c->val_msg);
@@ -850,7 +853,7 @@ call_message_error(Call *c, int status)
 
 /* A message of `len` bytes came for the call (`c->msg_len` of them on the wire). */
 static void
-call_note_received(size_t len, Call *c)
+call_note_received(size_t len, CallAttempt *c)
 {
 	size_t wire = c->msg_compressed ? c->msg_len : len;
 
@@ -869,7 +872,7 @@ call_note_received(size_t len, Call *c)
 
 /* The call's final status is determined: say so, once. */
 static void
-call_mark_done(Call *c, int status, const char *message)
+call_mark_done(CallAttempt *c, int status, const char *message)
 {
 	c->done = 1;
 	if (c->is_server)
@@ -912,10 +915,10 @@ protobuf_c_grpc__conn_set_wake(ProtobufCGrpcConn *conn, void (*wake)(void *),
 	conn->wake_data = data;
 }
 
-static Call *
+static CallAttempt *
 call_new(ProtobufCGrpcConn *conn, bool is_server)
 {
-	Call *c = calloc(1, sizeof(*c));
+	CallAttempt *c = calloc(1, sizeof(*c));
 	if (c == NULL)
 		return NULL;
 	c->conn = conn;
@@ -932,7 +935,7 @@ call_new(ProtobufCGrpcConn *conn, bool is_server)
 }
 
 static void
-call_unlink(Call *c)
+call_unlink(CallAttempt *c)
 {
 	if (c->conn != NULL && !c->is_server &&
 	    protobuf_c_grpc__idmap_get(c->conn->ids, c->call_id) == c)
@@ -951,7 +954,7 @@ call_unlink(Call *c)
 
 /* the strings of the part of the response being collected */
 static void
-rcv_clear(Call *c)
+rcv_clear(CallAttempt *c)
 {
 	size_t i;
 
@@ -1003,7 +1006,7 @@ protobuf_c_grpc_header_is_binary(const char *name)
 }
 
 static void
-call_unref(Call *c)
+call_unref(CallAttempt *c)
 {
 	if (--c->refs > 0)
 		return;
@@ -1053,7 +1056,7 @@ call_unref(Call *c)
 }
 
 static int
-call_pend_reserve(Call *c, size_t extra)
+call_pend_reserve(CallAttempt *c, size_t extra)
 {
 	size_t need = c->pend_len + extra;
 	if (need > c->pend_cap) {
@@ -1073,7 +1076,7 @@ call_pend_reserve(Call *c, size_t extra)
 /* Call the pause() of whoever produces what the call sends: of a server's
  * stream of responses, or a client's of requests. False if there is none. */
 static bool
-call_pause_producer(Call *c, bool paused)
+call_pause_producer(CallAttempt *c, bool paused)
 {
 	if (c->is_server)
 		return c->response_stream != NULL &&
@@ -1087,7 +1090,7 @@ call_pause_producer(Call *c, bool paused)
 
 /* More has been queued to send. */
 static void
-call_check_high_water(Call *c)
+call_check_high_water(CallAttempt *c)
 {
 	if (c->send_paused || c->done ||
 	    c->pend_len + c->infl_len < SEND_HIGH_WATER)
@@ -1099,7 +1102,7 @@ call_check_high_water(Call *c)
 
 /* Resume a paused producer: some has gone, or nothing more ever will. */
 static void
-call_resume_producer(Call *c)
+call_resume_producer(CallAttempt *c)
 {
 	if (!c->send_paused)
 		return;
@@ -1198,7 +1201,7 @@ choose_compressor(const ProtobufCGrpcConn *conn, ProtobufCGrpcCompressionMode mo
 /* A server call's response compression is settled when its HEADERS go out
  * (they say what it is), not before: the handler may have a say. */
 static void
-server_decide_compression(Call *c)
+server_decide_compression(CallAttempt *c)
 {
 	ProtobufCGrpcCompressionMode mode = PROTOBUF_C_GRPC_COMPRESSION_DEFAULT;
 
@@ -1302,7 +1305,7 @@ protobuf_c_grpc_stream_write(ProtobufCPushStream *stream, const ProtobufCMessage
 /* Queue one message, framed (and compressed, if the call does): either `msg`,
  * or, if `bytes` is not NULL, the `size` bytes that are its packed form. */
 static int
-call_queue_frame(Call *c, const ProtobufCMessage *msg, size_t size,
+call_queue_frame(CallAttempt *c, const ProtobufCMessage *msg, size_t size,
 		 const uint8_t *bytes, unsigned write_flags)
 {
 	uint8_t *p;
@@ -1391,14 +1394,14 @@ call_queue_frame(Call *c, const ProtobufCMessage *msg, size_t size,
 }
 
 static int
-call_queue_message_flags(Call *c, const ProtobufCMessage *msg, unsigned write_flags)
+call_queue_message_flags(CallAttempt *c, const ProtobufCMessage *msg, unsigned write_flags)
 {
 	return call_queue_frame(c, msg, protobuf_c_message_get_packed_size(msg),
 				NULL, write_flags);
 }
 
 static int
-call_queue_message(Call *c, const ProtobufCMessage *msg)
+call_queue_message(CallAttempt *c, const ProtobufCMessage *msg)
 {
 	return call_queue_message_flags(c, msg, 0);
 }
@@ -1407,13 +1410,13 @@ call_queue_message(Call *c, const ProtobufCMessage *msg)
  * does, but the bytes are not packed again, so they can be shared by the
  * attempts of a call (they are copied into the frame). */
 static int
-call_queue_packed(Call *c, size_t size, const uint8_t *bytes)
+call_queue_packed(CallAttempt *c, size_t size, const uint8_t *bytes)
 {
 	return call_queue_frame(c, NULL, size, bytes, 0);
 }
 
 static void
-call_finish_output(Call *c)
+call_finish_output(CallAttempt *c)
 {
 	if (c->out_finished)
 		return;
@@ -1427,7 +1430,7 @@ static nghttp2_ssize
 read_data_cb(nghttp2_conn *ng, int64_t stream_id, nghttp2_vec *vec,
 	     size_t veccnt, uint32_t *pflags, void *conn_ud, void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id; (void) veccnt; (void) conn_ud;
 
 	if (c == NULL) {
@@ -1453,7 +1456,7 @@ read_data_cb(nghttp2_conn *ng, int64_t stream_id, nghttp2_vec *vec,
 
 /* Tell whoever asked that the call's output has gone, or never will. */
 static void
-call_drained(Call *c)
+call_drained(CallAttempt *c)
 {
 	void (*func)(void *) = c->drained;
 
@@ -1464,7 +1467,7 @@ call_drained(Call *c)
 }
 
 void
-protobuf_c_grpc__call_on_drained(Call *c, void (*func)(void *), void *data)
+protobuf_c_grpc__call_on_drained(CallAttempt *c, void (*func)(void *), void *data)
 {
 	call_drained(c);		/* one at a time */
 	c->drained = func;
@@ -1479,7 +1482,7 @@ write_stream_data_offset_cb(nghttp2_conn *ng, int64_t stream_id,
 			    uint64_t offset, size_t len, void *conn_ud,
 			    void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id; (void) offset; (void) conn_ud;
 
 	if (c == NULL || c->infl == NULL)
@@ -1500,14 +1503,14 @@ write_stream_data_offset_cb(nghttp2_conn *ng, int64_t stream_id,
 /* ------------------------------------------------------------------ */
 /* message framing (both directions) */
 
-typedef int (*MessageFunc)(Call *c, size_t len, const uint8_t *data);
+typedef int (*MessageFunc)(CallAttempt *c, size_t len, const uint8_t *data);
 
 /*
  * Feed body bytes; calls `func` for each complete message. Returns 0 or a
  * gRPC status code describing a framing problem.
  */
 static int
-call_feed(Call *c, size_t len, const uint8_t *data, MessageFunc func)
+call_feed(CallAttempt *c, size_t len, const uint8_t *data, MessageFunc func)
 {
 	while (len > 0) {
 		if (!c->in_msg) {
@@ -1618,7 +1621,7 @@ nv_from_headers(nghttp2_nv *out, size_t n, const ProtobufCGrpcHeader *h)
  * (the call owns them from here, free() them), and the call is marked as
  * having sent its headers (`want_init`) or being finished (`want_trailers`). */
 static void
-server_take_meta(Call *c, bool want_init, bool want_trailers,
+server_take_meta(CallAttempt *c, bool want_init, bool want_trailers,
 		 size_t *n_init, ProtobufCGrpcHeader **init,
 		 size_t *n_trailers, ProtobufCGrpcHeader **trailers)
 {
@@ -1651,7 +1654,7 @@ server_take_meta(Call *c, bool want_init, bool want_trailers,
  * never answers): not when the call is accepted, as that is too early for the
  * handler to have a say. */
 static void
-server_send_initial(Call *c)
+server_send_initial(CallAttempt *c)
 {
 	nghttp2_nv small[12], *nva = small;
 	size_t n = 2, n_init, n_trailers;
@@ -1690,7 +1693,7 @@ server_send_initial(Call *c)
 }
 
 static void
-call_report_done_error(Call *c, int status, const char *message,
+call_report_done_error(CallAttempt *c, int status, const char *message,
 		       const ProtobufCError *error)
 {
 	if (c->conn != NULL && c->conn->options.on_call_done != NULL)
@@ -1701,13 +1704,13 @@ call_report_done_error(Call *c, int status, const char *message,
 }
 
 static void
-call_report_done(Call *c, int status, const char *message)
+call_report_done(CallAttempt *c, int status, const char *message)
 {
 	call_report_done_error(c, status, message, NULL);
 }
 
 static void
-server_release_closure(Call *c)
+server_release_closure(CallAttempt *c)
 {
 	if (c->closure_ref) {
 		c->closure_ref = false;
@@ -1717,7 +1720,7 @@ server_release_closure(Call *c)
 
 /* Reject a request that is not gRPC at all with a plain HTTP status. */
 static void
-server_http_error(Call *c, int http_status)
+server_http_error(CallAttempt *c, int http_status)
 {
 	nghttp2_nv nva[2];
 	size_t nnva;
@@ -1752,7 +1755,7 @@ server_http_error(Call *c, int http_status)
  * stream's own message() it is put off until that returns.
  */
 static void
-server_finish_requests(Call *c, int code, const char *message)
+server_finish_requests(CallAttempt *c, int code, const char *message)
 {
 	ProtobufCPushStream *s = c->requests;
 
@@ -1779,7 +1782,7 @@ server_finish_requests(Call *c, int code, const char *message)
 
 /* The call is over: have the handler stop writing, if it is. */
 static void
-server_tell_producer(Call *c)
+server_tell_producer(CallAttempt *c)
 {
 	if (c->response_stream == NULL || c->in_invoke || c->producer_told)
 		return;
@@ -1793,7 +1796,7 @@ server_tell_producer(Call *c)
 /* The call has failed under the handler's feet: tell it, by way of whatever
  * streams it has. (A handler of a unary method is not told.) */
 static void
-server_abort(Call *c, int code, const char *message)
+server_abort(CallAttempt *c, int code, const char *message)
 {
 	c->refs++;
 	server_finish_requests(c, code, message);
@@ -1802,7 +1805,7 @@ server_abort(Call *c, int code, const char *message)
 }
 
 static void
-server_finish(Call *c, int status, const char *message)
+server_finish(CallAttempt *c, int status, const char *message)
 {
 	nghttp2_nv small[16], *nva = small;
 	char code[16];
@@ -1887,7 +1890,7 @@ out:
 /* Does a response of the handler break the rules? If so the call is finished with the
  * validator's status and words. */
 static bool
-server_response_refused(Call *c, const ProtobufCMessage *msg)
+server_response_refused(CallAttempt *c, const ProtobufCMessage *msg)
 {
 	ProtobufCGrpcValidationFailure f;
 
@@ -1930,7 +1933,7 @@ protobuf_c_grpc__error_status_b64(const ProtobufCError *error)
 }
 
 void
-protobuf_c_grpc__server_respond(Call *c, const ProtobufCMessage *msg,
+protobuf_c_grpc__server_respond(CallAttempt *c, const ProtobufCMessage *msg,
 				 const ProtobufCError *error)
 {
 	char *details = msg == NULL ? protobuf_c_grpc__error_status_b64(error) : NULL;
@@ -1942,7 +1945,7 @@ protobuf_c_grpc__server_respond(Call *c, const ProtobufCMessage *msg,
 /* As protobuf_c_grpc__server_respond(), with the base64 of the status to send (copied;
  * NULL: none), which the thread of a handler made, as the error is not shared with the loop. */
 void
-protobuf_c_grpc__server_respond_details(Call *c, const ProtobufCMessage *msg,
+protobuf_c_grpc__server_respond_details(CallAttempt *c, const ProtobufCMessage *msg,
 					const ProtobufCError *error, const char *details)
 {
 	if (!c->done && !c->stream_gone && c->conn != NULL) {
@@ -1981,7 +1984,7 @@ server_closure(const ProtobufCMessage *msg, const ProtobufCError *error,
 }
 
 void
-protobuf_c_grpc__server_stream_message(Call *c, const ProtobufCMessage *msg,
+protobuf_c_grpc__server_stream_message(CallAttempt *c, const ProtobufCMessage *msg,
 					unsigned write_flags)
 {
 	if (c->done || c->stream_gone || c->conn == NULL)
@@ -2009,7 +2012,7 @@ protobuf_c_grpc__server_stream_message(Call *c, const ProtobufCMessage *msg,
 }
 
 void
-protobuf_c_grpc__server_stream_done(Call *c, const ProtobufCError *error)
+protobuf_c_grpc__server_stream_done(CallAttempt *c, const ProtobufCError *error)
 {
 	char *details = protobuf_c_grpc__error_status_b64(error);
 
@@ -2019,7 +2022,7 @@ protobuf_c_grpc__server_stream_done(Call *c, const ProtobufCError *error)
 
 /* As protobuf_c_grpc__server_stream_done(), with the base64 of the status to send. */
 void
-protobuf_c_grpc__server_stream_done_details(Call *c, const ProtobufCError *error, const char *details)
+protobuf_c_grpc__server_stream_done_details(CallAttempt *c, const ProtobufCError *error, const char *details)
 {
 	c->response_stream = NULL;	/* the caller frees it */
 	if (!c->done && !c->stream_gone && c->conn != NULL) {
@@ -2339,7 +2342,7 @@ ProtobufCErrorCode
 protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *call)
 {
 	ServerCall *m = (ServerCall *) call;
-	Call *c;
+	CallAttempt *c;
 
 	if (m == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
@@ -2360,7 +2363,7 @@ protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *call)
 /* The handler's view of the call: made when the handler is invoked, from what
  * the call has by then. NULL if there is no memory. */
 static ServerCall *
-server_call_new(Call *c, ServerShared *shared)
+server_call_new(CallAttempt *c, ServerShared *shared)
 {
 	ServerCall *m = calloc(1, sizeof *m);
 
@@ -2413,7 +2416,7 @@ fail:
 }
 
 static void
-server_invoke(Call *c, const ProtobufCMessage *input)
+server_invoke(CallAttempt *c, const ProtobufCMessage *input)
 {
 	ServerShared *shared = c->conn != NULL && c->conn->server != NULL
 		? c->conn->server->shared : NULL;
@@ -2504,7 +2507,7 @@ no_memory:
 
 /* A complete request message arrived. */
 static int
-server_on_message(Call *c, size_t len, const uint8_t *data)
+server_on_message(CallAttempt *c, size_t len, const uint8_t *data)
 {
 	ProtobufCMessage *msg;
 
@@ -2560,7 +2563,7 @@ server_on_message(Call *c, size_t len, const uint8_t *data)
 /* The request is complete (and the call dispatched): carry on according to
  * the kind of method. */
 static void
-server_handle_remote_end(Call *c)
+server_handle_remote_end(CallAttempt *c)
 {
 	if (c->done || !c->dispatched)
 		return;
@@ -2584,7 +2587,7 @@ server_handle_remote_end(Call *c)
 }
 
 static void
-server_on_remote_end(Call *c)
+server_on_remote_end(CallAttempt *c)
 {
 	if (c->remote_ended)
 		return;
@@ -2595,7 +2598,7 @@ server_on_remote_end(Call *c)
 /* The deadline is the client's grpc-timeout (capped by max_timeout_ms), or
  * the default if it sent none. */
 static void
-server_arm_deadline(Call *c)
+server_arm_deadline(CallAttempt *c)
 {
 	const ProtobufCGrpcConnOptions *o = &c->conn->options;
 	uint64_t timeout_ns;
@@ -2629,7 +2632,7 @@ server_arm_deadline(Call *c)
 /* Take what was held, giving the flow-control credit back. The caller owns
  * the returned bytes. */
 static uint8_t *
-server_take_held(Call *c, size_t *len)
+server_take_held(CallAttempt *c, size_t *len)
 {
 	uint8_t *data = c->held;
 
@@ -2647,7 +2650,7 @@ server_take_held(Call *c, size_t *len)
 
 /* The call may go ahead: reply, invoke the handler, replay what was held. */
 static void
-server_start_dispatch(Call *c, bool fin)
+server_start_dispatch(CallAttempt *c, bool fin)
 {
 	c->dispatched = true;
 	if (c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING)
@@ -2678,7 +2681,7 @@ server_start_dispatch(Call *c, bool fin)
 
 /* The verdict is in c->auth_status, c->auth_message and c->principal. */
 static void
-server_auth_verdict(Call *c)
+server_auth_verdict(CallAttempt *c)
 {
 	if (c->done || c->conn == NULL) {	/* nobody is waiting any more */
 		size_t len;
@@ -2703,7 +2706,7 @@ static void
 server_auth_done(void *data, ProtobufCErrorCode status, const char *message,
 		 const char *principal)
 {
-	Call *c = data;
+	CallAttempt *c = data;
 	int fast = c->auth_state == AUTH_CHECKING;
 
 	if (!fast && c->auth_state != AUTH_PENDING)
@@ -2724,7 +2727,7 @@ server_auth_done(void *data, ProtobufCErrorCode status, const char *message,
 }
 
 static void
-server_auth_begin(Call *c, ProtobufCGrpcServerAuth *auth, bool fin)
+server_auth_begin(CallAttempt *c, ProtobufCGrpcServerAuth *auth, bool fin)
 {
 	ProtobufCGrpcHeader small[8], *headers = small;
 	ProtobufCGrpcAuthCallInfo info;
@@ -2775,7 +2778,7 @@ server_auth_begin(Call *c, ProtobufCGrpcServerAuth *auth, bool fin)
 /* The request's headers as an array, whose names and values are in the call's
  * buffer; malloc'd (NULL if there are none, or no memory). */
 static ProtobufCGrpcHeader *
-server_headers_array(const Call *c, size_t *n)
+server_headers_array(const CallAttempt *c, size_t *n)
 {
 	ProtobufCGrpcHeader *h;
 	const char *p = c->rq_buf;
@@ -2800,7 +2803,7 @@ server_headers_array(const Call *c, size_t *n)
 /* A request that is turned away before it is a call of a method: the observers
  * are told (a call that is counted tells them itself), and it is answered. */
 static void
-server_reject(Call *c, int status, const char *message, bool http)
+server_reject(CallAttempt *c, int status, const char *message, bool http)
 {
 	ProtobufCGrpcObservers *obs = c->conn != NULL ? c->conn->obs : NULL;
 
@@ -2823,7 +2826,7 @@ server_reject(Call *c, int status, const char *message, bool http)
 /* A GET or HEAD that the server's page function knows. Returns false if it
  * does not, and nothing has been done. */
 static bool
-server_page(Call *c)
+server_page(CallAttempt *c)
 {
 	ProtobufCGrpcServer *srv = c->conn->server;
 	ProtobufCGrpcPage page = { 200, "text/plain; charset=utf-8", 0, NULL };
@@ -2871,7 +2874,7 @@ server_page(Call *c)
 }
 
 static void
-server_on_headers_end(Call *c, bool fin)
+server_on_headers_end(CallAttempt *c, bool fin)
 {
 	ProtobufCGrpcServer *srv = c->conn->server;
 	const char *p = c->path;
@@ -2985,7 +2988,7 @@ status_from_http2_error(uint32_t error_code)
 /* `why` is what made the connection fail, if that is the reason: it becomes
  * details of the error that the call's consumers are given. */
 static void
-client_complete_fail(Call *c, int status, const char *message,
+client_complete_fail(CallAttempt *c, int status, const char *message,
 		     const ProtobufCGrpc__Failure *why)
 {
 	ProtobufCError error;
@@ -3053,13 +3056,13 @@ client_complete_fail(Call *c, int status, const char *message,
 }
 
 static void
-client_complete(Call *c, int status, const char *message)
+client_complete(CallAttempt *c, int status, const char *message)
 {
 	client_complete_fail(c, status, message, NULL);
 }
 
 static int
-client_on_message(Call *c, size_t len, const uint8_t *data)
+client_on_message(CallAttempt *c, size_t len, const uint8_t *data)
 {
 	ProtobufCMessage *msg;
 
@@ -3101,7 +3104,7 @@ client_on_message(Call *c, size_t len, const uint8_t *data)
 }
 
 static void
-client_finish_from_trailers(Call *c)
+client_finish_from_trailers(CallAttempt *c)
 {
 	if (c->done)
 		return;
@@ -3127,12 +3130,12 @@ client_finish_from_trailers(Call *c)
 /* The consumer's methods of a client call's stream of requests, which the
  * application writes. Finishing it drops the reference it holds. */
 
-static void call_cancel_with(Call *c, int code, const char *message);
+static void call_cancel_with(CallAttempt *c, int code, const char *message);
 
 static void
 client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 {
-	Call *c = s->consumer_data;
+	CallAttempt *c = s->consumer_data;
 	unsigned write_flags = protobuf_c_grpc__take_write_flags();
 
 	if (c->conn == NULL || c->stream_gone || c->out_finished || c->done ||
@@ -3163,7 +3166,7 @@ client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 static void
 client_requests_end(ProtobufCPushStream *s)
 {
-	Call *c = s->consumer_data;
+	CallAttempt *c = s->consumer_data;
 
 	c->requests = NULL;
 	if (c->conn != NULL && !c->stream_gone && !c->out_finished &&
@@ -3176,7 +3179,7 @@ client_requests_end(ProtobufCPushStream *s)
 static void
 client_requests_error(ProtobufCPushStream *s, const ProtobufCError *error)
 {
-	Call *c = s->consumer_data;
+	CallAttempt *c = s->consumer_data;
 
 	c->requests = NULL;
 	if (error == NULL || error->code == PROTOBUF_C_ERROR_OK) {
@@ -3197,7 +3200,7 @@ client_requests_destroy(ProtobufCPushStream *s)
 }
 
 void
-protobuf_c_grpc__call_set_paused(Call *c, bool paused)
+protobuf_c_grpc__call_set_paused(CallAttempt *c, bool paused)
 {
 	c->paused = paused;
 	if (!paused && c->held_credit > 0 && c->conn != NULL &&
@@ -3227,7 +3230,7 @@ client_responses_cancel(ProtobufCPushStream *s)
  * The request is submitted to nghttp2 either at once, or, when the client has
  * call credentials, from their `done` function (which may be called before
  * `get` returns: then it all happens inside the invoke, as without
- * credentials). The headers of the call come from the Call, so that they
+ * credentials). The headers of the call come from the CallAttempt, so that they
  * survive the wait. */
 
 /* A header the credentials may supply: lower case, no pseudo-headers, nothing
@@ -3255,7 +3258,7 @@ credential_header_ok(const ProtobufCGrpcHeader *h)
  * `timeout_ms` (0: no deadline); returns the stream id or a negative nghttp2
  * error. */
 static int64_t
-client_submit(Call *c, uint64_t timeout_ms,
+client_submit(CallAttempt *c, uint64_t timeout_ms,
 	      size_t n_extra, const ProtobufCGrpcHeader *extra)
 {
 	ProtobufCGrpcConn *conn = c->conn;
@@ -3315,7 +3318,7 @@ client_submit(Call *c, uint64_t timeout_ms,
 /* The call cannot be sent. If the stream's reference is still held, `drop` it:
  * the invoke does that itself when this is called from inside it. */
 static void
-client_fail_unsent(Call *c, int status, const char *message, int drop)
+client_fail_unsent(CallAttempt *c, int status, const char *message, int drop)
 {
 	int had_stream_ref = !c->stream_gone;
 
@@ -3332,7 +3335,7 @@ static void
 client_credentials_done(void *data, ProtobufCErrorCode status, const char *message,
 			size_t n_headers, const ProtobufCGrpcHeader *headers)
 {
-	Call *c = data;
+	CallAttempt *c = data;
 	int fast = c->cred_state == CRED_CHECKING;
 	size_t i;
 	int64_t sid;
@@ -3479,7 +3482,7 @@ protobuf_c_grpc__fail_unstarted(const ProtobufCGrpc__Target *t,
 }
 
 static void
-call_cancel_with(Call *c, int code, const char *message)
+call_cancel_with(CallAttempt *c, int code, const char *message)
 {
 	if (c->done || c->cancelled || c->conn == NULL)
 		return;
@@ -3493,7 +3496,7 @@ call_cancel_with(Call *c, int code, const char *message)
 }
 
 void
-protobuf_c_grpc__call_cancel(Call *c)
+protobuf_c_grpc__call_cancel(CallAttempt *c)
 {
 	call_cancel_with(c, PROTOBUF_C_ERROR_CANCELLED, "cancelled");
 }
@@ -3515,7 +3518,7 @@ protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 void
 protobuf_c_grpc_conn_call_cancel(ProtobufCGrpcConn *conn, int64_t call_id)
 {
-	Call *c;
+	CallAttempt *c;
 
 	if (conn == NULL)
 		return;
@@ -3538,7 +3541,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	const ProtobufCSvcDescriptor *d = service->descriptor;
 	const ProtobufCSvcMethodDescriptor *m = &d->methods[index];
 	const ProtobufCMessage *input = data->input;
-	Call *c;
+	CallAttempt *c;
 	ProtobufCGrpcCallCredentials *creds;
 	char *path;
 	const char *prefix;
@@ -4031,14 +4034,14 @@ begin_headers_cb(nghttp2_conn *ng, int64_t stream_id, void *conn_ud,
 	ProtobufCGrpcConn *conn = conn_ud;
 
 	if (conn->is_server && stream_ud == NULL) {
-		Call *c = call_new(conn, 1);
+		CallAttempt *c = call_new(conn, 1);
 		if (c == NULL)
 			return NGHTTP2_ERR_CALLBACK_FAILURE;
 		c->stream_id = stream_id;
 		nghttp2_conn_set_stream_user_data(ng, stream_id, c);
 		conn_note_streams(conn);
 	} else if (!conn->is_server && stream_ud != NULL) {
-		Call *c = stream_ud;
+		CallAttempt *c = stream_ud;
 
 		rcv_clear(c);
 		c->rcv_trailers = false;
@@ -4065,7 +4068,7 @@ header_is_ours(const nghttp2_vec *n)
 
 /* A header of the response arrived: keep it, if the call's caller wants them. */
 static void
-client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
+client_collect_header(CallAttempt *c, const nghttp2_vec *n, const nghttp2_vec *v)
 {
 	char *name, *value;
 
@@ -4103,7 +4106,7 @@ client_collect_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
  * (an error from a proxy, a server that does not say), and that must not undo
  * what was learned. Only a response of a gRPC server (HTTP 200) is believed. */
 static void
-client_learn_accept(Call *c)
+client_learn_accept(CallAttempt *c)
 {
 	if (c->accept_applied || c->conn == NULL || c->http_status != 200 ||
 	    !c->accept_seen)
@@ -4116,7 +4119,7 @@ client_learn_accept(Call *c)
 /* A part of the response is complete: tell the caller (if it has headers),
  * before anything that could end the call. */
 static void
-client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
+client_deliver_headers(CallAttempt *c, ProtobufCGrpcHeadersKind kind)
 {
 	if (c->n_rcv > 0 && !c->done && !c->cancelled && !c->rcv_informational)
 		call_note_headers(c, kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "initial" : "trailers",
@@ -4156,7 +4159,7 @@ client_deliver_headers(Call *c, ProtobufCGrpcHeadersKind kind)
 /* A request header arrived: keep it for the handler (see
  * ProtobufCGrpcServerOptions::max_request_header_bytes). */
 static void
-server_collect_request_header(Call *c, const nghttp2_vec *n, const nghttp2_vec *v)
+server_collect_request_header(CallAttempt *c, const nghttp2_vec *n, const nghttp2_vec *v)
 {
 	size_t limit = c->conn != NULL && c->conn->options.max_request_header_bytes
 		? c->conn->options.max_request_header_bytes
@@ -4190,7 +4193,7 @@ static int
 begin_trailers_cb(nghttp2_conn *ng, int64_t stream_id, void *conn_ud,
 		  void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id; (void) conn_ud;
 
 	if (c != NULL && !c->is_server) {
@@ -4206,7 +4209,7 @@ recv_header_cb(nghttp2_conn *ng, int64_t stream_id, int32_t token,
 	       nghttp2_rcbuf *name, nghttp2_rcbuf *value, uint8_t flags,
 	       void *conn_ud, void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	nghttp2_vec n = nghttp2_rcbuf_get_buf(name);
 	nghttp2_vec v = nghttp2_rcbuf_get_buf(value);
 	(void) ng; (void) stream_id; (void) flags; (void) conn_ud;
@@ -4332,7 +4335,7 @@ static int
 end_headers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 	       void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id; (void) conn_ud;
 
 	if (c == NULL)
@@ -4364,7 +4367,7 @@ static int
 end_trailers_cb(nghttp2_conn *ng, int64_t stream_id, int fin, void *conn_ud,
 		void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id; (void) fin; (void) conn_ud;
 
 	if (c != NULL && !c->is_server) {
@@ -4379,7 +4382,7 @@ static int
 recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 	     size_t datalen, void *conn_ud, void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	int rv;
 	(void) conn_ud;
 
@@ -4453,7 +4456,7 @@ static int
 end_stream_remote_cb(nghttp2_conn *ng, int64_t stream_id, void *conn_ud,
 		     void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id; (void) conn_ud;
 
 	if (c == NULL)
@@ -4469,7 +4472,7 @@ static int
 stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 		uint32_t error_code, void *conn_ud, void *stream_ud)
 {
-	Call *c = stream_ud;
+	CallAttempt *c = stream_ud;
 	(void) ng; (void) stream_id;
 
 	if (c == NULL)
@@ -4531,7 +4534,7 @@ stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 static bool
 conn_has_streams(const ProtobufCGrpcConn *conn)
 {
-	const Call *c;
+	const CallAttempt *c;
 
 	for (c = conn->calls; c != NULL; c = c->next)
 		if (!c->stream_gone)
@@ -4560,7 +4563,7 @@ conn_note_streams(ProtobufCGrpcConn *conn)
 static bool
 conn_wants_ping(const ProtobufCGrpcConn *conn)
 {
-	const Call *c;
+	const CallAttempt *c;
 
 	if (conn->options.keepalive_time_ms == 0 || conn->drain == DRAIN_LINGER)
 		return false;
@@ -4710,7 +4713,7 @@ shutdown_cb(nghttp2_conn *ng, int64_t last_stream_id, uint32_t error_code,
 		/* A stream above the last one that the server processed has not
 		 * been, and never will be: end its call, as one that was refused.
 		 * (It is the loop that completes it: no callback runs from here.) */
-		Call *c;
+		CallAttempt *c;
 
 		for (c = conn->calls; c != NULL; c = c->next)
 			if (!c->is_server && !c->done && !c->cancelled &&
@@ -4897,7 +4900,7 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 		return;
 	/* Complete or cancel every live call, then detach it. */
 	while (conn->calls != NULL) {
-		Call *c = conn->calls;
+		CallAttempt *c = conn->calls;
 		int stream_ref = !c->stream_gone;	/* else already dropped */
 		c->stream_gone = true;
 		if (c->is_server) {
@@ -4923,7 +4926,7 @@ protobuf_c_grpc_conn_free(ProtobufCGrpcConn *conn)
 		}
 		call_unlink(c);
 		/* A server handler may still call its response closure later;
-		 * the closure's reference (if any) keeps the Call alive until
+		 * the closure's reference (if any) keeps the CallAttempt alive until
 		 * that final invocation. */
 		if (stream_ref)
 			call_unref(c);	/* the stream's reference */
@@ -4985,7 +4988,7 @@ protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, size_t len, uint8_t *buf)
 static uint64_t
 earliest_deadline(const ProtobufCGrpcConn *conn)
 {
-	const Call *c;
+	const CallAttempt *c;
 	uint64_t best = 0;
 
 	for (c = conn->calls; c != NULL; c = c->next)
@@ -5024,10 +5027,10 @@ protobuf_c_grpc_conn_get_expiry(const ProtobufCGrpcConn *conn)
 	return t < 0 ? UINT64_MAX : add_sat(now_ns(), (uint64_t) t);
 }
 
-static Call *
+static CallAttempt *
 find_expired_call(const ProtobufCGrpcConn *conn, uint64_t now)
 {
-	Call *c;
+	CallAttempt *c;
 
 	for (c = conn->calls; c != NULL; c = c->next)
 		if (!c->done && c->deadline_ns != 0 && c->deadline_ns <= now)
@@ -5038,7 +5041,7 @@ find_expired_call(const ProtobufCGrpcConn *conn, uint64_t now)
 static void
 expire_calls(ProtobufCGrpcConn *conn, uint64_t now)
 {
-	Call *c;
+	CallAttempt *c;
 
 	/* Fire expired deadlines one at a time: the callbacks they cause may
 	 * change the list of calls. */

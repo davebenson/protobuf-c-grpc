@@ -252,7 +252,7 @@ ProtobufCGrpcLogLevel protobuf_c_grpc__status_level(ProtobufCErrorCode status);
 
 /* ---- servers ---- */
 
-struct Call;	/* one RPC; defined in protobuf-c-grpc.c */
+struct CallAttempt;	/* one stream of a connection; defined in protobuf-c-grpc.c */
 
 /* thread_safe servers: shared by the server and by the response closures that
  * handlers hold, so that a closure may outlive the server. Only the loop
@@ -318,7 +318,7 @@ void protobuf_c_grpc__server_release_auth(ProtobufCGrpcServer *server);
 void protobuf_c_grpc__server_shared_unref(ServerShared *shared);
 /* The closure to give a handler instead of the call's own, for a thread_safe
  * server: NULL (and the call carries on) if it cannot be allocated. */
-void *protobuf_c_grpc__safe_closure_new(ServerShared *shared, struct Call *call,
+void *protobuf_c_grpc__safe_closure_new(ServerShared *shared, struct CallAttempt *call,
 					 const ProtobufCMessageDescriptor *output);
 void protobuf_c_grpc__safe_closure(const ProtobufCMessage *msg,
 				    const ProtobufCError *error, void *data);
@@ -329,7 +329,7 @@ void protobuf_c_grpc__safe_closure(const ProtobufCMessage *msg,
 typedef struct ResponseStream ResponseStream;
 /* NULL if out of memory; `*stream` is the one to give the handler. */
 ResponseStream *protobuf_c_grpc__responses_new(
-	ServerShared *shared, struct Call *call,
+	ServerShared *shared, struct CallAttempt *call,
 	const ProtobufCMessageDescriptor *output, ProtobufCPushStream **stream);
 /* Tell the handler, if it has not finished the stream, that no more is wanted.
  * Loop thread only. */
@@ -341,10 +341,10 @@ bool protobuf_c_grpc__responses_pause(ResponseStream *rs, bool paused);
 /* protobuf-c-grpc.c, for the loop thread: the outcome of a call with one
  * response; and for a stream of responses, one of them, and its finish
  * (`error` is NULL for end()). */
-void protobuf_c_grpc__server_respond(struct Call *call,
+void protobuf_c_grpc__server_respond(struct CallAttempt *call,
 				      const ProtobufCMessage *msg,
 				      const ProtobufCError *error);
-void protobuf_c_grpc__server_stream_message(struct Call *call,
+void protobuf_c_grpc__server_stream_message(struct CallAttempt *call,
 					     const ProtobufCMessage *msg,
 					     unsigned write_flags);
 /* The flags that protobuf_c_grpc_stream_write() has for the message that it is
@@ -360,12 +360,12 @@ typedef struct ProtobufCGrpc__AcceptState {
 } ProtobufCGrpc__AcceptState;
 void protobuf_c_grpc__conn_set_accept_state(ProtobufCGrpcConn *conn,
 					     ProtobufCGrpc__AcceptState *state);
-void protobuf_c_grpc__server_stream_done(struct Call *call,
+void protobuf_c_grpc__server_stream_done(struct CallAttempt *call,
 					  const ProtobufCError *error);
 /* The same, for what a thread of a handler made of the error: the base64 of its status. */
-void protobuf_c_grpc__server_respond_details(struct Call *call, const ProtobufCMessage *msg,
+void protobuf_c_grpc__server_respond_details(struct CallAttempt *call, const ProtobufCMessage *msg,
 					     const ProtobufCError *error, const char *details);
-void protobuf_c_grpc__server_stream_done_details(struct Call *call, const ProtobufCError *error,
+void protobuf_c_grpc__server_stream_done_details(struct CallAttempt *call, const ProtobufCError *error,
 						 const char *details);
 /* The base64 of the ProtobufCGrpcStatus that `error` has as a detail, to free(); NULL if none (or
  * it is too long to send, or protobuf-c is older than 1.5.3). */
@@ -429,15 +429,15 @@ int64_t protobuf_c_grpc__client_new_call_id(ProtobufCGrpcClient *client);
 void protobuf_c_grpc__conn_set_ids(ProtobufCGrpcConn *conn,
 				    ProtobufCGrpc__IdMap *ids);
 /* cancel a call found in such a table */
-void protobuf_c_grpc__call_cancel(struct Call *call);
+void protobuf_c_grpc__call_cancel(struct CallAttempt *call);
 /* stop, or resume, giving a client call's stream more window */
-void protobuf_c_grpc__call_set_paused(struct Call *call, bool paused);
+void protobuf_c_grpc__call_set_paused(struct CallAttempt *call, bool paused);
 /* the same by ID, from any thread of a thread_safe client */
 void protobuf_c_grpc__client_set_paused(ProtobufCGrpcClient *client,
 					 int64_t call_id, bool paused);
 /* Call `func(data)`, once, on the loop thread, when what has been queued to be
  * sent on the call has gone out, or the call is over. */
-void protobuf_c_grpc__call_on_drained(struct Call *call, void (*func)(void *),
+void protobuf_c_grpc__call_on_drained(struct CallAttempt *call, void (*func)(void *),
 				       void *data);
 /* the same by ID, from any thread; -1 (and `func` not to be called) on failure */
 int protobuf_c_grpc__client_on_drained(ProtobufCGrpcClient *client,
