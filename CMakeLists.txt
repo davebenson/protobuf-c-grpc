@@ -302,14 +302,26 @@ if(PROTOBUF_C_HAS_FEATURES)
     registry/protobuf-c-registry-descriptors.c
     registry/protobuf-c-registry-reflection.c
     protobuf-c-grpc/protobuf-c-grpc-status.c
+    protobuf-c-grpc/protobuf-c-grpc-orca.c
     protobuf-c-grpc/google/rpc/error_details.pb-c.c
-    protobuf-c-grpc/google/protobuf/duration.pb-c.c)
+    protobuf-c-grpc/google/protobuf/duration.pb-c.c
+    protobuf-c-grpc/xds/data/orca/v3/orca_load_report.pb-c.c
+    protobuf-c-grpc/xds/service/orca/v3/orca.pb-c.c
+    protobuf-c-grpc/xds/service/orca/v3/orca.svc.pb-c.c)
   set_source_files_properties(protobuf-c-grpc/google/rpc/error_details.pb-c.c
-    protobuf-c-grpc/google/protobuf/duration.pb-c.c PROPERTIES COMPILE_OPTIONS "-w")
+    protobuf-c-grpc/google/protobuf/duration.pb-c.c
+    protobuf-c-grpc/xds/data/orca/v3/orca_load_report.pb-c.c
+    protobuf-c-grpc/xds/service/orca/v3/orca.pb-c.c
+    protobuf-c-grpc/xds/service/orca/v3/orca.svc.pb-c.c PROPERTIES COMPILE_OPTIONS "-w")
   install(FILES protobuf-c-grpc/protobuf-c-registry.h
     protobuf-c-grpc/protobuf-c-registry-reflection.h
     protobuf-c-grpc/protobuf-c-grpc-status.h
+    protobuf-c-grpc/protobuf-c-grpc-orca.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+  install(FILES protobuf-c-grpc/xds/data/orca/v3/orca_load_report.pb-c.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc/xds/data/orca/v3)
+  install(FILES protobuf-c-grpc/xds/service/orca/v3/orca.pb-c.h protobuf-c-grpc/xds/service/orca/v3/orca.svc.pb-c.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc/xds/service/orca/v3)
   install(FILES protobuf-c-grpc/google/rpc/error_details.pb-c.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc/google/rpc)
   install(FILES protobuf-c-grpc/google/protobuf/duration.pb-c.h
@@ -1487,6 +1499,18 @@ if(BUILD_TESTS)
         target_link_libraries(test-load protobuf-c-grpc-${lib})
         add_test(NAME load COMMAND test-load)
         set_tests_properties(load PROPERTIES TIMEOUT 120)
+
+        if(PROTOBUF_C_HAS_FEATURES)
+          add_executable(test-orca t/orca.c
+            t/loop-backend-${backend}.c
+            ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+          target_include_directories(test-orca PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/t
+            ${CMAKE_CURRENT_BINARY_DIR}/examples)
+          target_link_libraries(test-orca protobuf-c-grpc-${lib})
+          add_test(NAME orca COMMAND test-orca)
+          set_tests_properties(orca PROPERTIES TIMEOUT 120)
+        endif()
       endif()
 
       add_executable(test-keepalive-${backend} t/keepalive.c

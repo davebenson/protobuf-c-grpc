@@ -1,9 +1,12 @@
 # ORCA: telling clients how loaded a server is
 
-**Status: design.** Nothing here is implemented yet. It is read from gRFC A51
-(custom backend metrics) and A58 (weighted round robin), and from the protos
-`xds/data/orca/v3/orca_load_report.proto` and `xds/service/orca/v3/orca.proto`.
-See [TODO.md](TODO.md), and [HEALTH.md](HEALTH.md) for the other half.
+**Status:** the server side is implemented (`protobuf-c-grpc-orca.h`, `t/orca.c`; needs protobuf-c 1.5.3, as
+the registry does). The client side (a call-finished notice for policies, the out-of-band subscription, and
+`weighted_round_robin`) is design, below. It is read from gRFC A51 (custom backend metrics) and A58
+(weighted round robin), and from the protos
+`xds/data/orca/v3/orca_load_report.proto` and `xds/service/orca/v3/orca.proto`, which are in `orca/` (without
+their validation annotations, which do not change the wire format). See [TODO.md](TODO.md), and
+[HEALTH.md](HEALTH.md) for the other half.
 
 [Health](HEALTH.md) answers *should I send traffic here at all?* and answers it
 with a cliff: `SERVING` or not. ORCA (Open Request Cost Aggregation) answers
@@ -56,62 +59,62 @@ One message, `xds.data.orca.v3.OrcaLoadReport`:
 Opt in, as everything that costs something here: **nothing is sent, and the
 OOB service is not registered, unless the options ask for it.**
 
-    ProtobufCGrpcServerOptions o = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
-    o.orca = &orca_options;              /* NULL: none of this */
+    ProtobufCGrpcOrcaOptions orca = PROTOBUF_C_GRPC_ORCA_OPTIONS_INIT;
+    orca.per_call_reports = true;           /* the report goes with the trailers of every call */
+    orca.oob_service = true;                /* register OpenRcaService */
+    orca.oob_min_interval_ms = 30000;       /* the floor of what a client may ask for; 0 is this */
+    orca.builtin_utilization = true;        /* see below; on in the INIT */
 
-    ProtobufCGrpcOrcaOptions orca_options = PROTOBUF_C_GRPC_ORCA_OPTIONS_INIT;
-    orca_options.per_call_reports = true;          /* the trailer, when there is something to say */
-    orca_options.oob_service = true;               /* register OpenRcaService */
-    orca_options.oob_min_interval_ms = 30000;      /* the floor of what a client may ask for; default 30000 */
-    orca_options.builtin_utilization = true;       /* see below; default true once `orca` is set */
+    ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+    so.orca = &orca;                        /* NULL: none of this; turns on track_load */
+    so.max_pending_calls = 64;              /* optional: the calls under way that count as full */
+
+Without protobuf-c 1.5.3 a server given `orca` is refused (`UNIMPLEMENTED`).
 
 ### Recording
 
 Two recorders, as A51 has them:
 
 * **The server's** (`protobuf_c_grpc_server_orca(server)`): what is true of the
-  server now. `set_cpu_utilization`, `set_mem_utilization`,
-  `set_application_utilization`, `set_rps`, `set_eps`, and `set_utilization(name, v)`;
-  each has a `clear`. A value stays until it is changed or cleared. It is what the
-  OOB stream sends, and what a per-call report starts from. Call it from the loop's
-  thread (from any thread if the server is `thread_safe`).
-* **The call's** (`protobuf_c_grpc_invocation_orca(call)`, from a handler): costs and
-  figures of this call: `record_request_cost(name, v)`, `record_utilization(name, v)`,
-  `record_named(name, v)`, and the same setters as above. Recording a name again
-  replaces it. It is sent with the call's trailers. **A value of the call overrides
+  server now. `protobuf_c_grpc_orca_set(orca, metric, v)` with a metric
+  (`PROTOBUF_C_GRPC_ORCA_CPU_UTILIZATION`, `_MEM_UTILIZATION`, `_APPLICATION_UTILIZATION`, `_RPS`, `_EPS`),
+  `protobuf_c_grpc_orca_set_in(orca, map, name, v)` for the maps (`_UTILIZATION`, `_NAMED`), and
+  `_clear()` and `_remove()` to take one back. A value stays until it is changed or cleared. It is what the OOB
+  stream sends, and what a per-call report starts from. Any thread.
+* **The call's**: `protobuf_c_grpc_invocation_orca_set()` and `..._set_in()` from a handler (any thread, until the
+  call's status is decided). The call's maps include `PROTOBUF_C_GRPC_ORCA_REQUEST_COST`, which the server's
+  do not. Recording a name again replaces it. It is sent with the call's trailers. **A value of the call overrides
   the server's** for that call.
 
-Out-of-range values are rejected (and counted in `warn` events), not sent: a
-fraction above 1 for `mem_utilization` or a named utilization, a negative number.
+Values that are not allowed (negative, not a number; above 1 for the memory figure and the `utilization` map) are
+refused with `PROTOBUF_C_ERROR_INVALID_ARGUMENT`, and the figure stays as it was.
+`protobuf_c_grpc_orca_n_streams()` says how many OOB streams are under way.
 
 ### What the library knows without being told
 
-With `builtin_utilization` the server fills in what it measures anyway, so that a
-program that only turns ORCA on gets reports that mean something:
+With `builtin_utilization` the server fills in what it measures anyway
+([`protobuf_c_grpc_server_get_load()`](../protobuf-c-grpc/protobuf-c-grpc-server.h), the figures that
+[health](HEALTH.md) shares), so that a program that only turns ORCA on gets reports that mean something:
 
 * **`application_utilization`** is the **greatest of**
-  * streams in use over `max_concurrent_streams` (per connection, then the most
-    loaded connection; or the total over the limit times connections),
+  * streams in use over `max_concurrent_streams` (the fullest connection),
   * bytes queued to send over the connection's limit (`max_connection_buffered_bytes`),
-  * calls pending over a limit that the program sets (`orca.max_pending`; unset: not
-    counted). A handler pool, a queue, anything the program can bound.
+  * calls under way over `max_pending_calls` (when the program set it: a handler pool, a queue, anything it can bound).
   It is the bottleneck, as the spec means it: the resource that fills first. The
   program may set its own, which replaces this one.
-* **`rps_fractional`** and **`eps`** from the calls the server finished (the same
-  events as [METRICS.md](METRICS.md)), smoothed over a window (default 10 s). Errors
-  are the server-side codes of [HEALTH.md](HEALTH.md), not the caller's mistakes.
+* **`rps_fractional`** and **`eps`** from the calls the server finished, over a window (10 s; `load_window_s`). Errors
+  are the server's fault (`INTERNAL`, `UNKNOWN`, `UNAVAILABLE`, `DATA_LOSS`, `DEADLINE_EXCEEDED`), not the caller's mistakes.
 * **`cpu_utilization`** is *not* measured by default: the process's CPU time over wall
   time is not a fraction of anything the balancer can compare between hosts. A
   program that has a number (cgroup limits, a container's quota) sets it.
 
-The measurements are the ones that the [health](HEALTH.md) stats window uses: they
-are taken once, by a module that both read.
+(The utilizations are looked at once a second at most, so they may be a second old.)
 
 ### Cost
 
 A per-call report is one small protobuf in the trailers (tens of bytes), made only if
-there is something to put in it. Each OOB subscriber is a timer and a stream. Neither
-is on the path of a call that does not use ORCA.
+`per_call_reports` is on. Each OOB subscriber is a timer and a stream. Neither is on the path of a
+call that does not use ORCA, and a server that is not given `orca` has none of it.
 
 ## The client: weighted round robin
 

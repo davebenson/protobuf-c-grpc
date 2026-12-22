@@ -295,6 +295,7 @@ struct ProtobufCGrpcServer {
 	bool http1;			/* the options' */
 	ServerShared *shared;		/* thread_safe servers only */
 	struct ServerLoad *load;	/* if the options say track_load */
+	struct ProtobufCGrpcOrca *orca;	/* if the options say orca */
 	/* connections_changed, and graceful shutdown (protobuf_c_grpc_server_shutdown()) */
 	void (*on_conns)(ProtobufCGrpcServer *, size_t, void *);
 	void *on_conns_data;
@@ -558,6 +559,18 @@ int protobuf_c_grpc__load_get(struct ServerLoad *load, ProtobufCGrpcLoad *out);
 /* core: how full a connection is: its streams, and queued bytes (the limits are 0 when there is none). */
 void protobuf_c_grpc__conn_load(const ProtobufCGrpcConn *conn, size_t *open_streams, size_t *max_streams,
 				size_t *buffered, size_t *max_buffered);
+
+/* orca.c (only with protobuf-c 1.5.3: PROTOBUF_C_GRPC_HAVE_REGISTRY). A call's recorder is `void *`. */
+struct ProtobufCGrpcOrcaOptions;
+int protobuf_c_grpc__server_add_orca(ProtobufCGrpcServer *server, const struct ProtobufCGrpcOrcaOptions *options,
+				     ProtobufCError *error);
+void protobuf_c_grpc__server_free_orca(ProtobufCGrpcServer *server);
+void *protobuf_c_grpc__orca_rec_new(void);
+void protobuf_c_grpc__orca_rec_free(void *rec);
+ProtobufCErrorCode protobuf_c_grpc__orca_rec_set(void *rec, int metric, double v);
+ProtobufCErrorCode protobuf_c_grpc__orca_rec_set_in(void *rec, int map, const char *name, double v);
+/* The base64 of the report that goes with a call's trailers (malloc'd), or NULL if the server sends none. */
+char *protobuf_c_grpc__orca_call_trailer(ProtobufCGrpcServer *server, const void *call_rec);
 
 /* A server connection starts to wind down (GOAWAY, then wait for its calls, then close): what idleness and age do. */
 void protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why);

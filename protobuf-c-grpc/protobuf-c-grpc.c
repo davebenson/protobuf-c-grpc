@@ -22,6 +22,7 @@
 #include "protobuf-c-grpc-retry.h"
 #if PROTOBUF_C_GRPC_HAVE_REGISTRY
 #include "protobuf-c-grpc-status.h"
+#include "protobuf-c-grpc-orca.h"
 #endif
 
 #define DEFAULT_MAX_MESSAGE_SIZE ((size_t) 4 * 1024 * 1024)
@@ -412,6 +413,7 @@ struct InvocationHandle {
 	size_t n_trailers;
 	ProtobufCGrpcHeader *trailers;
 	bool set_headers_called, send_headers_called, set_trailers_called;
+	void *orca;			/* what the handler said for the ORCA report of the call, or NULL */
 	bool headers_sent;		/* the HEADERS frame has gone out */
 	bool finished;			/* the status is decided */
 	uint64_t deadline_ns;		/* absolute (now_ns()); 0: none */
@@ -429,6 +431,9 @@ struct InvocationHandle {
 static int credential_header_ok(const ProtobufCGrpcHeader *h);
 static void call_unref(Stream *c);
 static void server_send_initial(Invocation *c);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+static char *server_orca_trailer(Invocation *c, size_t n_trailers, const ProtobufCGrpcHeader *trailers);
+#endif
 
 static void
 invocation_handle_unref(InvocationHandle *m)
@@ -447,6 +452,9 @@ invocation_handle_unref(InvocationHandle *m)
 	free(m->rq);
 	free(m->init);
 	free(m->trailers);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	protobuf_c_grpc__orca_rec_free(m->orca);
+#endif
 	free(m);
 }
 
@@ -2098,7 +2106,7 @@ server_finish(Invocation *c, int status, const char *message)
 {
 	nghttp2_nv small[16], *nva = small;
 	char code[16];
-	char *enc = NULL;
+	char *enc = NULL, *orca = NULL;
 	size_t n, n_init, n_trailers;
 	ProtobufCGrpcHeader *init, *trailers;
 	bool trailers_only;
@@ -2111,12 +2119,15 @@ server_finish(Invocation *c, int status, const char *message)
 	trailers_only = !c->replied;
 	server_take_meta(c, trailers_only, true, &n_init, &init, &n_trailers,
 			 &trailers);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	orca = server_orca_trailer(c, n_trailers, trailers);
+#endif
 	call_note_headers(&c->s, "initial", n_init, init);
 	call_note_headers(&c->s, "trailers", n_trailers, trailers);
 	if (c->s.stream_gone)
 		goto out;
-	if (n_init + n_trailers + 8 > sizeof small / sizeof small[0]) {
-		nva = malloc((n_init + n_trailers + 8) * sizeof *nva);
+	if (n_init + n_trailers + 9 > sizeof small / sizeof small[0]) {
+		nva = malloc((n_init + n_trailers + 9) * sizeof *nva);
 		if (nva == NULL) {	/* send the status, and no more */
 			nva = small;
 			n_init = n_trailers = 0;
@@ -2147,6 +2158,8 @@ server_finish(Invocation *c, int status, const char *message)
 		n += n_init;
 		nv_from_headers(nva + n, n_trailers, trailers);
 		n += n_trailers;
+		if (orca != NULL)
+			nva[n++] = nv_lit("endpoint-load-metrics-bin", orca);
 		call_report_done(&c->s, status, message);
 		c->replied = true;
 		nghttp2_conn_submit_response(ng_out(c->s.conn), c->s.stream_id, nva, n,
@@ -2165,6 +2178,8 @@ server_finish(Invocation *c, int status, const char *message)
 		nva[n++] = nv_lit("grpc-status-details-bin", c->status_details);
 	nv_from_headers(nva + n, n_trailers, trailers);
 	n += n_trailers;
+	if (orca != NULL)
+		nva[n++] = nv_lit("endpoint-load-metrics-bin", orca);
 	call_report_done(&c->s, status, message);
 	nghttp2_conn_submit_trailers(ng_out(c->s.conn), c->s.stream_id, nva, n);
 	call_finish_output(&c->s);
@@ -2172,6 +2187,7 @@ out:
 	if (nva != small)
 		free(nva);
 	free(enc);
+	free(orca);
 	free(init);
 	free(trailers);
 }
@@ -2531,6 +2547,75 @@ protobuf_c_grpc_invocation_set_trailers(ProtobufCGrpcInvocation *call,
 	pthread_mutex_unlock(&m->mu);
 	return rv;
 }
+
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+/* What the handler said for the report of the call, to say it (set(): a figure; else an entry of a map). */
+static ProtobufCErrorCode
+invocation_orca(ProtobufCGrpcInvocation *call, bool in_map, int which, const char *name, double value)
+{
+	InvocationHandle *m = (InvocationHandle *) call;
+	ProtobufCErrorCode rv;
+
+	if (m == NULL)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	pthread_mutex_lock(&m->mu);
+	if (!invocation_handle_usable(m) || m->finished || m->call == NULL) {
+		pthread_mutex_unlock(&m->mu);
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
+	}
+	if (m->orca == NULL)
+		m->orca = protobuf_c_grpc__orca_rec_new();
+	if (m->orca == NULL)
+		rv = PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+	else if (in_map)
+		rv = protobuf_c_grpc__orca_rec_set_in(m->orca, which, name, value);
+	else
+		rv = protobuf_c_grpc__orca_rec_set(m->orca, which, value);
+	pthread_mutex_unlock(&m->mu);
+	return rv;
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_invocation_orca_set(ProtobufCGrpcInvocation *call, ProtobufCGrpcOrcaMetric metric, double value)
+{
+	return invocation_orca(call, false, (int) metric, NULL, value);
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_invocation_orca_set_in(ProtobufCGrpcInvocation *call, ProtobufCGrpcOrcaMap map, const char *name,
+				       double value)
+{
+	return invocation_orca(call, true, (int) map, name, value);
+}
+
+/* The header that carries the ORCA report of a call that is finishing (malloc'd: the base64), or NULL; takes what the
+ * handler said, which is then freed. A header of the handler's own, with that name, is left to be. */
+static char *
+server_orca_trailer(Invocation *c, size_t n_trailers, const ProtobufCGrpcHeader *trailers)
+{
+	InvocationHandle *m = c->handle;
+	void *rec = NULL;
+	char *text;
+	size_t i;
+
+	if (c->s.conn == NULL || c->s.conn->server == NULL)
+		return NULL;
+	if (m != NULL) {
+		pthread_mutex_lock(&m->mu);
+		rec = m->orca;
+		m->orca = NULL;
+		pthread_mutex_unlock(&m->mu);
+	}
+	for (i = 0; i < n_trailers; i++)
+		if (strcasecmp(trailers[i].name, "endpoint-load-metrics-bin") == 0) {
+			protobuf_c_grpc__orca_rec_free(rec);
+			return NULL;
+		}
+	text = protobuf_c_grpc__orca_call_trailer(c->s.conn->server, rec);
+	protobuf_c_grpc__orca_rec_free(rec);
+	return text;
+}
+#endif
 
 int
 protobuf_c_grpc_invocation_remaining_ms(const ProtobufCGrpcInvocation *call,

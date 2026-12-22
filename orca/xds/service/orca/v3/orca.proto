@@ -1,0 +1,25 @@
+// The out-of-band ORCA service (gRFC A51). The messages and field numbers are those of
+// https://github.com/cncf/xds/blob/main/xds/service/orca/v3/orca.proto, without its validation annotations.
+syntax = "proto3";
+
+package xds.service.orca.v3;
+
+import "google/protobuf/duration.proto";
+import "xds/data/orca/v3/orca_load_report.proto";
+
+// Out-of-band (OOB) load reporting service for the additional load reporting agent that does not sit in the request
+// path. Reports are periodically sampled with sufficient frequency to provide temporal association with requests.
+service OpenRcaService {
+  // Request the load reports with the desired interval. To change the interval, the client must end the call and begin
+  // another.
+  rpc StreamCoreMetrics(OrcaLoadReportRequest) returns (stream xds.data.orca.v3.OrcaLoadReport);
+}
+
+message OrcaLoadReportRequest {
+  // Interval for generating Open RCA core metric responses.
+  google.protobuf.Duration report_interval = 1;
+
+  // Request costs to collect. If this is empty, all known requests costs tracked by the load reporting agent will be
+  // returned. This provides an opportunity for the client to selectively obtain a subset of tracked costs.
+  repeated string request_cost_names = 2;
+}

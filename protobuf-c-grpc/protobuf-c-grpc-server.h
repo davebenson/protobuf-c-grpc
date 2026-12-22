@@ -473,6 +473,11 @@ struct ProtobufCGrpcServerOptions {
 	/** The number of calls under way that the program counts as the server being full (its handler pool, a queue):
 	 *  `pending_utilization` is the calls under way over this. 0: not counted. */
 	size_t max_pending_calls;
+	/**
+	 * Tell clients how loaded the server is (protobuf-c-grpc-orca.h, docs/ORCA.md): NULL, the default, does nothing
+	 * of the kind. Copied. Turns on `track_load`. Needs protobuf-c 1.5.3; the server is refused without it.
+	 */
+	const struct ProtobufCGrpcOrcaOptions *orca;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

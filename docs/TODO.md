@@ -251,9 +251,11 @@ code is refined and measured again. In the order of work agreed (December 2026):
    status, an asynchronous probe (one outstanding, timeout counts as failure, flap control) and, only when configured,
    the recent calls (server-fault error rate, calls that do not finish). It only reports. The client side that the
    balancer wants is a separate point (load balancing).
-   - [ ] **ORCA**, designed in [ORCA.md](ORCA.md): opt-in server reports (per-call trailer, `OpenRcaService`, built-in
-     `application_utilization` from streams/buffers/pending), then the client's `weighted_round_robin` (A58); the policy interface
-     first gets a call-finished notice with the trailers and an OOB subscription. `least_request` (A48) is the cheap complement.
+   - [x] **ORCA, the server side** ([ORCA.md](ORCA.md); `t/orca.c`, `t/load.c`): opt-in per-call report in the trailers,
+     `OpenRcaService`, recorders for the server and for a call, built-in `application_utilization`/rps/eps from
+     `protobuf_c_grpc_server_get_load()` (the figures that health will share). Needs protobuf-c 1.5.3.
+   - [ ] **ORCA, the client side**: the policy interface first gets a call-finished notice with the trailers and an OOB
+     subscription; then `weighted_round_robin` (A58); `least_request` (A48) is the cheap complement.
    - [ ] **Load shedding / back-pressure** from finer stats (queue depth, wait time, per method): health is a first source,
      not the mechanism.
 5. [ ] **Channelz**, `grpc.channelz.v1`, over the statistics that the server and the client keep, for

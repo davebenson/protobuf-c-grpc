@@ -142,10 +142,19 @@ libprotobuf_c_grpc_la_SOURCES += \
 	registry/protobuf-c-registry-descriptors.c \
 	registry/protobuf-c-registry-reflection.c \
 	protobuf-c-grpc/protobuf-c-grpc-status.c \
+	protobuf-c-grpc/protobuf-c-grpc-orca.c \
 	protobuf-c-grpc/google/rpc/error_details.pb-c.c \
-	protobuf-c-grpc/google/protobuf/duration.pb-c.c
+	protobuf-c-grpc/google/protobuf/duration.pb-c.c \
+	protobuf-c-grpc/xds/data/orca/v3/orca_load_report.pb-c.c \
+	protobuf-c-grpc/xds/service/orca/v3/orca.pb-c.c \
+	protobuf-c-grpc/xds/service/orca/v3/orca.svc.pb-c.c
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-registry.h protobuf-c-grpc/protobuf-c-registry-reflection.h \
-	protobuf-c-grpc/protobuf-c-grpc-status.h
+	protobuf-c-grpc/protobuf-c-grpc-status.h protobuf-c-grpc/protobuf-c-grpc-orca.h
+xds_data_includedir = $(includedir)/protobuf-c-grpc/xds/data/orca/v3
+xds_data_include_HEADERS = protobuf-c-grpc/xds/data/orca/v3/orca_load_report.pb-c.h
+xds_service_includedir = $(includedir)/protobuf-c-grpc/xds/service/orca/v3
+xds_service_include_HEADERS = protobuf-c-grpc/xds/service/orca/v3/orca.pb-c.h protobuf-c-grpc/xds/service/orca/v3/orca.svc.pb-c.h
+EXTRA_DIST += orca/xds/data/orca/v3/orca_load_report.proto orca/xds/service/orca/v3/orca.proto
 google_rpc_includedir = $(includedir)/protobuf-c-grpc/google/rpc
 google_rpc_include_HEADERS = protobuf-c-grpc/google/rpc/error_details.pb-c.h
 google_protobuf_includedir = $(includedir)/protobuf-c-grpc/google/protobuf
@@ -909,7 +918,15 @@ t_test_load_SOURCES = t/load.c t/loop-backend-poll.c
 nodist_t_test_load_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_load_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_load_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
-EXTRA_DIST += t/load.c
+EXTRA_DIST += t/load.c t/orca.c
+if PBC_FEATURES
+check_PROGRAMS += t/test-orca
+TESTS += t/test-orca
+t_test_orca_SOURCES = t/orca.c t/loop-backend-poll.c
+nodist_t_test_orca_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_orca_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_orca_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+endif
 if PBC_FEATURES
 check_PROGRAMS += t/test-service-config
 TESTS += t/test-service-config

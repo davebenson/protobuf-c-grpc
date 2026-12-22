@@ -12,6 +12,8 @@
 
 #include "protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc-main.h"
+#include "protobuf-c-grpc-features.h"
+#include "protobuf-c-grpc-orca.h"
 
 #define IO_CHUNK 16384
 
@@ -597,6 +599,9 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 	protobuf_c_grpc__obs_free(&server->obs);
 	protobuf_c_grpc__load_free(server->load);
 	server->load = NULL;
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	protobuf_c_grpc__server_free_orca(server);
+#endif
 }
 
 int
@@ -655,6 +660,8 @@ protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
 		ProtobufCGrpcObserver *const *list = o.observers;
 		size_t n_obs = o.n_observers;
 
+		if (o.orca != NULL)
+			o.track_load = true;	/* it reports what is measured */
 		if (o.track_load) {
 			server->load = protobuf_c_grpc__load_new(server, o.load_window_s, o.max_pending_calls);
 			if (server->load == NULL) {
@@ -690,6 +697,21 @@ protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
 		protobuf_c_grpc__server_free_registry(server);
 		free(server);
 		return NULL;
+	}
+	if (o.orca != NULL) {
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+		if (protobuf_c_grpc__server_add_orca(server, o.orca, error) != 0) {
+			protobuf_c_grpc__server_free_registry(server);
+			free(server);
+			return NULL;
+		}
+#else
+		protobuf_c_grpc__server_free_registry(server);
+		free(server);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_UNIMPLEMENTED,
+			"ORCA needs protobuf-c 1.5.3 or newer");
+		return NULL;
+#endif
 	}
 	if (o.auth != NULL) {
 		if (server_setup_auth(server, o.auth) != 0) {
