@@ -29,9 +29,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <protobuf-c-grpc/protobuf-c-grpc-describe.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-events.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-poll.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-retry.h>
+#ifdef HAVE_LB
+#include <protobuf-c-grpc/protobuf-c-grpc-lb.h>
+#endif
 #include <protobuf-c-grpc/protobuf-c-grpc-synchronous.h>
 #include <protobuf-c-grpc/protobuf-c-json.h>
 #include <protobuf-c-grpc/protobuf-c-registry-reflection.h>
@@ -99,6 +105,16 @@ typedef struct {
 	const char *protos[32], *protosets[32], *import_paths[32];
 	size_t n_rpc_headers, n_reflect_headers;
 	Header rpc_headers[32], reflect_headers[32];
+	/* retries, hedging, throttling and balancing: see docs/RETRY.md */
+	unsigned retry_attempts;	/* -retry-attempts: attempts in all, the first included */
+	unsigned hedge_attempts;	/* -hedge-attempts: the same, started at once or by -hedge-delay */
+	bool retry_transparent;		/* -retry-transparent: only what no server has processed */
+	const char *retry_codes;	/* -retry-codes: names or numbers; the default is UNAVAILABLE */
+	double retry_initial, retry_max_backoff, retry_multiplier, hedge_delay;
+	unsigned throttle_tokens;	/* -retry-throttle MAX,RATIO */
+	double throttle_ratio;
+	const char *lb;			/* -lb: pick_first or round_robin */
+	const char *address;		/* as given: -lb takes a list */
 } Opts;
 
 static void
@@ -153,12 +169,28 @@ static const char *help_text =
 "                           -compression ranked first\n"
 "  -compression NAME|none   as -use-compression, with that algorithm; none: send as\n"
 "                           it is\n"
-"  -max-time SECONDS        the longest a call may take\n"
+"  -max-time SECONDS        the longest a call may take: the deadline, over all its\n"
+"                           attempts (also -timeout, -deadline)\n"
+"  -retry-attempts N        try a failed call up to N times in all, the first\n"
+"                           included, after a growing wait\n"
+"  -retry-codes LIST        the statuses to try again, names or numbers, as\n"
+"                           UNAVAILABLE,ABORTED (default UNAVAILABLE)\n"
+"  -retry-initial-backoff S, -retry-max-backoff S, -retry-multiplier X\n"
+"                           the waits between attempts (default 0.1, 1, 2)\n"
+"  -retry-transparent       try again only what no server processed (a refused\n"
+"                           stream); safe for any method (alone, or with the above)\n"
+"  -hedge-attempts N        hedge: start up to N attempts of a call, one every\n"
+"                           -hedge-delay SECONDS (all at once if 0); the first to\n"
+"                           answer wins. -retry-codes then lists the statuses that\n"
+"                           start the next at once\n"
+"  -retry-throttle MAX,RATIO a budget for retries (gRPC's retryThrottling); -api async\n"
+"  -lb pick_first|round_robin  balance over the addresses of the name, or over a\n"
+"                           list host:port,host:port; -api async\n"
 "  -connect-timeout SECONDS the longest to wait for the connection\n"
 "  -keepalive-time SECONDS  send keepalive pings this often\n"
 "  -max-msg-sz BYTES        the largest message to accept\n"
 "  -api sync|async          which client API to use (default async)\n"
-"  -v                       say what is being done\n"
+"  -v                       say what is being done (with retries, each attempt)\n"
 "  -version, -help\n"
 "Not supported (see README.md): -expand-headers.\n";
 
@@ -191,6 +223,16 @@ add_header(Header *list, size_t *n, const char *s)
 	if (*n >= 32)
 		die(2, "too many headers");
 	list[(*n)++] = parse_header(s);
+}
+
+static unsigned
+positive_count(const char *flag, const char *val)
+{
+	long n = atol(val);
+
+	if (n < 1 || n > 1000)
+		die(2, "-%s is a number from 1 to 1000, not \"%s\"", flag, val);
+	return (unsigned) n;
 }
 
 /* Parses the flags; returns the index of the first argument that is not one. */
@@ -242,7 +284,32 @@ parse_flags(int argc, char **argv, Opts *o)
 				    add_header(o->reflect_headers, &o->n_reflect_headers, val); }
 		else if (IS("rpc-header")) { NEED(); add_header(o->rpc_headers, &o->n_rpc_headers, val); }
 		else if (IS("reflect-header")) { NEED(); add_header(o->reflect_headers, &o->n_reflect_headers, val); }
-		else if (IS("max-time")) { NEED(); o->max_time = atof(val); }
+		else if (IS("max-time") || IS("timeout") || IS("deadline")) { NEED(); o->max_time = atof(val); }
+		else if (IS("retry-attempts")) { NEED(); o->retry_attempts = positive_count(name, val); }
+		else if (IS("hedge-attempts")) { NEED(); o->hedge_attempts = positive_count(name, val); }
+		else if (IS("retry-transparent")) o->retry_transparent = true;
+		else if (IS("retry-codes")) { NEED(); o->retry_codes = val; }
+		else if (IS("retry-initial-backoff")) { NEED(); o->retry_initial = atof(val); }
+		else if (IS("retry-max-backoff")) { NEED(); o->retry_max_backoff = atof(val); }
+		else if (IS("retry-multiplier")) { NEED(); o->retry_multiplier = atof(val); }
+		else if (IS("hedge-delay")) { NEED(); o->hedge_delay = atof(val); }
+		else if (IS("retry-throttle")) {
+			char *end;
+
+			NEED();
+			o->throttle_tokens = (unsigned) strtoul(val, &end, 10);
+			if (*end != ',' || o->throttle_tokens == 0 || o->throttle_tokens > 1000 ||
+			    (o->throttle_ratio = atof(end + 1)) <= 0)
+				die(2, "-retry-throttle is MAX,RATIO: MAX from 1 to 1000, RATIO above 0, not \"%s\"", val);
+		} else if (IS("lb")) {
+			NEED();
+			if (strcmp(val, "pick_first") != 0 && strcmp(val, "round_robin") != 0)
+				die(2, "-lb is pick_first or round_robin, not \"%s\"", val);
+#ifndef HAVE_LB
+			die(2, "-lb needs a build with the balancer library");
+#endif
+			o->lb = val;
+		}
 		else if (IS("connect-timeout")) { NEED(); o->connect_timeout = atof(val); }
 		else if (IS("keepalive-time")) { NEED(); o->keepalive_time = atof(val); }
 		else if (IS("max-msg-sz")) { NEED(); o->max_msg_sz = atol(val); }
@@ -633,6 +700,7 @@ typedef struct {
 	ProtobufCMessage **requests;
 	ResponseFunc on_response;
 	void *on_response_data;
+	bool plain;		/* reflection: none of the retry, balancing and throttling flags */
 	/* the outcome */
 	ProtobufCGrpcStatus *status;		/* the details of a failure, if any */
 	const ProtobufCRegistry *status_registry; /* the types that they are read as */
@@ -687,6 +755,107 @@ show_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
 	       info->kind == PROTOBUF_C_GRPC_HEADERS_INITIAL ? "headers" : "trailers");
 	for (i = 0; i < info->n_headers; i++)
 		printf("%s: %s\n", info->headers[i].name, info->headers[i].value);
+}
+
+/* ---- retries, hedging, throttling, balancing ---- */
+
+static ProtobufCErrorCode
+code_by_name(const char *tok)
+{
+	char *end;
+	long n = strtol(tok, &end, 10);
+	int i;
+
+	if (*tok != '\0' && *end == '\0' && n >= 1 && n <= 16)
+		return (ProtobufCErrorCode) n;
+	for (i = 1; i <= 16; i++)
+		if (strcasecmp(tok, protobuf_c_grpc_status_name((ProtobufCErrorCode) i)) == 0)
+			return (ProtobufCErrorCode) i;
+	die(2, "-retry-codes: \"%s\" is not a status (a name such as UNAVAILABLE, or 1 to 16)", tok);
+	return PROTOBUF_C_ERROR_UNKNOWN;
+}
+
+static uint32_t
+parse_codes(const char *list)
+{
+	char *copy = strdup(list), *save = NULL, *tok;
+	uint32_t bits = 0;
+
+	for (tok = strtok_r(copy, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save))
+		bits |= PROTOBUF_C_GRPC_RETRY_CODE(code_by_name(tok));
+	if (bits == 0)
+		die(2, "-retry-codes names no status");
+	free(copy);
+	return bits;
+}
+
+/* seconds as milliseconds, but not 0 for something that is not 0 */
+static uint64_t
+ms_up(double seconds)
+{
+	uint64_t n = seconds > 0 ? (uint64_t) (seconds * 1000) : 0;
+
+	return n == 0 && seconds > 0 ? 1 : n;
+}
+
+static bool
+policy_wanted(const Opts *o)
+{
+	return o->retry_attempts >= 2 || o->hedge_attempts >= 2 || o->retry_transparent;
+}
+
+/* the policy that the flags ask for, or NULL; the caller drops its reference */
+static ProtobufCGrpcRetryPolicy *
+make_retry_policy(const Opts *o)
+{
+	ProtobufCGrpcRetryPolicyOptions po;
+	ProtobufCGrpcRetryPolicy *policy;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+
+	if (!policy_wanted(o))
+		return NULL;		/* (one attempt is no retries) */
+	if (o->retry_attempts >= 2 && o->hedge_attempts >= 2)
+		die(2, "-retry-attempts and -hedge-attempts are two ways to make attempts: use one");
+	memset(&po, 0, sizeof po);
+	po.struct_size = sizeof po;
+	if (o->retry_attempts < 2 && o->hedge_attempts < 2) {
+		po.transparent_only = true;
+	} else {
+		po.max_attempts = o->hedge_attempts >= 2 ? o->hedge_attempts : o->retry_attempts;
+		po.allow_hedging = o->hedge_attempts >= 2;
+		po.hedging_delay_ms = ms_up(o->hedge_delay);
+		po.retryable_codes = parse_codes(o->retry_codes != NULL ? o->retry_codes : "UNAVAILABLE");
+		po.initial_backoff_ms = o->retry_initial > 0 ? ms_up(o->retry_initial) : 100;
+		po.max_backoff_ms = o->retry_max_backoff > 0 ? ms_up(o->retry_max_backoff) : 1000;
+		if (po.max_backoff_ms < po.initial_backoff_ms)
+			po.max_backoff_ms = po.initial_backoff_ms;
+		po.backoff_multiplier = o->retry_multiplier > 0 ? o->retry_multiplier : 2;
+	}
+	policy = protobuf_c_grpc_retry_policy_try_new(&po, &error);
+	if (policy == NULL)
+		die(2, "the retry flags are not valid: %s", error.message);
+	return policy;
+}
+
+/* -v with retries or hedging: each attempt, as it ends */
+static void
+show_attempt(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED)
+		fprintf(stderr, "Attempt %d ended: %s%s%s\n", ev->attempt, protobuf_c_grpc_status_name(ev->status),
+			ev->message != NULL && ev->message[0] != '\0' ? ": " : "", ev->message != NULL ? ev->message : "");
+}
+
+static ProtobufCGrpcObserver attempt_observer;
+static ProtobufCGrpcObserver *attempt_observers[1] = { &attempt_observer };
+
+static void
+init_attempt_observer(void)
+{
+	memset(&attempt_observer, 0, sizeof attempt_observer);
+	attempt_observer.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED);
+	attempt_observer.event = show_attempt;
 }
 
 /* ---- async: ProtobufCGrpcClient on the poll loop ---- */
@@ -749,6 +918,55 @@ async_error(ProtobufCPushStream *s, const ProtobufCError *error)
 	async_finish(s->consumer_data, error->code, error->message);
 }
 
+/* the client of a call: one connection, or with -lb one that balances over the addresses */
+static ProtobufCGrpcClient *
+async_client_new(const Call *c, ProtobufCGrpcClientOptions *co)
+{
+#ifdef HAVE_LB
+	const Opts *o = c->o;
+
+	if (!c->plain && o->lb != NULL) {
+		ProtobufCGrpcLbOptions lo = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
+
+		if (o->unix_socket)
+			die(2, "-lb needs addresses, not a unix-domain socket");
+		if (o->address != NULL && strchr(o->address, ',') != NULL) {
+			/* host:port,host:port: the addresses are as given */
+			char *list = strdup(o->address), *save = NULL, *tok;
+			ProtobufCGrpcLbAddress addrs[64];
+			size_t n = 0;
+
+			for (tok = strtok_r(list, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
+				char *host;
+				unsigned port;
+
+				if (n == 64)
+					die(2, "-lb: more than 64 addresses");
+				split_address(o, tok, &host, &port);
+				memset(&addrs[n], 0, sizeof addrs[n]);
+				addrs[n].host = host;	/* copied by the resolver; kept to the end */
+				addrs[n].port = port;
+				n++;
+			}
+			co->host = addrs[0].host;
+			co->port = addrs[0].port;
+			lo.resolver = protobuf_c_grpc_lb_resolver_static_new(n, addrs);
+		} else {
+			ProtobufCGrpcLbResolverDnsOptions ro = PROTOBUF_C_GRPC_LB_RESOLVER_DNS_OPTIONS_INIT;
+
+			ro.host = c->host;
+			ro.port = c->port;
+			lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&ro);
+		}
+		lo.client = co;
+		lo.policy = strcmp(o->lb, "round_robin") == 0 ? protobuf_c_grpc_lb_policy_round_robin_new()
+							       : protobuf_c_grpc_lb_policy_pick_first_new();
+		return protobuf_c_grpc_lb_client_new(&lo);
+	}
+#endif
+	return protobuf_c_grpc_client_new(co);
+}
+
 static void
 call_async(Call *c)
 {
@@ -759,6 +977,7 @@ call_async(Call *c)
 	ProtobufCGrpcClientCaller caller;
 	ProtobufCAsyncInvokeData d;
 	ProtobufCPushStream *requests = NULL;
+	ProtobufCGrpcRetryPolicy *policy;
 	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
 	size_t i;
 
@@ -779,7 +998,15 @@ call_async(Call *c)
 	co.status_registry = c->status_registry;
 	if (!o->plaintext)
 		co.secure_transport = make_tls(o);
-	a.client = protobuf_c_grpc_client_new(&co);
+	if (!c->plain) {
+		co.retry_max_tokens = o->throttle_tokens;
+		co.retry_token_ratio = o->throttle_ratio;
+		if (o->verbose && policy_wanted(o)) {
+			co.observers = attempt_observers;
+			co.n_observers = 1;
+		}
+	}
+	a.client = async_client_new(c, &co);
 	svc = protobuf_c_grpc_client_add_service(a.client, c->service, NULL);
 	if (o->max_time > 0)
 		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
@@ -790,6 +1017,8 @@ call_async(Call *c)
 	caller.n_request_headers = c->n_headers;
 	if (o->verbose)
 		caller.headers = show_headers;
+	policy = c->plain ? NULL : make_retry_policy(o);
+	caller.retry = policy;
 	svc = &caller.service;
 
 	memset(&d, 0, sizeof d);
@@ -820,6 +1049,7 @@ call_async(Call *c)
 		protobuf_c_push_stream_end(requests);
 	}
 	protobuf_c_grpc_poll_run(a.io);
+	protobuf_c_grpc_retry_policy_unref(policy);
 	a.io->destroy(a.io);
 	protobuf_c_grpc_poll_run_once(a.io, 0);
 	protobuf_c_grpc_poll_close(a.io);
@@ -884,6 +1114,7 @@ call_sync(Call *c)
 	ProtobufCSyncInvokeData d;
 	ProtobufCSyncCallResult result;
 	ProtobufCPullStream *responses = NULL;
+	ProtobufCGrpcRetryPolicy *policy;
 	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
 
 	so.host = c->host;
@@ -897,6 +1128,10 @@ call_sync(Call *c)
 	so.keepalive_time_ms = ms(o->keepalive_time);
 	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
 	so.status_registry = c->status_registry;
+	if (!c->plain && o->verbose && policy_wanted(o)) {
+		so.observers = attempt_observers;
+		so.n_observers = 1;
+	}
 	if (!o->plaintext)
 		so.secure_transport = make_tls(o);
 	client = protobuf_c_grpc_sync_client_new(&so);
@@ -907,6 +1142,8 @@ call_sync(Call *c)
 	caller.n_request_headers = c->n_headers;
 	if (o->verbose)
 		caller.headers = show_headers;
+	policy = c->plain ? NULL : make_retry_policy(o);
+	caller.retry = policy;
 
 	memset(&d, 0, sizeof d);
 	memset(&result, 0, sizeof result);
@@ -960,6 +1197,7 @@ call_sync(Call *c)
 		protobuf_c_pull_stream_close(responses);
 	}
 	protobuf_c_grpc_sync_client_free(client);
+	protobuf_c_grpc_retry_policy_unref(policy);
 }
 
 static void
@@ -1003,6 +1241,7 @@ reflect(const Opts *o, const char *host, unsigned port,
 	c.headers = o->reflect_headers;
 	c.n_headers = o->n_reflect_headers;
 	c.service = &reflection_v1;
+	c.plain = true;
 	c.method_index = 0;		/* ServerReflectionInfo */
 	requests[0] = &req->base;
 	c.requests = requests;
@@ -1918,6 +2157,9 @@ main(int argc, char **argv)
 	init_known();
 	first = parse_flags(argc, argv, &o);
 	text_output = o.text_format;
+	init_attempt_observer();
+	if (o.use_sync && (o.throttle_tokens > 0 || o.lb != NULL))
+		die(2, "-retry-throttle and -lb need -api async (the synchronous client has neither)");
 #ifdef HAVE_ZLIB
 	if (o.compression != NULL && strcmp(o.compression, "none") != 0 &&
 	    find_compressor(o.compression) == NULL)
@@ -1947,7 +2189,9 @@ main(int argc, char **argv)
 			cmd_describe(&o, NULL, 0, n_args > 1 ? args[1] : NULL);
 		return 0;
 	}
-	split_address(&o, args[0], &host, &port);
+	o.address = args[0];
+	split_address(&o, o.lb != NULL && strchr(args[0], ',') != NULL ?
+			  strndup(args[0], (size_t) (strchr(args[0], ',') - args[0])) : args[0], &host, &port);
 	if (n_args == 1)
 		die(2, "what to do with %s? (list, describe, or service/method)", args[0]);
 	if (strcmp(args[1], "list") == 0) {

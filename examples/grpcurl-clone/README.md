@@ -49,6 +49,12 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 | `-emit-defaults`, `-allow-unknown-fields` | yes |
 | `-msg-template` | yes, for `describe` of a message of the program or of a `-proto` or `-protoset` file (the template has the defaults, not sample values); not for what reflection describes |
 | `-max-time`, `-connect-timeout`, `-keepalive-time`, `-max-msg-sz` | yes |
+| `-timeout`, `-deadline` | (not in grpcurl) the same as `-max-time`: the deadline of the call, over all its attempts |
+| `-retry-attempts N`, `-retry-codes`, `-retry-initial-backoff`, `-retry-max-backoff`, `-retry-multiplier` | (not in grpcurl) a [retry policy](../../docs/RETRY.md): up to N attempts, after a growing wait, on the listed statuses (names or numbers; default `UNAVAILABLE`). `-v` shows each attempt as it ends. Both APIs. A request that never reached a connection is not tried again (it fails at once), as in the library |
+| `-hedge-attempts N`, `-hedge-delay S` | (not in grpcurl) hedging: up to N attempts, one every S seconds (all at once if 0), and the first to answer wins; `-retry-codes` lists the statuses that start the next at once. For a call with one request. Both APIs |
+| `-retry-transparent` | (not in grpcurl) try again only what no server processed (a refused stream); alone, or with the above |
+| `-retry-throttle MAX,RATIO` | (not in grpcurl) gRPC's `retryThrottling`: a budget for retries. `-api async` only: the synchronous client has no throttling |
+| `-lb pick_first\|round_robin` | (not in grpcurl) balance over the addresses of a name (DNS), or over a list `host:port,host:port`. `-api async` only: the synchronous client has no balancer |
 | `-v` | says what it resolved, and shows the response headers and trailers as the library passes them on (not `grpc-status` and the like); `libuv-server` sets `x-greeter` and `x-greeted` for it to show |
 | `-version`, `-help` | yes |
 | `-proto`, `-protoset`, `-import-path` | yes, imports followed; with the registry's limits (see below) |

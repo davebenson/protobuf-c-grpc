@@ -1795,6 +1795,10 @@ if(BUILD_EXAMPLES AND POLL_FOUND AND PROTOC AND PROTOC_GEN_C AND PROTOBUF_C_HAS_
     ${CMAKE_CURRENT_BINARY_DIR}/examples ${CMAKE_CURRENT_BINARY_DIR}/examples/etcd
     ${CMAKE_CURRENT_BINARY_DIR}/examples/files ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(grpcurl-clone protobuf-c-grpc-poll)
+  if(TARGET protobuf-c-grpc-lb)
+    target_link_libraries(grpcurl-clone protobuf-c-grpc-lb)
+    target_compile_definitions(grpcurl-clone PRIVATE HAVE_LB=1)
+  endif()
   if(OPENSSL_FOUND)
     target_link_libraries(grpcurl-clone protobuf-c-grpc-openssl)
     target_compile_definitions(grpcurl-clone PRIVATE HAVE_OPENSSL=1)

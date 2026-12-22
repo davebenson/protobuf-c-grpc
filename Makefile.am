@@ -1795,8 +1795,8 @@ nodist_examples_grpcurl_clone_grpcurl_clone_SOURCES = \
 	examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h \
 	examples/etcd/etcd.pb-c.c examples/etcd/etcd.svc.pb-c.c examples/etcd/etcd.pb-c.h examples/etcd/etcd.svc.pb-c.h \
 	examples/files/files.pb-c.c examples/files/files.svc.pb-c.c examples/files/files.pb-c.h examples/files/files.svc.pb-c.h
-examples_grpcurl_clone_grpcurl_clone_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/examples -I$(builddir)/examples/etcd -I$(builddir)/examples/files -I$(srcdir)
-examples_grpcurl_clone_grpcurl_clone_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+examples_grpcurl_clone_grpcurl_clone_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/examples -I$(builddir)/examples/etcd -I$(builddir)/examples/files -I$(srcdir) -DHAVE_LB=1
+examples_grpcurl_clone_grpcurl_clone_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 if WITH_ZLIB
 examples_grpcurl_clone_grpcurl_clone_CPPFLAGS += -DHAVE_ZLIB=1
 examples_grpcurl_clone_grpcurl_clone_LDADD += libprotobuf-c-grpc-zlib.la

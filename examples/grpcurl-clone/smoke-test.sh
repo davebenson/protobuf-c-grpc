@@ -106,6 +106,19 @@ for api in async sync; do
 	check "$api: emit-defaults" 0 '"message": "Hello, !"' $c -emit-defaults -d '{}' $p example.Greeter/SayHello
 	check "$api: a header" 0 "Hello, hdr!" $c -H 'X-Token: abc' -d '{"name":"hdr"}' $p example.Greeter/SayHello
 	check "$api: with a deadline" 0 "Hello, t!" $c -max-time 5 -d '{"name":"t"}' $p example.Greeter/SayHello
+	check "$api: -timeout is -max-time" 0 "Hello, t!" $c -timeout 5 -d '{"name":"t"}' $p example.Greeter/SayHello
+	check "$api: -deadline is -max-time" 0 "Hello, t!" $c -deadline 5 -d '{"name":"t"}' $p example.Greeter/SayHello
+	# retries: "details" fails with INVALID_ARGUMENT each time; -v says how many attempts there were
+	check "$api: retries a listed status" 67 "Attempt 3 ended: INVALID_ARGUMENT" $c -v -retry-attempts 3 -retry-codes INVALID_ARGUMENT -retry-initial-backoff 0.02 -d '{"name":"details"}' $p example.Greeter/SayHello
+	$c -v -retry-attempts 3 -retry-codes UNAVAILABLE -d '{"name":"details"}' $p example.Greeter/SayHello >"$dir/out" 2>&1
+	grep -qF "Attempt 1 ended: INVALID_ARGUMENT" "$dir/out" && ! grep -qF "Attempt 2" "$dir/out" || fail "$api: a status that is not listed was tried again"
+	check "$api: retry codes by number" 67 "Attempt 2 ended: INVALID_ARGUMENT" $c -v -retry-attempts 2 -retry-codes 3 -retry-initial-backoff 0.02 -d '{"name":"details"}' $p example.Greeter/SayHello
+	check "$api: hedging, all at once" 0 "Hello, hedge!" $c -hedge-attempts 3 -d '{"name":"hedge"}' $p example.Greeter/SayHello
+	check "$api: hedging with a delay" 0 "Hello, hedge!" $c -hedge-attempts 2 -hedge-delay 0.2 -d '{"name":"hedge"}' $p example.Greeter/SayHello
+	check "$api: transparent retry" 0 "Hello, tr!" $c -retry-transparent -d '{"name":"tr"}' $p example.Greeter/SayHello
+	check "$api: retry and hedging are two ways" 2 "use one" $c -retry-attempts 2 -hedge-attempts 2 -d '{}' $p example.Greeter/SayHello
+	check "$api: an unknown retry code" 2 "is not a status" $c -retry-attempts 2 -retry-codes NOPE -d '{}' $p example.Greeter/SayHello
+	check "$api: retries do not change reflection" 0 "grpc.reflection.v1.ServerReflection" $c -retry-attempts 3 $p list
 	check "$api: unknown fields" 2 'unknown field "nme"' $c -d '{"nme":1}' $p example.Greeter/SayHello
 	check "$api: allowed unknown fields" 0 "Hello" $c -allow-unknown-fields -d '{"nme":1}' $p example.Greeter/SayHello
 	check "$api: unknown method" 1 "no method" $c $p example.Greeter/Nope
@@ -153,6 +166,14 @@ if command -v curl >/dev/null 2>&1; then
 	grep -qi '^server: libuv-server' "$dir/hdrs" || { cat "$dir/hdrs" >&2; fail "no server header"; }
 fi
 $clone -plaintext -user-agent myapp/1 -d '{"name":"ua"}' $p example.Greeter/SayHello >/dev/null 2>&1 || fail "-user-agent"
+# the balancer and throttling are the asynchronous client's only: the synchronous one has neither
+check "throttling" 0 "Hello, thr!" $clone -plaintext -retry-throttle 10,0.5 -d '{"name":"thr"}' $p example.Greeter/SayHello
+check "balancing: pick_first, a name" 0 "Hello, pf!" $clone -plaintext -lb pick_first -d '{"name":"pf"}' 127.0.0.1:$base example.Greeter/SayHello
+check "balancing: round_robin, a list" 0 "Hello, rr!" $clone -plaintext -lb round_robin -d '{"name":"rr"}' 127.0.0.1:$base,127.0.0.1:$base example.Greeter/SayHello
+check "balancing: sync has none" 2 "need -api async" $clone -plaintext -api sync -lb round_robin -d '{}' $p example.Greeter/SayHello
+check "throttling: sync has none" 2 "need -api async" $clone -plaintext -api sync -retry-throttle 10,0.5 -d '{}' $p example.Greeter/SayHello
+check "balancing: a bad policy" 2 "pick_first or round_robin" $clone -plaintext -lb nope -d '{}' $p example.Greeter/SayHello
+check "throttling: a bad budget" 2 "MAX,RATIO" $clone -plaintext -retry-throttle 0,1 -d '{}' $p example.Greeter/SayHello
 echo "grpcurl-clone smoke-test: cleartext ok"
 kill $spid; wait $spid 2>/dev/null; spid=
 
