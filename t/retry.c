@@ -6,6 +6,7 @@
  */
 #include "t/test-assert.h"
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -601,6 +602,162 @@ test_throttling(void)
 	test_assert(test_loop_close(loop) == 0);
 }
 
+/* ---- the caller's own policy ---- */
+
+typedef struct {
+	ProtobufCGrpcClientCaller *caller;
+	Example__HelloRequest *req;
+} ThreadCall;
+
+static void *
+call_from_a_thread(void *arg)
+{
+	ThreadCall *tc = arg;
+
+	example__greeter__async_svc__say_hello(&tc->caller->service, tc->req, on_reply, NULL);
+	return NULL;
+}
+
+static ProtobufCGrpcRetryPolicy *
+make_policy(unsigned max_attempts)
+{
+	ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
+
+	po.max_attempts = max_attempts;
+	po.retryable_codes = UNAVAILABLE;
+	po.initial_backoff_ms = 2;
+	po.max_backoff_ms = 5;
+	po.backoff_multiplier = 2;
+	return protobuf_c_grpc_retry_policy_new(&po);
+}
+
+static void
+test_caller_policy(void)
+{
+	Example__Greeter__AsyncSvc greeter =
+		(Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	ProtobufCAsyncSvc *services[] = { &greeter.base };
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcRetryPolicy *retrying = make_policy(5), *once = make_policy(1);
+	ProtobufCGrpcServer *server;
+	ProtobufCAsyncSvc *plain;
+	ProtobufCGrpcClientCaller caller;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+	unsigned port = test_free_port();
+	Result r;
+
+	loop = test_loop_new();
+	so.io = test_loop_new_io(loop);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
+	co.host = "127.0.0.1";
+	co.port = port;
+	co.io = test_loop_new_io(loop);
+	co.thread_safe = true;
+	client = protobuf_c_grpc_client_new(&co);
+	test_assert(client != NULL);
+	plain = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
+	test_assert(plain != NULL);
+
+	/* the handle has no policy: the caller's gives the call its retries */
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, plain) == 0);
+	caller.status = on_status;
+	caller.retry = retrying;
+	call_again(&caller, &r, 1);
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && n_requests == 2);
+	puts("caller policy: gives a call retries that the handle does not ok");
+
+	/* with none, the call is as it was */
+	caller.retry = NULL;
+	call_again(&caller, &r, 1);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 1);
+	puts("caller policy: none leaves the handle's ok");
+
+	/* a call from another thread: the program drops its policy as soon as it has
+	 * made the call, before the loop has taken it up, which must still have it */
+	{
+		pthread_t th;
+		ThreadCall tc;
+		ProtobufCGrpcRetryPolicy *mine = make_policy(5);
+
+		caller.retry = mine;
+		caller.data = &r;
+		memset(&r, 0, sizeof r);
+		fail_first = 1;
+		fail_code = PROTOBUF_C_ERROR_UNAVAILABLE;
+		n_requests = 0;
+		result = &r;
+		req.name = "x";
+		tc.caller = &caller;
+		tc.req = &req;
+		test_assert(pthread_create(&th, NULL, call_from_a_thread, &tc) == 0);
+		test_assert(pthread_join(th, NULL) == 0);
+		caller.retry = NULL;
+		protobuf_c_grpc_retry_policy_unref(mine);
+		test_loop_run(loop);
+		test_assert(r.calls == 1 && r.code == PROTOBUF_C_ERROR_OK && n_requests == 2);
+		result = NULL;
+	}
+	puts("caller policy: kept for a call from another thread ok");
+
+	protobuf_c_grpc_retry_policy_unref(retrying);
+	protobuf_c_grpc_retry_policy_unref(once);
+	protobuf_c_grpc_client_free(client);
+	client = NULL;
+	protobuf_c_grpc_server_free(server);
+	test_loop_run(loop);
+	test_assert(test_loop_close(loop) == 0);
+}
+
+/* a caller's policy of one attempt turns off what the handle has */
+static void
+test_caller_off(void)
+{
+	Example__Greeter__AsyncSvc greeter =
+		(Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	ProtobufCAsyncSvc *services[] = { &greeter.base };
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+	ProtobufCGrpcClientServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcRetryPolicy *retrying = make_policy(5), *once = make_policy(1);
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClientCaller caller;
+	unsigned port = test_free_port();
+	Result r;
+
+	loop = test_loop_new();
+	so.io = test_loop_new_io(loop);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, services[0], NULL, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
+	co.host = "127.0.0.1";
+	co.port = port;
+	co.io = test_loop_new_io(loop);
+	client = protobuf_c_grpc_client_new(&co);
+	cso.retry = retrying;
+	test_assert(protobuf_c_grpc_client_caller_init(&caller,
+		protobuf_c_grpc_client_add_service(client,
+			&example__greeter__svc_descriptor, &cso)) == 0);
+	caller.status = on_status;
+
+	call_again(&caller, &r, 1);		/* the handle's policy retries */
+	test_assert(r.code == PROTOBUF_C_ERROR_OK && n_requests == 2);
+	caller.retry = once;			/* this caller's calls are not retried */
+	call_again(&caller, &r, 1);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 1);
+	puts("caller policy: one attempt turns the handle's retries off ok");
+
+	protobuf_c_grpc_retry_policy_unref(retrying);
+	protobuf_c_grpc_retry_policy_unref(once);
+	protobuf_c_grpc_client_free(client);
+	client = NULL;
+	protobuf_c_grpc_server_free(server);
+	test_loop_run(loop);
+	test_assert(test_loop_close(loop) == 0);
+}
+
 int
 main(void)
 {
@@ -610,5 +767,7 @@ main(void)
 	test_waiting();
 	test_throttling();
 	test_hedging();
+	test_caller_policy();
+	test_caller_off();
 	return 0;
 }

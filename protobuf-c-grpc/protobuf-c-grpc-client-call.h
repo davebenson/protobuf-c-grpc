@@ -202,6 +202,16 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * accepts. See ProtobufCGrpcCompressionMode.
 	 */
 	ProtobufCGrpcCompressionMode compression;
+	/**
+	 * A retry policy (protobuf-c-grpc-retry.h) for the calls made through this
+	 * caller, instead of the one that the service's handle has for the method
+	 * (ProtobufCGrpcClientServiceOptions): NULL means the handle's. To make
+	 * calls without retries, give a policy with `max_attempts` 1 (a policy
+	 * always has the transparent retry of a refused stream). A call takes a
+	 * reference to the policy as it is made, so the program may drop its own
+	 * at once. Only a call with one request is retried.
+	 */
+	ProtobufCGrpcRetryPolicy *retry;
 } ProtobufCGrpcClientCaller;
 
 /**

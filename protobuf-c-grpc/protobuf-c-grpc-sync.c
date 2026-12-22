@@ -525,6 +525,7 @@ sync_target(ProtobufCSyncSvc *service, ProtobufCGrpc__Target *t)
 		t->headers_func = caller.headers;
 		t->headers_data = caller.data;
 		t->compression = caller.compression;
+		t->retry = caller.retry;
 		return 0;
 	}
 	return -1;

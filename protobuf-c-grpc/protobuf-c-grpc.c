@@ -4449,7 +4449,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 
 	if (input != NULL && !(c->stream_flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING)) {
 		/* a policy keeps the request, packed once, for another attempt */
-		ProtobufCGrpcRetryPolicy *policy =
+		ProtobufCGrpcRetryPolicy *policy = t->retry != NULL ? t->retry :
 			protobuf_c_grpc_client_service_retry_policy(service, index);
 
 		if (policy != NULL) {
@@ -4528,6 +4528,7 @@ protobuf_c_grpc__resolve(ProtobufCAsyncSvc *service, ProtobufCGrpc__Target *t)
 		t->headers_func = caller.headers;
 		t->headers_data = caller.data;
 		t->compression = caller.compression;
+		t->retry = caller.retry;
 	} else if (service->invoke == client_invoke) {
 		t->handle = service;
 		t->timeout_ms = ((ClientService *) service)->timeout_ms;

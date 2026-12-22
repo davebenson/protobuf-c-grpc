@@ -775,6 +775,8 @@ typedef struct Op {
 static void
 op_free(Op *op)
 {
+	if (op->kind == OP_CALL)
+		protobuf_c_grpc_retry_policy_unref(op->target.retry);
 	free(op->request_headers);
 	free(op);
 }
@@ -1225,6 +1227,7 @@ protobuf_c_grpc__client_invoke_foreign(const ProtobufCGrpc__Target *t,
 	if (op == NULL)
 		goto fail;
 	op->target = *t;
+	op->target.retry = protobuf_c_grpc_retry_policy_ref(t->retry);	/* the caller may drop its own */
 	op->data = *data;
 	if (t->n_request_headers > 0) {
 		/* the program's array may be gone by the time the loop looks */

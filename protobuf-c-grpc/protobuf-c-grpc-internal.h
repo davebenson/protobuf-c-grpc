@@ -410,6 +410,9 @@ typedef struct {
 	ProtobufCGrpcHeadersFunc headers_func;
 	void *headers_data;
 	ProtobufCGrpcCompressionMode compression;
+	/* the caller's retry policy: borrowed (a call from another thread has a reference,
+	 * held by its Op); NULL: the handle's */
+	ProtobufCGrpcRetryPolicy *retry;
 	/* set for a call handed from another thread to the loop */
 	int64_t call_id;		/* nonzero: begin_call has run */
 	bool cancelled;			/* before the loop took it up */

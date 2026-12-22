@@ -166,7 +166,10 @@ example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
 ```
 
 To make one call without the handle's policy, a caller is given a policy with
-`max_attempts` 1. There is no default for a whole client.
+`max_attempts` 1 (it still has the transparent retry of a refused stream). A call
+takes a reference to the policy as it is made, also when it is handed to the loop
+from another thread, so the program may drop its own at once. There is no default
+for a whole client. A sync client's caller has the same member.
 
 ## Kind of method
 
