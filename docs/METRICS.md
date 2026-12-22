@@ -192,6 +192,27 @@ by status, so a method has one set of 42 and two of 15 buckets for each status
 that has happened. Setting both styles writes both families, which is how to
 move dashboards over; the connection counters are there in either.
 
+The retries of a call are in the four histograms of
+[gRFC A96](https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md) (client only, with `grpc.method` and
+`grpc.target`, and not by status), recorded when the call ends:
+
+| Metric | Unit | What | Buckets |
+|---|---|---|---|
+| `grpc.client.call.retries` | `{retry}` | retries of the call: attempts made after a wait | 1, 2, 3, 4, 5 |
+| `grpc.client.call.transparent_retries` | `{transparent_retry}` | attempts made again of a refused stream | 1, 2, 3, 4, 5, 10 |
+| `grpc.client.call.hedges` | `{hedge}` | hedged attempts (not the first) | 1, 2, 3, 4, 5 |
+| `grpc.client.call.retry_delay` | `s` | time with no attempt under way, in the backoffs | those of A66 |
+
+As the proposal says, **0 is not reported**: a call with no retries adds nothing to `retries`, and the metrics
+are not there (not even their headers) until some call has retried; a client with no retry policy never has them. Where the
+proposal leaves it open: `retry_delay` is recorded for each call that had a retry, a transparent retry or a hedge (not for
+the others, whose delay is 0), and it counts the backoffs of retries only, not the wait for a connection of
+[wait for ready](GUIDES_FOR_C.md#wait-for-ready) nor the delays of hedging. A call that waited for a connection and
+never left the client made no attempt, so it counts in none of them. A96 calls its metrics experimental and off by
+default; here they cost nothing until a call retries. The OTLP exporter sends them with the others.
+
+The same counts are on the `call_finished` event, and each retry is told by `call_retry` (see [EVENTS.md](EVENTS.md)).
+
 ### Pushing to an OpenTelemetry collector (OTLP)
 
 `libprotobuf-c-grpc-otlp` (`protobuf-c-grpc-otlp.h`) sends those same A66

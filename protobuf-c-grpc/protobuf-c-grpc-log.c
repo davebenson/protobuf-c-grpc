@@ -236,10 +236,26 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, size_t
 		field_str(&f, "path", ev->path);
 	if (ev->headers != NULL && ev->n_headers > 0)
 		field_headers(&f, ev->n_headers, ev->headers);
-	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED)
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) {
 		field_u64(&f, "attempts", (uint64_t) ev->attempt);
-	else if (ev->attempt > 1)		/* the first is the usual one: said when it is not */
+		if (ev->n_retries > 0)
+			field_u64(&f, "retries", ev->n_retries);
+		if (ev->n_transparent_retries > 0)
+			field_u64(&f, "transparent_retries", ev->n_transparent_retries);
+		if (ev->n_hedges > 0)
+			field_u64(&f, "hedges", ev->n_hedges);
+		if (ev->retry_delay_ns > 0)
+			field_u64(&f, "retry_delay_ms", ev->retry_delay_ns / 1000000u);
+	} else if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_RETRY) {
+		field_str(&f, "reason", protobuf_c_grpc_retry_reason_name((ProtobufCGrpcRetryReason) ev->retry_reason));
+		field_u64(&f, "next_attempt", (uint64_t) ev->attempt);
+		if (ev->retry_delay_ns > 0)
+			field_u64(&f, "delay_ms", ev->retry_delay_ns / 1000000u);
+		if (ev->status != PROTOBUF_C_ERROR_OK)
+			field_str(&f, "status", protobuf_c_grpc_status_name(ev->status));
+	} else if (ev->attempt > 1) {		/* the first is the usual one: said when it is not */
 		field_u64(&f, "attempt", (uint64_t) ev->attempt);
+	}
 	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_ENDED || ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_REJECTED ||
 	    ev->kind == PROTOBUF_C_GRPC_EVENT_MESSAGE_ERROR ||

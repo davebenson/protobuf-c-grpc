@@ -79,6 +79,9 @@ typedef struct {
 	char name[64], status[32];
 	uint64_t count;
 	double sum;
+	size_t nb;			/* bounds, and nb + 1 counts, of the first 8 */
+	double b[8];
+	uint64_t c[9];
 } Row;
 
 static Row rows[32];
@@ -104,9 +107,14 @@ rec_histogram(void *d, size_t n, const ProtobufCGrpcMetricLabel *l, size_t nb, c
 {
 	size_t i;
 
-	(void) d; (void) nb; (void) b; (void) c;
+	(void) d;
 	if (n_rows == 32)
 		return;
+	rows[n_rows].nb = nb < 8 ? nb : 8;
+	for (i = 0; i < rows[n_rows].nb; i++)
+		rows[n_rows].b[i] = b[i];
+	for (i = 0; i <= rows[n_rows].nb; i++)
+		rows[n_rows].c[i] = c[i];
 	snprintf(rows[n_rows].name, sizeof rows[n_rows].name, "%s", current);
 	rows[n_rows].status[0] = 0;
 	for (i = 0; i < n; i++)
@@ -144,6 +152,87 @@ fire_client(ProtobufCGrpcObserver *o, ProtobufCGrpcEventKind kind, void **state,
 	ev.attempt = attempt;
 	test_assert(o->interest & PROTOBUF_C_GRPC_EVENT_BIT(kind));
 	o->event(o, &ev);
+}
+
+static void
+fire_finished(ProtobufCGrpcObserver *o, ProtobufCErrorCode status, uint64_t ns, int attempts, unsigned retries,
+	      unsigned transparent, unsigned hedges, uint64_t delay_ns)
+{
+	ProtobufCGrpcEvent ev;
+
+	memset(&ev, 0, sizeof ev);
+	ev.struct_size = sizeof ev;
+	ev.kind = PROTOBUF_C_GRPC_EVENT_CALL_FINISHED;
+	ev.service = &example__greeter__svc_descriptor;
+	ev.status = status;
+	ev.duration_ns = ns;
+	ev.attempt = attempts;
+	ev.n_retries = retries;
+	ev.n_transparent_retries = transparent;
+	ev.n_hedges = hedges;
+	ev.retry_delay_ns = delay_ns;
+	o->event(o, &ev);
+}
+
+/* gRFC A96: the histograms of what a call's retries came to, by method (not by status), and only what there was */
+static void
+check_client_retry_metrics(void)
+{
+	ProtobufCGrpcPrometheusOptions po = PROTOBUF_C_GRPC_PROMETHEUS_OPTIONS_INIT;
+	ProtobufCGrpcMetricVisitor vis = { NULL, rec_begin, rec_counter, rec_histogram };
+	ProtobufCGrpcPrometheus *prom;
+	ProtobufCGrpcObserver *o;
+	const Row *r;
+	char *text;
+
+	po.styles = PROTOBUF_C_GRPC_PROMETHEUS_STYLE_GRPC_OTEL;
+	prom = protobuf_c_grpc_prometheus_new(&po);
+	test_assert(prom != NULL);
+	o = protobuf_c_grpc_prometheus_observer_new_client(prom);
+	test_assert(o != NULL && o->attached(o, 0, "dns:///x:1") == 0);
+	test_assert(o->service_added(o, &example__greeter__svc_descriptor) == 0);
+
+	/* calls that did not retry report nothing of it: no zeros */
+	fire_finished(o, PROTOBUF_C_ERROR_OK, 1000000, 1, 0, 0, 0, 0);
+	n_rows = 0;
+	test_assert(protobuf_c_grpc_prometheus_visit_otel(prom, &vis) == 0);
+	test_assert(row("grpc.client.call.retries", "") == NULL && row("grpc.client.call.hedges", "") == NULL);
+	test_assert(row("grpc.client.call.transparent_retries", "") == NULL && row("grpc.client.call.retry_delay", "") == NULL);
+	text = protobuf_c_grpc_prometheus_render(prom);
+	test_assert(strstr(text, "grpc_client_call_retries") == NULL);
+	free(text);
+
+	/* two retries and 30 ms of waiting; seven retries (more than the last bound) and 1.5 s, and a transparent retry;
+	 * three hedges, and no wait */
+	fire_finished(o, PROTOBUF_C_ERROR_OK, 50000000, 3, 2, 0, 0, 30000000);
+	fire_finished(o, PROTOBUF_C_ERROR_UNAVAILABLE, 2000000000, 9, 7, 1, 0, UINT64_C(1500000000));
+	fire_finished(o, PROTOBUF_C_ERROR_OK, 4000000, 4, 0, 0, 3, 0);
+	n_rows = 0;
+	test_assert(protobuf_c_grpc_prometheus_visit_otel(prom, &vis) == 0);
+	r = row("grpc.client.call.retries", "");
+	test_assert(r != NULL && r->count == 2 && r->sum == 9.0 && r->nb == 5);
+	test_assert(r->b[0] == 1 && r->b[4] == 5);
+	test_assert(r->c[1] == 1 && r->c[5] == 1 && r->c[0] == 0 && r->c[2] == 0);	/* 2 is at most 2; 7 is over 5 */
+	r = row("grpc.client.call.transparent_retries", "");
+	test_assert(r != NULL && r->count == 1 && r->sum == 1.0 && r->nb == 6 && r->b[5] == 10 && r->c[0] == 1);
+	r = row("grpc.client.call.hedges", "");
+	test_assert(r != NULL && r->count == 1 && r->sum == 3.0 && r->nb == 5 && r->c[2] == 1);
+	/* the delay is of the calls that used the retry mechanism (not the first): three, 1.53 s in all */
+	r = row("grpc.client.call.retry_delay", "");
+	test_assert(r != NULL && r->count == 3 && r->sum > 1.529 && r->sum < 1.531);
+	/* the calls are counted as before, by status */
+	r = row("grpc.client.call.duration", "OK");
+	test_assert(r != NULL && r->count == 3);
+
+	text = protobuf_c_grpc_prometheus_render(prom);
+	HAS(text, "grpc_client_call_retries_bucket");
+	HAS(text, "grpc_client_call_transparent_retries_count");
+	HAS(text, "grpc_client_call_hedges_sum");
+	HAS(text, "grpc_client_call_retry_delay_seconds_bucket");
+	free(text);
+	protobuf_c_grpc_stats_observer_free(o);
+	protobuf_c_grpc_prometheus_free(prom);
+	puts("prometheus-labels: the retries of a call (gRFC A96) ok");
 }
 
 /* a call that took two attempts: the exporter's attempt histograms have both, by their
@@ -282,6 +371,7 @@ main(void)
 	protobuf_c_grpc_stats_observer_free(o);
 	protobuf_c_grpc_prometheus_free(prom);
 	check_client_attempts_and_calls();
+	check_client_retry_metrics();
 	puts("prometheus-labels: ok");
 	return 0;
 }

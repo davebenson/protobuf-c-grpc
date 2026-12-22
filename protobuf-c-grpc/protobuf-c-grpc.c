@@ -309,6 +309,11 @@ struct ClientCall {
 					 * call is committed to an attempt */
 	size_t request_len;
 	unsigned transparent_retries;	/* how many attempts were made again for a refusal */
+	/* what the call's end tells: attempts made after a wait, of a refusal (made: transparent_retries also
+	 * counts those that could not be), and hedged; and the time spent waiting between attempts */
+	unsigned n_retries, n_transparent, n_hedges;
+	uint64_t retry_delay_ns;
+	uint64_t wait_started_ns;	/* when the wait that is running began */
 	/* for the event of the call's end */
 	ProtobufCGrpcObservers *obs;	/* NULL: none is told */
 	uint64_t start_ns;		/* of the call, if an observer wants durations */
@@ -3232,6 +3237,31 @@ client_call_emit_finished(const ClientCall *cc, int status, const char *message)
 	ev.message = message;
 	ev.duration_ns = cc->start_ns != 0 ? now_ns() - cc->start_ns : 0;
 	ev.attempt = (int) cc->n_started;
+	ev.n_retries = cc->n_retries;
+	ev.n_transparent_retries = cc->n_transparent;
+	ev.n_hedges = cc->n_hedges;
+	ev.retry_delay_ns = cc->retry_delay_ns;
+	protobuf_c_grpc__obs_emit(cc->obs, &ev, NULL);
+}
+
+/* Tell the observers that the call will have another attempt (number `next`), or waits for a connection to make one. */
+static void
+client_call_emit_retry(const ClientCall *cc, ProtobufCGrpcRetryReason reason, unsigned next,
+		       uint64_t delay_ns, int status, const char *message)
+{
+	ProtobufCGrpcEvent ev;
+
+	if (cc->obs == NULL || !OBS_WANTS_AT(cc->obs, PROTOBUF_C_GRPC_EVENT_CALL_RETRY, PROTOBUF_C_GRPC_LOG_INFO))
+		return;
+	ev = (ProtobufCGrpcEvent) EVENT_INIT(PROTOBUF_C_GRPC_EVENT_CALL_RETRY, PROTOBUF_C_GRPC_LOG_INFO);
+	ev.call_id = cc->call_id;
+	ev.service = cc->service->base.descriptor;
+	ev.method_index = cc->method_index;
+	ev.attempt = (int) next;
+	ev.retry_reason = (int) reason;
+	ev.retry_delay_ns = delay_ns;
+	ev.status = (ProtobufCErrorCode) status;
+	ev.message = message;
 	protobuf_c_grpc__obs_emit(cc->obs, &ev, NULL);
 }
 
@@ -4107,6 +4137,8 @@ client_call_hedge_now(ClientCall *cc)
 	if (!client_call_start_attempt(cc))
 		return false;
 	cc->attempts_made++;
+	cc->n_hedges++;
+	client_call_emit_retry(cc, PROTOBUF_C_GRPC_RETRY_REASON_HEDGE, cc->n_started, 0, 0, NULL);
 	return true;
 }
 
@@ -4217,6 +4249,7 @@ client_call_park(ClientCall *cc, int code, const char *why, int unprocessed)
 	cc->parked = true;
 	cc->refs++;			/* the park's, until it makes an attempt or ends */
 	client_call_park_link(cc);
+	client_call_emit_retry(cc, PROTOBUF_C_GRPC_RETRY_REASON_WAIT_FOR_READY, cc->n_started + 1, 0, code, why);
 	protobuf_c_grpc__client_schedule_wake(cc->service->client);
 	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
 		io->timer_start(io, cc->timer, 0);	/* its time is up already (or it was cancelled): from the loop */
@@ -4309,12 +4342,17 @@ client_call_wait_over(void *data)
 		return;
 	}
 	cc->waiting = false;
+	if (cc->wait_started_ns != 0) {		/* time with no attempt under way */
+		cc->retry_delay_ns += now_ns() - cc->wait_started_ns;
+		cc->wait_started_ns = 0;
+	}
 	if (cc->cancelled)
 		client_call_end(cc, cc->cancel_code, cc->cancel_message,
 				PROTOBUF_C_GRPC_PROCESSED);
-	else if (client_call_start_attempt(cc))
+	else if (client_call_start_attempt(cc)) {
 		cc->attempts_made++;
-	else
+		cc->n_retries++;
+	} else
 		client_call_end(cc, cc->last_code, cc->last_message, cc->last_unprocessed);
 	client_call_unref(cc);		/* the timer's */
 }
@@ -4363,15 +4401,17 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 	if (cc->wait_for_ready && a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT && !cc->parked &&
 	    cc->request != NULL && !cc->cancelled && !cc->finished && cc->winner == NULL &&
 	    client_call_live_attempts(cc) == 0 &&
-	    client_call_time_left_ms(cc, now_ns(), &left_ms) &&
-	    client_call_park(cc, status, message, PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT)) {
+	    client_call_time_left_ms(cc, now_ns(), &left_ms)) {
 		/* it never left the client: it waits for a connection, and this was not an attempt: not
 		 * for the policy, and not for the number of the next one (which the server is told of) */
-		if (cc->policy != NULL && cc->attempts_made > 0)
-			cc->attempts_made--;
 		if (cc->n_started > 0)
 			cc->n_started--;
-		return true;
+		if (client_call_park(cc, status, message, PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT)) {
+			if (cc->policy != NULL && cc->attempts_made > 0)
+				cc->attempts_made--;
+			return true;
+		}
+		cc->n_started++;
 	}
 	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
 	    cc->winner != NULL)
@@ -4380,8 +4420,12 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 	if (a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED) {
 		if (cc->transparent_retries < 1) {
 			cc->transparent_retries++;
-			if (client_call_start_attempt(cc))
+			if (client_call_start_attempt(cc)) {
+				cc->n_transparent++;
+				client_call_emit_retry(cc, PROTOBUF_C_GRPC_RETRY_REASON_TRANSPARENT, cc->n_started, 0,
+						       status, message);
 				return true;
+			}
 		}
 		/* a hedged call has its other attempts to go on with */
 		return o->allow_hedging && client_call_live_attempts(cc) > 0;
@@ -4423,7 +4467,10 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 	cc->last_unprocessed = a->unprocessed;
 	cc->waiting = true;
 	cc->refs++;			/* the timer's, until it runs */
+	cc->wait_started_ns = now_ns();
 	io->timer_start(io, cc->timer, delay);
+	client_call_emit_retry(cc, PROTOBUF_C_GRPC_RETRY_REASON_RETRY, cc->n_started + 1,
+			       delay * UINT64_C(1000000), status, message);
 	return true;
 }
 

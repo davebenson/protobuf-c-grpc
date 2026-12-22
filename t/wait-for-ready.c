@@ -394,6 +394,9 @@ test_settings(void)
 typedef struct {
 	int n_started, n_ended;
 	int last_attempt;
+	int n_wait_events, wait_attempt;	/* CALL_RETRY, for waiting for a connection */
+	int n_other_retry_events;
+	long fin_retries;			/* CALL_FINISHED */
 } Seen;
 
 static Seen seen;
@@ -408,6 +411,17 @@ observe(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 		seen.n_ended++;
 	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_STARTED)
 		seen.last_attempt = ev->attempt;
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_RETRY) {
+		if (ev->retry_reason == PROTOBUF_C_GRPC_RETRY_REASON_WAIT_FOR_READY) {
+			seen.n_wait_events++;
+			seen.wait_attempt = ev->attempt;
+			test_assert(ev->retry_delay_ns == 0 && ev->message != NULL);	/* it says why there is none */
+		} else {
+			seen.n_other_retry_events++;
+		}
+	}
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED)
+		seen.fin_retries = (long) ev->n_retries + (long) ev->n_transparent_retries + (long) ev->n_hedges;
 }
 
 static void
@@ -429,7 +443,9 @@ test_retry_policy(void)
 
 	memset(&observer, 0, sizeof observer);
 	observer.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
-			    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED);
+			    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) |
+			    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_RETRY) |
+			    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED);
 	observer.event = observe;
 	co.host = "127.0.0.1";
 	co.port = port;
@@ -459,6 +475,10 @@ test_retry_policy(void)
 	/* each try of the connection that was down was an attempt of the transport, which the observers hear of,
 	 * but none was an attempt of the call: the one that got through is the first, whatever came before */
 	test_assert(seen.n_started >= 1 && seen.last_attempt == 1 && seen.n_ended == seen.n_started);
+	/* each wait for a connection is told, as the wait for the first attempt (not as a retry); and the call
+	 * finishes with no retry, transparent retry or hedge counted: waiting is none of them */
+	test_assert(seen.n_wait_events >= 1 && seen.wait_attempt == 1 && seen.n_other_retry_events == 0);
+	test_assert(seen.fin_retries == 0);
 	later_free(l);
 	protobuf_c_grpc_retry_policy_unref(policy);
 	protobuf_c_grpc_client_free(client);

@@ -7,7 +7,9 @@ the wait between attempts, throttling (off by default), hedging, and the events 
 metrics of attempts and of the call. Not built: server pushback, retry of streams of
 requests, and the load balancer's outlier detection. The events `call_started` and
 `call_ended`, and the attempt metrics, are those of attempts (with an `attempt`
-number), and `call_finished` and `grpc.client.call.duration` those of the call. It
+number), and `call_finished` and `grpc.client.call.duration` those of the call; `call_retry` tells of each retry,
+transparent retry, hedge and wait for a connection, and `call_finished` and the A96 metrics
+(`grpc.client.call.retries`, `.transparent_retries`, `.hedges`, `.retry_delay`) count them. It
 follows gRPC's retry design,
 [gRFC A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md),
 where it can.

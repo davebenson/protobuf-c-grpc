@@ -18,10 +18,22 @@ protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind)
 		"drain", "protocol_error", "call_started", "call_ended", "call_rejected",
 		"stream_reset", "message_received", "message_sent", "message_error",
 		"call_headers", "validation_failed", "subchannel_state", "lb_addresses", "lb_resolve_failed",
-		"call_finished"
+		"call_finished", "call_retry"
 	};
 
 	return (unsigned) kind < PROTOBUF_C_GRPC_EVENT_N_KINDS ? names[kind] : "?";
+}
+
+const char *
+protobuf_c_grpc_retry_reason_name(ProtobufCGrpcRetryReason reason)
+{
+	switch (reason) {
+	case PROTOBUF_C_GRPC_RETRY_REASON_RETRY: return "retry";
+	case PROTOBUF_C_GRPC_RETRY_REASON_TRANSPARENT: return "transparent";
+	case PROTOBUF_C_GRPC_RETRY_REASON_HEDGE: return "hedge";
+	case PROTOBUF_C_GRPC_RETRY_REASON_WAIT_FOR_READY: return "wait_for_ready";
+	}
+	return "?";
 }
 
 const char *

@@ -28,6 +28,9 @@ typedef struct {
 	int attempt;
 	ProtobufCErrorCode status;
 	uint64_t duration_ns;
+	int reason;			/* CALL_RETRY */
+	uint64_t retry_delay_ns;	/* CALL_RETRY, CALL_FINISHED */
+	unsigned n_retries, n_transparent, n_hedges;	/* CALL_FINISHED */
 } Seen;
 
 static Seen seen[64];
@@ -45,6 +48,11 @@ observe(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 		seen[n_seen].attempt = ev->attempt;
 		seen[n_seen].status = ev->status;
 		seen[n_seen].duration_ns = ev->duration_ns;
+		seen[n_seen].reason = ev->retry_reason;
+		seen[n_seen].retry_delay_ns = ev->retry_delay_ns;
+		seen[n_seen].n_retries = ev->n_retries;
+		seen[n_seen].n_transparent = ev->n_transparent_retries;
+		seen[n_seen].n_hedges = ev->n_hedges;
 		n_seen++;
 	}
 }
@@ -295,7 +303,8 @@ run_case(const Case *c, Result *r)
 		memset(&observer, 0, sizeof observer);
 		observer.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_STARTED) |
 				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_ENDED) |
-				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED);
+				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) |
+				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_RETRY);
 		observer.wants_duration = 1;
 		observer.event = observe;
 		n_seen = 0;
@@ -408,6 +417,26 @@ test_retries(void)
 		test_assert(fin->duration_ns >= a1->duration_ns + a2->duration_ns + a3->duration_ns);
 		test_assert(fin->duration_ns > a3->duration_ns);
 	}
+	/* and of the retries: one for each wait, numbered by the attempt that follows, with the status that ended
+	 * the one before, and the call's end counts them */
+	{
+		const Seen *r2 = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY, 2);
+		const Seen *r3 = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY, 3);
+		const Seen *fin = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3);
+
+		test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY) == 2);
+		test_assert(r2 != NULL && r2->reason == PROTOBUF_C_GRPC_RETRY_REASON_RETRY &&
+			    r2->status == PROTOBUF_C_ERROR_UNAVAILABLE);
+		test_assert(r3 != NULL && r3->reason == PROTOBUF_C_GRPC_RETRY_REASON_RETRY &&
+			    r3->status == PROTOBUF_C_ERROR_UNAVAILABLE);
+		/* a wait is a share of the backoff (here 10 ms, then up to 20, at most 40) */
+		test_assert(r2->retry_delay_ns <= UINT64_C(40) * 1000000 && r3->retry_delay_ns <= UINT64_C(40) * 1000000);
+		test_assert(fin->n_retries == 2 && fin->n_transparent == 0 && fin->n_hedges == 0);
+		/* the time between attempts, with none under way, was spent in those waits: no more than the call took,
+		 * and no more than they were */
+		test_assert(fin->retry_delay_ns <= fin->duration_ns);
+		test_assert(fin->retry_delay_ns >= r2->retry_delay_ns && fin->retry_delay_ns >= r3->retry_delay_ns);
+	}
 	puts("retry: events of attempts and of the call ok");
 
 	/* no more attempts than the policy allows: the call ends as the last did */
@@ -415,6 +444,7 @@ test_retries(void)
 	c.max_attempts = 3;
 	run_case(&c, &r);
 	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && n_requests == 3);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3)->n_retries == 2);
 	/* the call's end says how it ended, and after how many attempts */
 	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1 &&
 		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3) != NULL &&
@@ -426,6 +456,9 @@ test_retries(void)
 	c.fail_code = PROTOBUF_C_ERROR_NOT_FOUND;
 	run_case(&c, &r);
 	test_assert(r.code == PROTOBUF_C_ERROR_NOT_FOUND && n_requests == 1);
+	/* nothing was retried: no event of it, and none counted */
+	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY) == 0);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 1)->n_retries == 0);
 	puts("retry: a status that is not listed ok");
 
 	/* a wait that the deadline does not allow is not made: the call ends now */
@@ -501,6 +534,14 @@ test_hedging(void)
 		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, 1)->status == PROTOBUF_C_ERROR_CANCELLED);
 	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1 &&
 		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2) != NULL);
+	/* the hedge is told, and counted as one (and not as a retry) */
+	test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY) == 1);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY, 2) != NULL &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY, 2)->reason == PROTOBUF_C_GRPC_RETRY_REASON_HEDGE &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY, 2)->retry_delay_ns == 0);
+	test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2)->n_hedges == 1 &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2)->n_retries == 0 &&
+		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2)->retry_delay_ns == 0);
 	puts("hedging: a second attempt that answers first wins ok");
 
 	/* all at once, and all answer: the first wins, and the others' answers are not the
@@ -521,6 +562,10 @@ test_hedging(void)
 
 			test_assert(e == NULL || e->status == PROTOBUF_C_ERROR_OK || e->status == PROTOBUF_C_ERROR_CANCELLED);
 		}
+		/* all at once: the two that follow the first are hedges */
+		test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_RETRY) == 2);
+		test_assert(find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3) != NULL &&
+			    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 3)->n_hedges == 2);
 		puts("hedging: attempts that lose do not end INTERNAL ok");
 	}
 

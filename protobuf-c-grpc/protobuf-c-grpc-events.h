@@ -42,6 +42,22 @@ typedef enum ProtobufCGrpcSubchannelState {
 	PROTOBUF_C_GRPC_SUBCHANNEL_GONE		/**< the subchannel is no more (the address left the list, or the client was freed) */
 } ProtobufCGrpcSubchannelState;
 
+/** Why a call has another attempt (CALL_RETRY). */
+typedef enum ProtobufCGrpcRetryReason {
+	/** An attempt ended with a status that the retry policy lists: the next is made after a wait. */
+	PROTOBUF_C_GRPC_RETRY_REASON_RETRY = 1,
+	/** The server refused the stream (or sent a GOAWAY that names it): the next is made at once. */
+	PROTOBUF_C_GRPC_RETRY_REASON_TRANSPARENT,
+	/** A hedged call starts another attempt while the others are under way. */
+	PROTOBUF_C_GRPC_RETRY_REASON_HEDGE,
+	/** There is no connection, or the request was queued on one that failed before it was sent: the call waits
+	 *  for one (wait for ready); no attempt is made, or counted. */
+	PROTOBUF_C_GRPC_RETRY_REASON_WAIT_FOR_READY
+} ProtobufCGrpcRetryReason;
+
+/** The lower case name of a reason ("retry", "transparent", "hedge", "wait_for_ready"), or "?". */
+const char *protobuf_c_grpc_retry_reason_name(ProtobufCGrpcRetryReason reason);
+
 /** The lower case name of a state ("backoff"), or "?". */
 const char *protobuf_c_grpc_subchannel_state_name(ProtobufCGrpcSubchannelState state);
 
@@ -134,6 +150,13 @@ typedef enum ProtobufCGrpcEventKind {
 	 *  the number of attempts that were made. There is no `state`, and a client's
 	 *  `get_optional_tracer` observer does not hear it. */
 	PROTOBUF_C_GRPC_EVENT_CALL_FINISHED,
+	/** A client's call will have another attempt, or is waiting for a connection to make one:
+	 *  `retry_reason` says which (ProtobufCGrpcRetryReason), `attempt` is the number of the attempt that
+	 *  follows, `retry_delay_ns` how long the call waits before it (a retry's backoff; 0 for the others),
+	 *  and `call_id`, `service` and `method_index` say which call. For a retry and a transparent retry,
+	 *  `status` and `message` are those of the attempt that ended; for waiting for a connection, `message`
+	 *  says why there is none. INFO. */
+	PROTOBUF_C_GRPC_EVENT_CALL_RETRY,
 
 	PROTOBUF_C_GRPC_EVENT_N_KINDS
 } ProtobufCGrpcEventKind;
@@ -224,6 +247,15 @@ typedef struct ProtobufCGrpcEvent {
 	 *  and VALIDATION_FAILED): which attempt of its call it is of, from 1 (a call without a retry
 	 *  policy has the one). CALL_FINISHED: how many there were. 0 for the others, and for a server's. */
 	int attempt;
+	/** CALL_RETRY: why (ProtobufCGrpcRetryReason), and the wait before the attempt (a retry's backoff). */
+	int retry_reason;
+	/** CALL_RETRY: as above. CALL_FINISHED: the time the call spent waiting between attempts, with no attempt
+	 *  under way (the backoffs of its retries; not the wait for a connection, nor the delays of hedging). */
+	uint64_t retry_delay_ns;
+	/** CALL_FINISHED: how many of the attempts were retries (made after a wait: not the first, and not
+	 *  the following), transparent retries (of a refused stream), and hedges. The attempts that never
+	 *  left the client (see wait for ready) are none of them. 0 for the other events. */
+	unsigned n_retries, n_transparent_retries, n_hedges;
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;

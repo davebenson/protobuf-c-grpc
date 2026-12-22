@@ -65,9 +65,20 @@ typedef struct OtelStatus {
 	Counter call_lat_count, call_lat_sum_ns;
 } OtelStatus;
 
+/* gRFC A96: histograms per method, of what a call's retries came to (made when a call first has any) */
+enum { N_RETRY_BOUNDS = 5, N_TRANSPARENT_BOUNDS = 6 };
+typedef struct OtelRetry {
+	Counter retries[N_RETRY_BOUNDS + 1], retries_count, retries_sum;
+	Counter transparent[N_TRANSPARENT_BOUNDS + 1], transparent_count, transparent_sum;
+	Counter hedges[N_RETRY_BOUNDS + 1], hedges_count, hedges_sum;
+	Counter *delay;			/* n_otel_lat + 1, the last is +Inf */
+	Counter delay_count, delay_sum_ns;
+} OtelRetry;
+
 typedef struct OtelMethod {
 	Counter started;
 	_Atomic(OtelStatus *) status[N_CODES];	/* made when a call first ends so */
+	_Atomic(OtelRetry *) retry;		/* a client's: made when a call first has a retry, transparent retry or hedge */
 } OtelMethod;
 
 struct OtelEntry {
@@ -117,6 +128,10 @@ static const double a66_latency_bounds[] = {
 	0.004, 0.005, 0.006, 0.008, 0.01, 0.013, 0.016, 0.02, 0.025, 0.03, 0.04,
 	0.05, 0.065, 0.08, 0.1, 0.13, 0.16, 0.2, 0.25, 0.3, 0.4, 0.5, 0.65, 0.8,
 	1, 2, 5, 10, 20, 50, 100 };
+/* the buckets of gRFC A96 for what the retries of a call come to */
+static const double a96_retry_bounds[N_RETRY_BOUNDS] = { 1, 2, 3, 4, 5 };
+static const double a96_transparent_bounds[N_TRANSPARENT_BOUNDS] = { 1, 2, 3, 4, 5, 10 };
+
 static const double a66_size_bounds[] = {
 	0, 1024, 2048, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216,
 	67108864, 268435456, 1073741824, 4294967296.0 };
@@ -480,7 +495,12 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 			OtelEntry *next = e->next;
 			unsigned i, code;
 
-			for (i = 0; i < e->svc->n_methods; i++)
+			for (i = 0; i < e->svc->n_methods; i++) {
+				OtelRetry *r = atomic_load(&e->methods[i].retry);
+
+				if (r != NULL)
+					free(r->delay);
+				free(r);
 				for (code = 0; code < N_CODES; code++) {
 					OtelStatus *s = atomic_load(&e->methods[i].status[code]);
 
@@ -488,6 +508,7 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 						free(s->lat);	/* all three */
 					free(s);
 				}
+			}
 			free(e->methods);
 			free(e->target);
 			free(e);
@@ -639,6 +660,69 @@ otel_observe_call(ProtobufCGrpcPrometheus *p, OtelMethod *om, ProtobufCErrorCode
 	atomic_fetch_add_explicit(&s->call_lat_sum_ns, ns, memory_order_relaxed);
 }
 
+/* The histograms of a method's retries, made when first wanted. */
+static OtelRetry *
+otel_retry(ProtobufCGrpcPrometheus *p, OtelMethod *om)
+{
+	OtelRetry *r = atomic_load_explicit(&om->retry, memory_order_acquire);
+
+	if (r == NULL) {
+		pthread_mutex_lock(&p->mu);
+		r = atomic_load_explicit(&om->retry, memory_order_acquire);
+		if (r == NULL) {
+			r = calloc(1, sizeof(*r));
+			if (r != NULL) {
+				r->delay = calloc(p->n_otel_lat + 1, sizeof(Counter));
+				if (r->delay == NULL) {
+					free(r);
+					r = NULL;
+				} else {
+					atomic_store_explicit(&om->retry, r, memory_order_release);
+				}
+			}
+		}
+		pthread_mutex_unlock(&p->mu);
+	}
+	return r;
+}
+
+/* A client's call is over: what its retries came to (gRFC A96: only what there was, not a zero), and the time
+ * it waited between attempts, for a call that had any. */
+static void
+otel_observe_retries(ProtobufCGrpcPrometheus *p, OtelMethod *om, const ProtobufCGrpcEvent *ev)
+{
+	OtelRetry *r;
+
+	if (ev->n_retries == 0 && ev->n_transparent_retries == 0 && ev->n_hedges == 0)
+		return;
+	r = otel_retry(p, om);
+	if (r == NULL)
+		return;
+	if (ev->n_retries > 0) {
+		atomic_fetch_add_explicit(&r->retries[bucket_of(N_RETRY_BOUNDS, a96_retry_bounds,
+								(double) ev->n_retries)], 1, memory_order_relaxed);
+		atomic_fetch_add_explicit(&r->retries_count, 1, memory_order_relaxed);
+		atomic_fetch_add_explicit(&r->retries_sum, ev->n_retries, memory_order_relaxed);
+	}
+	if (ev->n_transparent_retries > 0) {
+		atomic_fetch_add_explicit(&r->transparent[bucket_of(N_TRANSPARENT_BOUNDS, a96_transparent_bounds,
+								    (double) ev->n_transparent_retries)], 1,
+					  memory_order_relaxed);
+		atomic_fetch_add_explicit(&r->transparent_count, 1, memory_order_relaxed);
+		atomic_fetch_add_explicit(&r->transparent_sum, ev->n_transparent_retries, memory_order_relaxed);
+	}
+	if (ev->n_hedges > 0) {
+		atomic_fetch_add_explicit(&r->hedges[bucket_of(N_RETRY_BOUNDS, a96_retry_bounds,
+							       (double) ev->n_hedges)], 1, memory_order_relaxed);
+		atomic_fetch_add_explicit(&r->hedges_count, 1, memory_order_relaxed);
+		atomic_fetch_add_explicit(&r->hedges_sum, ev->n_hedges, memory_order_relaxed);
+	}
+	atomic_fetch_add_explicit(&r->delay[bucket_of(p->n_otel_lat, p->otel_lat,
+						      (double) ev->retry_delay_ns / 1e9)], 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&r->delay_count, 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&r->delay_sum_ns, ev->retry_delay_ns, memory_order_relaxed);
+}
+
 /* the call is over (and `method_end` has been told): what the totals say */
 static void
 otel_observe(ProtobufCGrpcPrometheus *p, CallState *cs, ProtobufCErrorCode status,
@@ -737,8 +821,10 @@ pu_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 		if (STYLE_OTEL) {
 			OtelMethod *om = otel_method_of(c, ev->service, ev->method_index);
 
-			if (om != NULL)
+			if (om != NULL) {
 				otel_observe_call(p, om, ev->status, ev->duration_ns);
+				otel_observe_retries(p, om, ev);
+			}
 		}
 		break;
 	case PROTOBUF_C_GRPC_EVENT_VALIDATION_FAILED:
@@ -1094,7 +1180,27 @@ static const char *const family_suffix[N_FAMILIES] = {
 
 /* ---- gRFC A66: the metrics as values, in OpenTelemetry's terms ---- */
 
-typedef enum { O_STARTED, O_DURATION, O_SENT, O_RCVD, O_CALL_DURATION } OtelFamily;
+typedef enum { O_STARTED, O_DURATION, O_SENT, O_RCVD, O_CALL_DURATION,
+	       O_RETRIES, O_TRANSPARENT, O_HEDGES, O_RETRY_DELAY } OtelFamily;
+
+/* does any method of the role have data for this family of gRFC A96? (They have none until a call has retried.) */
+static bool
+otel_retry_family_has_data(Role *role, OtelFamily f)
+{
+	OtelEntry *e;
+	unsigned i;
+
+	for (e = role->ohead; e != NULL; e = e->next)
+		for (i = 0; i < e->svc->n_methods; i++) {
+			OtelRetry *r = atomic_load_explicit(&e->methods[i].retry, memory_order_acquire);
+
+			if (r != NULL && load(f == O_RETRIES ? &r->retries_count
+					      : f == O_TRANSPARENT ? &r->transparent_count
+					      : f == O_HEDGES ? &r->hedges_count : &r->delay_count) > 0)
+				return true;
+		}
+	return false;
+}
 
 /* every data point of the A66 families of a role, family by family */
 static int
@@ -1104,12 +1210,16 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 	int client = which == ROLE_CLIENT;
 	static const OtelFamily server_order[] = { O_STARTED, O_SENT, O_RCVD, O_DURATION };
 	static const OtelFamily client_order[] = { O_STARTED, O_DURATION, O_SENT, O_RCVD,
-						   O_CALL_DURATION };
+						   O_CALL_DURATION, O_RETRIES, O_TRANSPARENT, O_HEDGES,
+						   O_RETRY_DELAY };
 	const OtelFamily *order = client ? client_order : server_order;
 	size_t n_order = client ? sizeof client_order / sizeof client_order[0]
 				: sizeof server_order / sizeof server_order[0];
 	uint64_t *counts;
 	size_t k, max_counts = p->n_otel_lat > p->n_otel_size ? p->n_otel_lat : p->n_otel_size;
+
+	if (max_counts < N_TRANSPARENT_BOUNDS)
+		max_counts = N_TRANSPARENT_BOUNDS;
 
 	counts = malloc((max_counts + 1) * sizeof(*counts));
 	if (counts == NULL)
@@ -1146,12 +1256,34 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 			help = client ? "Total bytes (compressed but not encrypted) received across all response messages (metadata excluded) per RPC attempt; does not include grpc or transport framing bytes."
 				      : "Total bytes (compressed but not encrypted) received across all request messages (metadata excluded) per RPC; does not include grpc or transport framing bytes.";
 			break;
+		case O_RETRIES:
+			name = "grpc.client.call.retries";
+			unit = "{retry}";
+			help = "Number of retries during the client call. If there were no retries, 0 is not reported.";
+			break;
+		case O_TRANSPARENT:
+			name = "grpc.client.call.transparent_retries";
+			unit = "{transparent_retry}";
+			help = "Number of transparent retries during the client call. If there were no transparent retries, 0 is not reported.";
+			break;
+		case O_HEDGES:
+			name = "grpc.client.call.hedges";
+			unit = "{hedge}";
+			help = "Number of hedges during the client call. If there were no hedges, 0 is not reported.";
+			break;
+		case O_RETRY_DELAY:
+			name = "grpc.client.call.retry_delay";
+			unit = "s";
+			help = "Total time of delay while there is no active attempt during the client call.";
+			break;
 		default:
 			name = "grpc.client.call.duration";
 			unit = "s";
 			help = "End-to-end time the gRPC library takes to complete an RPC from the application's perspective.";
 			break;
 		}
+		if (f >= O_RETRIES && !otel_retry_family_has_data(role, f))
+			continue;	/* nothing has retried: the metric is not there */
 		v->begin(v->data, name, unit, help, f != O_STARTED);
 		for (e = role->ohead; e != NULL; e = e->next) {
 			unsigned i, code;
@@ -1175,6 +1307,41 @@ visit_otel_role(ProtobufCGrpcPrometheus *p, int which, const ProtobufCGrpcMetric
 				}
 				if (f == O_STARTED) {
 					v->counter(v->data, n_labels, labels, load(&om->started));
+					continue;
+				}
+				if (f >= O_RETRIES) {		/* gRFC A96: by method only, not by status */
+					OtelRetry *r = atomic_load_explicit(&om->retry, memory_order_acquire);
+					const double *bounds;
+					const Counter *buckets;
+					size_t nb, kk;
+					uint64_t count;
+					double sum;
+
+					if (r == NULL)
+						continue;
+					switch (f) {
+					case O_RETRIES:
+						bounds = a96_retry_bounds; nb = N_RETRY_BOUNDS; buckets = r->retries;
+						count = load(&r->retries_count); sum = (double) load(&r->retries_sum);
+						break;
+					case O_TRANSPARENT:
+						bounds = a96_transparent_bounds; nb = N_TRANSPARENT_BOUNDS; buckets = r->transparent;
+						count = load(&r->transparent_count); sum = (double) load(&r->transparent_sum);
+						break;
+					case O_HEDGES:
+						bounds = a96_retry_bounds; nb = N_RETRY_BOUNDS; buckets = r->hedges;
+						count = load(&r->hedges_count); sum = (double) load(&r->hedges_sum);
+						break;
+					default:
+						bounds = p->otel_lat; nb = p->n_otel_lat; buckets = r->delay;
+						count = load(&r->delay_count); sum = (double) load(&r->delay_sum_ns) / 1e9;
+						break;
+					}
+					if (count == 0)
+						continue;
+					for (kk = 0; kk <= nb; kk++)
+						counts[kk] = load(&buckets[kk]);
+					v->histogram(v->data, n_labels, labels, nb, bounds, counts, count, sum);
 					continue;
 				}
 				for (code = 0; code < N_CODES; code++) {

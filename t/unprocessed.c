@@ -182,7 +182,31 @@ typedef struct {
 	size_t struct_size;
 	char message[96];
 	char reply[96];
+	/* what an observer heard of retries */
+	int n_retry_events, retry_reason, next_attempt;
+	ProtobufCErrorCode retry_status;
+	unsigned fin_retries, fin_transparent, fin_hedges;
 } Outcome;
+
+static Outcome *reply_to;
+
+static void
+observe_retries(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	(void) self;
+	if (reply_to == NULL)
+		return;
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_RETRY) {
+		reply_to->n_retry_events++;
+		reply_to->retry_reason = ev->retry_reason;
+		reply_to->next_attempt = ev->attempt;
+		reply_to->retry_status = ev->status;
+	} else if (ev->kind == PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) {
+		reply_to->fin_retries = ev->n_retries;
+		reply_to->fin_transparent = ev->n_transparent_retries;
+		reply_to->fin_hedges = ev->n_hedges;
+	}
+}
 
 static void
 on_status(const ProtobufCGrpcCallStatus *status, void *data)
@@ -198,7 +222,7 @@ on_status(const ProtobufCGrpcCallStatus *status, void *data)
 	test_loop_stop(loop);
 }
 
-static Outcome *reply_to;
+
 
 static void
 on_reply(const Example__HelloReply *r, const ProtobufCError *error, void *d)
@@ -244,6 +268,16 @@ run_peer(const int *actions, bool retry, Outcome *o)
 	co.host = "127.0.0.1";
 	co.port = ntohs(a.sin_port);
 	co.io = test_loop_new_io(loop);
+	{
+		static ProtobufCGrpcObserver observer;
+		static ProtobufCGrpcObserver *list[1] = { &observer };
+
+		observer.interest = PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_RETRY) |
+				    PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED);
+		observer.event = observe_retries;
+		co.observers = list;
+		co.n_observers = 1;
+	}
 	client = protobuf_c_grpc_client_new(&co);
 	test_assert(client != NULL);
 	if (retry) {
@@ -305,18 +339,25 @@ test_transparent_retry(void)
 	test_assert(o.code == PROTOBUF_C_ERROR_OK);
 	test_assert(o.unprocessed == PROTOBUF_C_GRPC_PROCESSED);
 	test_assert(strcmp(o.reply, "Hello, x!") == 0);
+	/* the retry is told (as a transparent one: no wait, and no retry of the policy's), and counted */
+	test_assert(o.n_retry_events == 1 && o.retry_reason == PROTOBUF_C_GRPC_RETRY_REASON_TRANSPARENT);
+	test_assert(o.next_attempt == 2 && o.retry_status == PROTOBUF_C_ERROR_UNAVAILABLE);
+	test_assert(o.fin_transparent == 1 && o.fin_retries == 0 && o.fin_hedges == 0);
 	puts("retry: a refused stream is tried again ok");
 
 	/* refused again: it is tried once, and then the call ends as it did */
 	run_peer(refuse_twice, true, &o);
 	test_assert(o.code == PROTOBUF_C_ERROR_UNAVAILABLE);
 	test_assert(o.unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED);
+	test_assert(o.n_retry_events == 1 && o.fin_transparent == 1);	/* the second refusal was not tried again */
 	puts("retry: only once ok");
 
 	/* sent away by a GOAWAY: tried again, on a new connection */
 	run_peer(goaway_then_ok, true, &o);
 	test_assert(o.code == PROTOBUF_C_ERROR_OK);
 	test_assert(strcmp(o.reply, "Hello, x!") == 0);
+	test_assert(o.n_retry_events == 1 && o.retry_reason == PROTOBUF_C_GRPC_RETRY_REASON_TRANSPARENT &&
+		    o.fin_transparent == 1);
 	puts("retry: after a GOAWAY, on another connection ok");
 }
 

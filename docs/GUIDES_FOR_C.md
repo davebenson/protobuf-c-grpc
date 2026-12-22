@@ -1005,6 +1005,10 @@ tokens are half the maximum or fewer, so that retries do not pile onto a server 
 **Events and metrics.** `call_started` and `call_ended` and the `grpc.client.attempt.*` metrics are of attempts, with an
 `attempt` number in the event; a new `call_finished` event, and `grpc.client.call.duration`, are of the call,
 from the first attempt to the end. `on_call_done` and the status callback are told once, of the last.
+Each retry, transparent retry, hedge and wait for a connection is told by a `call_retry` event (with the reason, the wait, and the number of
+the attempt that follows), `call_finished` says how many of each there were, and the metrics of gRFC A96
+(`grpc.client.call.retries`, `.transparent_retries`, `.hedges`, `.retry_delay`) are histograms of them
+(see [METRICS.md](METRICS.md)).
 
 * Retry only operations that are safe to repeat, normally on `UNAVAILABLE`.
 * Not built: server pushback (`grpc-retry-pushback-ms`) and retrying streams of requests. A call that has no connection
