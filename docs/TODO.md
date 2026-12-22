@@ -215,14 +215,19 @@ how people will first meet it.
 What is still missing from the gRPC guides that a deployment would meet, and that is worth settling before the
 code is refined and measured again. In the order of work agreed (December 2026):
 
-1. [ ] **Calls over a server's stream limit.** A server allows 100 concurrent streams per connection (fixed in
-   `settings.max_concurrent_streams_remote`, not an option), which is too low. **Measured** (December 2026, one client,
-   150 calls at once to a handler that holds them): the server held 100, and the other 50 ended `UNAVAILABLE` at once
-   (the 100 were then answered normally); gRPC's own libraries queue them.
-   - [ ] A much higher default, and the limit an option of the server (`max_concurrent_streams`).
-   - [ ] A client **queues** the calls that would be over the server's limit (as the server's SETTINGS say it) and starts
-     them as streams end; their deadlines and cancellation go on while they wait; a refused stream
-     is already `unprocessed`, so a transparent retry covers a limit that the client did not know.
+1. [x] **Calls over a server's stream limit.** A server allowed 100 concurrent streams per connection (fixed, not an
+   option), which is too low. **Measured** (December 2026, one client, 150 calls at once to a handler that holds them):
+   the server held 100, and the other 50 ended `UNAVAILABLE` at once; gRPC's own libraries queue them. Done:
+   - [x] The default is 1000, and the limit is an option of the server (`max_concurrent_streams`).
+   - [x] A client **queues** the calls that would be over the server's limit and starts them as streams end; their
+     deadlines, cancellation and credentials go on while they wait (`t/stream-limit.c`). The HTTP/2 library had clamped
+     whatever a server announced to the client's own setting (100), so a limit above 100 was never seen: the
+     client's cap is raised, and 100 is assumed only until the server's SETTINGS arrive.
+   - Left: a server with a limit **below 100** may refuse the first of a burst on a new connection (the
+     client has sent before it heard); the refused call is `unprocessed` and a retry policy tries it again, but without
+     one it fails. The client could hold its first calls until the SETTINGS arrive, at the cost of a round trip.
+   - Left: a GOAWAY ends the queued calls as refused (so a retry policy takes them on a new connection) rather than
+     moving them.
 2. [ ] **A limit on buffered data, and the call is cancelled if it is passed** (`RESOURCE_EXHAUSTED`), where now a
    producer that ignores `pause()` grows the queue without limit, and a server's streams of requests are not held
    back at all.

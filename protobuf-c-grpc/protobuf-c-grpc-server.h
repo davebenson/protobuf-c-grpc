@@ -369,6 +369,15 @@ struct ProtobufCGrpcServerOptions {
 	 */
 	ProtobufCGrpcPageFunc page;
 	void *page_data;
+	/**
+	 * The most calls that a client may have under way at one time on one connection
+	 * (HTTP/2's SETTINGS_MAX_CONCURRENT_STREAMS): 0 means
+	 * PROTOBUF_C_GRPC_DEFAULT_MAX_CONCURRENT_STREAMS (1000). A stream over it is refused. A
+	 * client of this library queues its calls over the limit that it was told (and starts them as calls
+	 * end), as gRPC's own libraries do, so a limit makes them wait rather than fail; it bounds
+	 * what a connection can ask of the server. (Added after the members above: 0 for a program built before.)
+	 */
+	size_t max_concurrent_streams;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

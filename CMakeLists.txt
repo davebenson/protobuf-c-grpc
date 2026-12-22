@@ -1446,6 +1446,16 @@ if(BUILD_TESTS)
           protobuf-c-grpc-lb protobuf-c-grpc-${lib})
         add_test(NAME wait-for-ready COMMAND test-wait-for-ready)
         set_tests_properties(wait-for-ready PROPERTIES TIMEOUT 120)
+
+        add_executable(test-stream-limit t/stream-limit.c
+          t/loop-backend-${backend}.c
+          ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+        target_include_directories(test-stream-limit PRIVATE
+          ${CMAKE_CURRENT_SOURCE_DIR}/t
+          ${CMAKE_CURRENT_BINARY_DIR}/examples)
+        target_link_libraries(test-stream-limit protobuf-c-grpc-${lib})
+        add_test(NAME stream-limit COMMAND test-stream-limit)
+        set_tests_properties(stream-limit PROPERTIES TIMEOUT 120)
       endif()
 
       add_executable(test-keepalive-${backend} t/keepalive.c

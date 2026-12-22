@@ -881,6 +881,13 @@ nodist_t_test_wait_for_ready_SOURCES = examples/greeter.pb-c.c examples/greeter.
 t_test_wait_for_ready_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_wait_for_ready_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 EXTRA_DIST += t/wait-for-ready.c
+check_PROGRAMS += t/test-stream-limit
+TESTS += t/test-stream-limit
+t_test_stream_limit_SOURCES = t/stream-limit.c t/loop-backend-poll.c
+nodist_t_test_stream_limit_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_stream_limit_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_stream_limit_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/stream-limit.c
 if PBC_FEATURES
 check_PROGRAMS += t/test-service-config
 TESTS += t/test-service-config

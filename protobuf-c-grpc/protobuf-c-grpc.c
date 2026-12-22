@@ -78,6 +78,9 @@ struct ProtobufCGrpcConn {
 	uint64_t idle_since_ns;		/* 0: a call is in progress */
 	int drain;			/* DRAIN_* */
 	uint64_t drain_at_ns;		/* when the next step is due; 0: later */
+	/* a client's attempts that wait for the server to allow another stream, oldest first */
+	struct CallAttempt *sq_head, *sq_tail;
+	size_t n_open;			/* a client's streams that are open (submitted, and not closed) */
 	/* the peer says to start no more calls here */
 	void (*goaway)(void *);
 	void *goaway_data;
@@ -119,6 +122,11 @@ enum {
 
 /* from the warning to the GOAWAY, for calls already on their way; and from
  * the last call to closing, for its last bytes to go out */
+/* what a client allows a server to announce; and what it assumes until it has heard (RFC 9113 says that the
+ * limit is not to be less than 100) */
+#define CLIENT_MAX_STREAMS_CAP ((size_t) 1 << 30)
+#define STREAMS_BEFORE_SETTINGS 100
+
 #define DRAIN_NOTICE_NS ((uint64_t) 500 * 1000000u)
 #define DRAIN_LINGER_NS ((uint64_t) 100 * 1000000u)
 #define DEFAULT_KEEPALIVE_TIMEOUT_MS 20000u
@@ -218,6 +226,12 @@ struct CallAttempt {
 	 * are in (see client_submit) */
 	char *req_path;
 	int cred_state;			/* CRED_* */
+	/* waiting for a stream (the server's limit): its place in the connection's queue, and the credentials'
+	 * headers that go with the request, which were the credentials' to lend */
+	bool queued;
+	CallAttempt *sq_next, *sq_prev;
+	ProtobufCGrpcHeader *q_headers;
+	size_t q_n_headers;
 	/* client side */
 	ClientCall *call;		/* what this is an attempt of; NULL on a server */
 	CallAttempt *next_attempt, *prev_attempt;	/* of that call's */
@@ -1267,6 +1281,7 @@ call_unref(Stream *c)
 		protobuf_c_grpc_status_free(a->grpc_details);
 #endif
 		free(a->req_path);
+		free(a->q_headers);
 		rcv_clear(a);
 		free(a->rcv);
 		if (a->call != NULL)
@@ -3335,6 +3350,30 @@ client_call_finish(ClientCall *cc, CallAttempt *a, int status, const char *messa
 static bool client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *message);
 static void client_call_throttle_note(ClientCall *cc, const CallAttempt *a, int status);
 
+/* ---- a client's calls over the server's stream limit wait ---- */
+
+static void
+attempt_unqueue(CallAttempt *c)
+{
+	ProtobufCGrpcConn *conn = c->s.conn;
+
+	if (!c->queued)
+		return;
+	c->queued = false;
+	if (c->sq_prev != NULL)
+		c->sq_prev->sq_next = c->sq_next;
+	else if (conn != NULL)
+		conn->sq_head = c->sq_next;
+	if (c->sq_next != NULL)
+		c->sq_next->sq_prev = c->sq_prev;
+	else if (conn != NULL)
+		conn->sq_tail = c->sq_prev;
+	c->sq_next = c->sq_prev = NULL;
+	free(c->q_headers);
+	c->q_headers = NULL;
+	c->q_n_headers = 0;
+}
+
 static void
 client_complete_fail(CallAttempt *c, int status, const char *message,
 		     const ProtobufCGrpc__Failure *why)
@@ -3343,6 +3382,7 @@ client_complete_fail(CallAttempt *c, int status, const char *message,
 
 	if (c->s.done)
 		return;
+	attempt_unqueue(c);
 	client_call_resolve(c->call, &status, &message);
 	protobuf_c_error_init(&error);
 	error.code = (ProtobufCErrorCode) status;
@@ -3659,6 +3699,8 @@ client_submit(CallAttempt *c, uint64_t timeout_ms,
 	sid = nghttp2_conn_submit_request(ng_out(conn), nva, nnv, &dr, c);
 	if (nva != small)
 		free(nva);
+	if (sid >= 0)
+		conn->n_open++;
 	return sid;
 }
 
@@ -3675,6 +3717,87 @@ client_fail_unsent(CallAttempt *c, int status, const char *message, int drop)
 	client_complete(c, status, message);
 	if (drop && had_stream_ref)
 		call_unref(&c->s);
+}
+
+/* May a request be submitted now? Not if some wait for their turn, or the server allows no more streams (until
+ * its SETTINGS say otherwise a client assumes 100). */
+static bool
+conn_has_stream_slot(ProtobufCGrpcConn *conn)
+{
+	if (conn->sq_head != NULL || nghttp2_conn_get_streams_left(conn->ng) == 0)
+		return false;
+	/* nothing has been read from the server yet, so its SETTINGS have not: it may allow fewer than we
+	 * would send, and a stream over its limit is refused */
+	return conn->bytes_in > 0 || conn->n_open < STREAMS_BEFORE_SETTINGS;
+}
+
+/* The attempt waits for a stream: at the end of the queue, with the headers of its credentials (copied). False
+ * if there is no memory for that. The attempt's own reference is the queue's, as it is a stream's. */
+static bool
+client_queue_for_stream(CallAttempt *c, size_t n_headers, const ProtobufCGrpcHeader *headers)
+{
+	ProtobufCGrpcConn *conn = c->s.conn;
+
+	if (n_headers > 0) {
+		bool nomem;
+
+		c->q_headers = protobuf_c_grpc__headers_copy(n_headers, headers, &nomem);
+		if (nomem)
+			return false;
+		c->q_n_headers = n_headers;
+	}
+	c->queued = true;
+	c->sq_next = NULL;
+	c->sq_prev = conn->sq_tail;
+	if (conn->sq_tail != NULL)
+		conn->sq_tail->sq_next = c;
+	else
+		conn->sq_head = c;
+	conn->sq_tail = c;
+	return true;
+}
+
+/* Streams have ended, or the server has allowed more: submit the attempts that wait, oldest first, for as many
+ * as there is room. Not from inside the HTTP/2 library's callbacks. */
+static void
+conn_drain_stream_queue(ProtobufCGrpcConn *conn)
+{
+	bool submitted = false;
+	CallAttempt *c;
+
+	while ((c = conn->sq_head) != NULL && conn->ng != NULL && conn->drain == DRAIN_NONE &&
+	       nghttp2_conn_get_streams_left(conn->ng) > 0 &&
+	       (conn->bytes_in > 0 || conn->n_open < STREAMS_BEFORE_SETTINGS)) {
+		ProtobufCGrpcHeader *headers = c->q_headers;
+		size_t n_headers = c->q_n_headers;
+		uint64_t left_ms = 0;
+		int64_t sid;
+
+		c->s.refs++;			/* its end may drop the others */
+		c->q_headers = NULL;		/* the submit's now */
+		c->q_n_headers = 0;
+		attempt_unqueue(c);
+		if (c->s.done) {
+			/* (it is not here if it is over) */
+		} else if (c->call->cancelled || c->aborted) {
+			client_fail_unsent(c, c->aborted ? c->abort_code : PROTOBUF_C_ERROR_CANCELLED,
+					   c->aborted ? c->abort_message : "cancelled", 1);
+		} else if (!client_call_time_left_ms(c->call, now_ns(), &left_ms)) {
+			client_fail_unsent(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED, "deadline exceeded", 1);
+		} else {
+			sid = client_submit(c, left_ms, n_headers, headers);
+			if (sid < 0) {
+				client_fail_unsent(c, PROTOBUF_C_ERROR_UNAVAILABLE, nghttp2_strerror((int) sid), 1);
+			} else {
+				c->s.stream_id = sid;
+				submitted = true;
+			}
+		}
+		free(headers);
+		call_unref(&c->s);
+	}
+	if (submitted)
+		conn_note_streams(conn);
 }
 
 /* What the credentials call. */
@@ -3712,6 +3835,12 @@ client_credentials_done(void *data, ProtobufCErrorCode status, const char *messa
 	if (!client_call_time_left_ms(c->call, now_ns(), &timeout_ms)) {
 		client_fail_unsent(c, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
 				   "deadline exceeded", !fast);
+		goto out;
+	}
+	if (!conn_has_stream_slot(c->s.conn)) {
+		/* no stream to be had now: it waits, with the headers that the credentials gave */
+		if (!client_queue_for_stream(c, n_headers, headers))
+			client_fail_unsent(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory", !fast);
 		goto out;
 	}
 	sid = client_submit(c, timeout_ms, n_headers, headers);
@@ -3938,6 +4067,13 @@ client_attempt_send(CallAttempt *c, ClientService *cs, uint64_t timeout_ms)
 				   : NULL;
 	if (c->call->cancelled) {
 		/* from begin_call: nothing is sent; the loop completes it */
+	} else if (creds == NULL && !conn_has_stream_slot(conn)) {
+		/* the server allows no more streams now: this one waits for one */
+		if (!client_queue_for_stream(c, 0, NULL)) {
+			c->s.stream_gone = true;
+			client_complete(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+			call_unref(&c->s);
+		}
 	} else if (creds == NULL) {
 		sid = client_submit(c, timeout_ms, 0, NULL);
 		if (sid < 0) {
@@ -5657,6 +5793,8 @@ stream_close_cb(nghttp2_conn *ng, uint32_t flags, int64_t stream_id,
 	Stream *c = stream_ud;
 	(void) ng; (void) stream_id;
 
+	if (!((ProtobufCGrpcConn *) conn_ud)->is_server && ((ProtobufCGrpcConn *) conn_ud)->n_open > 0)
+		((ProtobufCGrpcConn *) conn_ud)->n_open--;	/* whether or not its call still holds it */
 	if (c == NULL)
 		return 0;
 	c->stream_gone = true;
@@ -5899,7 +6037,7 @@ shutdown_cb(nghttp2_conn *ng, int64_t last_stream_id, uint32_t error_code,
 
 		for (c = conn->calls; c != NULL; c = c->next)
 			if (!c->is_server && !c->done && !CLIENT_OF(c)->aborted &&
-			    c->stream_id > last_stream_id) {
+			    (c->stream_id > last_stream_id || CLIENT_OF(c)->queued)) {
 				CLIENT_OF(c)->unprocessed = PROTOBUF_C_GRPC_UNPROCESSED_REFUSED;
 				client_attempt_abort(CLIENT_OF(c), PROTOBUF_C_ERROR_UNAVAILABLE,
 						     "the server is going away");
@@ -6015,7 +6153,13 @@ conn_new(ProtobufCGrpcServer *server, const ProtobufCGrpcConnOptions *options, b
 	if (conn->options.glitch_ratelim_rate != 0)
 		settings.glitch_ratelim_rate = conn->options.glitch_ratelim_rate;
 	/* The server lets clients open streams; clients refuse pushes. */
-	settings.max_concurrent_streams_remote = is_server ? 100 : 0;
+	/* The library clamps the limit that a server announces to this one, which is only meant for the time before
+	 * its SETTINGS arrive, so it is high; that time is handled by conn_has_stream_slot(). */
+	if (!is_server)
+		settings.max_concurrent_streams_local = CLIENT_MAX_STREAMS_CAP;
+	settings.max_concurrent_streams_remote = !is_server ? 0
+		: conn->options.max_concurrent_streams != 0 ? conn->options.max_concurrent_streams
+		: PROTOBUF_C_GRPC_DEFAULT_MAX_CONCURRENT_STREAMS;
 	if (is_server)
 		rv = nghttp2_conn_server_new(&conn->ng, &cb, &settings, NULL, conn);
 	else
@@ -6155,13 +6299,19 @@ protobuf_c_grpc_conn_read(ProtobufCGrpcConn *conn, size_t len, const uint8_t *da
 	if (rv < 0)
 		conn_note(conn, PROTOBUF_C_GRPC_EVENT_PROTOCOL_ERROR,
 			  PROTOBUF_C_GRPC_LOG_ERROR, nghttp2_strerror(rv));
+	else if (conn->sq_head != NULL)
+		conn_drain_stream_queue(conn);	/* streams ended, or the SETTINGS allow more */
 	return rv;
 }
 
 ssize_t
 protobuf_c_grpc_conn_write(ProtobufCGrpcConn *conn, size_t len, uint8_t *buf)
 {
-	ssize_t n = nghttp2_conn_write(conn->ng, buf, len, now_ns());
+	ssize_t n;
+
+	if (conn->sq_head != NULL)
+		conn_drain_stream_queue(conn);	/* a stream that was reset has gone */
+	n = nghttp2_conn_write(conn->ng, buf, len, now_ns());
 
 	if (n > 0)
 		conn->bytes_out += (uint64_t) n;
@@ -6268,6 +6418,8 @@ protobuf_c_grpc_conn_handle_expiry(ProtobufCGrpcConn *conn)
 	int rv = nghttp2_conn_handle_expiry(conn->ng, now);
 
 	expire_calls(conn, now);
+	if (conn->sq_head != NULL)
+		conn_drain_stream_queue(conn);
 	if (rv == 0)
 		rv = conn_own_handle_expiry(conn, now);
 	return rv;

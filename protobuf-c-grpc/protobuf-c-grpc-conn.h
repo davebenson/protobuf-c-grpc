@@ -117,7 +117,12 @@ typedef struct ProtobufCGrpcConnOptions {
 
 	/** Client: as ProtobufCGrpcClientOptions::status_registry. */
 	const struct ProtobufCRegistry *status_registry;
+	/** Server: as ProtobufCGrpcServerOptions::max_concurrent_streams. */
+	size_t max_concurrent_streams;
 } ProtobufCGrpcConnOptions;
+
+/** What a server allows a client at one time on a connection, unless told otherwise. */
+#define PROTOBUF_C_GRPC_DEFAULT_MAX_CONCURRENT_STREAMS 1000
 
 #define PROTOBUF_C_GRPC_CONN_OPTIONS_INIT \
 	{ sizeof(ProtobufCGrpcConnOptions) }

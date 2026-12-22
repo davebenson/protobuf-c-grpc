@@ -909,9 +909,14 @@ OpenTelemetry SDK's own meter instead, write an observer.
 [Guide](https://grpc.io/docs/guides/performance/)
 
 * **Reuse the client and its service handles.** A client keeps one connection.
-* **Concurrency:** a server accepts 100 concurrent calls per connection. Calls
-  beyond that **fail** with `UNAVAILABLE` (measured: of 150 at once on one connection, 100 were served and 50 failed); gRPC's own libraries queue them.
-  Bound what you have in flight, or use several clients.
+* **Concurrency:** a server accepts 1000 concurrent calls per connection (`max_concurrent_streams` in its
+  options; HTTP/2's SETTINGS_MAX_CONCURRENT_STREAMS). A client **queues** the calls that would be over the limit that
+  the server announced, and starts them as calls end, as gRPC's own libraries do; their deadlines and
+  cancellation go on while they wait. Until it has heard from a server it assumes that the limit is
+  100, and queues the rest. A server with a limit below 100 may refuse the first of a burst of calls on a
+  new connection (HTTP/2 lets it): such a call is `unprocessed`, and a retry policy tries it again. A queue is not a
+  limit on what is waiting: bound what you have in flight (before the first call, the limit was measured:
+  of 150 calls at once, a server with the old limit of 100 served 100 and failed 50).
 * **Streams** save the per-call cost, but see
   [Flow Control](#flow-control).
 * **Event loop:** on Linux use `epoll`, unless your program already has a loop.
@@ -923,7 +928,6 @@ OpenTelemetry SDK's own meter instead, write an observer.
 
 **To improve**
 
-* Queue calls over the stream limit; make the limit configurable.
 * `TCP_NODELAY` in the `uv` adapter, which, unlike the others, does not set it
   *(from the code)*.
 * `SO_REUSEPORT`, so that several loops can share a port.
@@ -1131,7 +1135,7 @@ Ordered by risk to a user, then by what unblocks the most.
 | 2 | Backpressure on a server's requests, and a limit on queued data | long uploads |
 | 3 | Graceful shutdown | safe deployments |
 | 4 | Channelz, and a health service | debugging, Kubernetes |
-| 5 | Queue calls over the stream limit, and make the limit an option; `uv` `TCP_NODELAY` | performance, many calls at once |
+| 5 | `uv` `TCP_NODELAY` | performance (small) |
 | 6 | Outlier detection, backend metrics, health checks for the balancer (resolvers, load balancing, retries, hedging, wait for ready and service config are done: [LOAD_BALANCING.md](LOAD_BALANCING.md), [RETRY.md](RETRY.md)) | large deployments |
 
 ### Since the review of November 2026
