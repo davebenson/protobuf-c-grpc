@@ -34,7 +34,7 @@ was found by reading it and has not been tested.
 | [Reflection](#reflection) | Supported |
 | [Request Hedging](#request-hedging) | Supported: `allow_hedging` in a retry policy |
 | [Retry](#retry) | Supported: retry policies, throttling, transparent retry; off unless given |
-| [Service Config](#service-config) | Partly: load balancing, retry and hedging, throttling (optional library) |
+| [Service Config](#service-config) | Partly: load balancing, timeouts, retry and hedging, throttling (optional library) |
 | [Status Codes](#status-codes) | Supported |
 | [Wait-for-Ready](#wait-for-ready) | Missing |
 
@@ -1019,8 +1019,8 @@ from the first attempt to the end. `on_call_done` and the status callback are to
 
 Supported in part, by an optional library (`libprotobuf-c-grpc-service-config`, with protobuf-c 1.5.3 or newer).
 `protobuf_c_grpc_service_config_new()` reads a service config in JSON; a typo in it is an error, and what gRPC has and we do not act on
-(timeouts, wait-for-ready, message size limits) is accepted and reported to a callback. It gives the balancer's policy, the retry
-and hedging policy of each method, and throttling, to put in the options that C code could give:
+(wait-for-ready, message size limits) is accepted and reported to a callback. It gives the balancer's policy, the retry
+and hedging policy and the timeout of each method, and throttling, to put in the options that C code could give:
 
     ProtobufCGrpcServiceConfig *config = protobuf_c_grpc_service_config_new(len, json);
     ProtobufCGrpcLbOptions lb = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
@@ -1036,8 +1036,7 @@ See [SERVICE_CONFIG.md](SERVICE_CONFIG.md).
 
 **To improve**
 
-Timeouts by method, which need a place in the options of the client's `add_service()`; outlier detection;
-getting the config from DNS.
+Outlier detection; wait-for-ready and message size limits by method; getting the config from DNS.
 
 ## Status Codes
 

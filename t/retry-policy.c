@@ -250,6 +250,34 @@ test_service_options(void)
 	test_assert(protobuf_c_grpc_client_try_add_service(c, d, &so, NULL) != NULL);
 	free_client(c);
 
+	/* timeouts by method: copied, 0 for none, one for each method */
+	{
+		uint64_t timeouts[3] = { 100, 0, 300 };
+		ProtobufCGrpcClientAddServiceOptions to = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+
+		c = new_client();
+		to.n_method_timeouts_ms = 2;
+		to.method_timeouts_ms = timeouts;
+		test_assert(protobuf_c_grpc_client_try_add_service(c, d, &to, &error) == NULL);
+		test_assert(error.code == PROTOBUF_C_ERROR_INVALID_ARGUMENT &&
+			    strstr(error.message, "2 timeouts for 3 methods") != NULL);
+		protobuf_c_error_clear(&error);
+		to.n_method_timeouts_ms = 3;
+		svc = protobuf_c_grpc_client_add_service(c, d, &to);
+		timeouts[0] = timeouts[2] = 0;
+		test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 0) == 100);
+		test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 1) == 0);
+		test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 2) == 300);
+		test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 3) == 0);
+		free_client(c);
+
+		/* none given, or all zero: none kept */
+		c = new_client();
+		svc = protobuf_c_grpc_client_add_service(c, d, NULL);
+		test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 0) == 0);
+		free_client(c);
+	}
+
 	/* the references of the services are gone with the clients: ours are the
 	 * last, and the sanitizers or valgrind see a leak or a double free */
 	protobuf_c_grpc_retry_policy_unref(a);

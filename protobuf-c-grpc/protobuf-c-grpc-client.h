@@ -233,6 +233,16 @@ typedef struct ProtobufCGrpcClientAddServiceOptions {
 	 */
 	size_t n_method_retries;
 	ProtobufCGrpcRetryPolicy *const *method_retries;
+	/**
+	 * A timeout in milliseconds for each method, in the order of the
+	 * descriptor's methods (so `n_method_timeouts_ms` is its `n_methods`);
+	 * 0 means none. The array is copied. A call's deadline is the sooner of
+	 * its method's timeout and the one of the handle or caller that it is
+	 * made through (protobuf_c_grpc_client_service_set_timeout_ms(),
+	 * ProtobufCGrpcClientCaller::timeout_ms), where 0 is none.
+	 */
+	size_t n_method_timeouts_ms;
+	const uint64_t *method_timeouts_ms;
 } ProtobufCGrpcClientAddServiceOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT \
@@ -285,6 +295,12 @@ ProtobufCAsyncSvc *protobuf_c_grpc_client_try_add_service(
  *  not a reference of the caller's; `method_index` is the index in the
  *  descriptor. */
 ProtobufCGrpcRetryPolicy *protobuf_c_grpc_client_service_retry_policy(
+	const ProtobufCAsyncSvc *service, unsigned method_index);
+
+/** The timeout of a method of a service that protobuf_c_grpc_client_add_service()
+ *  made, as it was given (`method_timeouts_ms`), or 0 if it has none.
+ *  `method_index` is the index in the descriptor. */
+uint64_t protobuf_c_grpc_client_service_method_timeout_ms(
 	const ProtobufCAsyncSvc *service, unsigned method_index);
 
 /** The handle that protobuf_c_grpc_client_add_service() made for the

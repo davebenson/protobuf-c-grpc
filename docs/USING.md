@@ -80,6 +80,10 @@ the client), so get one for each timeout you need and keep it:
     protobuf_c_grpc_client_service_set_timeout_ms(quick, 2000);
 
 (`default_timeout_ms` of the client options is what new handles start with.)
+A method can have a timeout of its own too, in the options of `add_service()`
+(`method_timeouts_ms`, one for each method of the service, or from a
+[service config](SERVICE_CONFIG.md)): a call's deadline is the sooner of that and its
+handle's or caller's.
 
 Calls made through it get a deadline, sent as `grpc-timeout`. Time spent
 waiting for call credentials counts: the server is told what is left, and is not

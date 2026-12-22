@@ -104,6 +104,7 @@ struct ClientService {
 				 * NULL for "/" and the service's name */
 	ProtobufCGrpcRetryPolicy *retry;		/* for every method, or NULL */
 	ProtobufCGrpcRetryPolicy **method_retries;	/* or by method, or NULL */
+	uint64_t *method_timeouts_ms;		/* by method (0: none), or NULL */
 };
 
 /* ProtobufCGrpcConn::drain: winding a connection down */
@@ -4273,6 +4274,14 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	const ProtobufCSvcDescriptor *d = service->descriptor;
 	const ProtobufCSvcMethodDescriptor *m = &d->methods[index];
 	const ProtobufCMessage *input = data->input;
+
+	/* the method's own timeout counts where it is sooner than the handle's or caller's */
+	if (cs->method_timeouts_ms != NULL && index < d->n_methods) {
+		uint64_t mt = cs->method_timeouts_ms[index];
+
+		if (mt > 0 && (timeout_ms == 0 || mt < timeout_ms))
+			timeout_ms = mt;
+	}
 	CallAttempt *c;
 	char *path;
 	const char *prefix;
@@ -4700,6 +4709,7 @@ protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service)
 	for (i = 0; cs->method_retries != NULL && i < service->descriptor->n_methods; i++)
 		protobuf_c_grpc_retry_policy_unref(cs->method_retries[i]);
 	free(cs->method_retries);
+	free(cs->method_timeouts_ms);
 	free(cs->path);
 	free(service);
 }
@@ -4722,6 +4732,36 @@ protobuf_c_grpc__client_service_set_retry(ProtobufCAsyncSvc *service,
 	}
 	cs->retry = protobuf_c_grpc_retry_policy_ref(retry);
 	return 0;
+}
+
+int
+protobuf_c_grpc__client_service_set_method_timeouts(ProtobufCAsyncSvc *service, size_t n,
+						    const uint64_t *timeouts_ms)
+{
+	ClientService *cs = (ClientService *) service;
+	size_t i;
+
+	if (timeouts_ms == NULL)
+		return 0;
+	for (i = 0; i < n && timeouts_ms[i] == 0; i++)
+		;
+	if (i == n)
+		return 0;		/* none has one: nothing to keep */
+	cs->method_timeouts_ms = malloc(n * sizeof *cs->method_timeouts_ms);
+	if (cs->method_timeouts_ms == NULL)
+		return -1;
+	memcpy(cs->method_timeouts_ms, timeouts_ms, n * sizeof *cs->method_timeouts_ms);
+	return 0;
+}
+
+uint64_t
+protobuf_c_grpc_client_service_method_timeout_ms(const ProtobufCAsyncSvc *service,
+						 unsigned method_index)
+{
+	const ClientService *cs = (const ClientService *) service;
+
+	return cs->method_timeouts_ms != NULL && method_index < service->descriptor->n_methods ?
+		cs->method_timeouts_ms[method_index] : 0;
 }
 
 ProtobufCGrpcRetryPolicy *

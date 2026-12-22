@@ -16,7 +16,7 @@
  *         protobuf_c_grpc_service_config_add_service(config, client, &demo__echo__svc_descriptor, NULL);
  *
  * What it reads: `loadBalancingConfig` (and the old `loadBalancingPolicy`),
- * and for each method, by service or by service and method, `retryPolicy` or
+ * and for each method, by service or by service and method, `timeout`, `retryPolicy` or
  * `hedgingPolicy`, and `retryThrottling`. The rest of what gRPC defines is
  * accepted (a typo is not), and is not acted on; see
  * ProtobufCGrpcServiceConfigOptions::on_unsupported.
@@ -25,6 +25,7 @@
 #define PROTOBUF_C_GRPC_SERVICE_CONFIG_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-client.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-lb.h>
@@ -40,7 +41,7 @@ typedef struct ProtobufCGrpcServiceConfig ProtobufCGrpcServiceConfig;
 
 /**
  * Told, while the config is read, of each setting that it has and that nothing here acts
- * on: `setting` is its name in the config, as "methodConfig.timeout".
+ * on: `setting` is its name in the config, as "methodConfig.waitForReady".
  */
 typedef void (*ProtobufCGrpcServiceConfigUnsupportedFunc)(void *user_data, const char *setting);
 
@@ -55,7 +56,7 @@ typedef struct ProtobufCGrpcServiceConfigOptions {
 	 * is an error.
 	 */
 	bool ignore_unknown;
-	/** Told of settings that are known and not acted on, such as `timeout`: a config is
+	/** Told of settings that are known and not acted on, such as `waitForReady`: a config is
 	 *  not wrong for having them. NULL: not told. */
 	ProtobufCGrpcServiceConfigUnsupportedFunc on_unsupported;
 	void *user_data;
@@ -109,9 +110,17 @@ ProtobufCGrpcRetryPolicy *protobuf_c_grpc_service_config_retry_policy(
 	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
 
 /**
- * protobuf_c_grpc_client_add_service(), with the retry policies of the config
- * for the methods of the service. What `options` gives (it may be NULL) is kept,
- * and a `retry` or `method_retries` of its own is used instead of the config's.
+ * The timeout in milliseconds that the config sets for a method, chosen as the retry policy is;
+ * 0 if the entry has none, or none matches. The call's deadline is the sooner of this and the
+ * timeout of the handle or caller (see ProtobufCGrpcClientAddServiceOptions::method_timeouts_ms).
+ */
+uint64_t protobuf_c_grpc_service_config_timeout_ms(
+	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
+
+/**
+ * protobuf_c_grpc_client_add_service(), with the retry policies and timeouts of the
+ * config for the methods of the service. What `options` gives (it may be NULL) is kept,
+ * and a `retry`, `method_retries` or `method_timeouts_ms` of its own is used instead of the config's.
  * Stops the program if it cannot.
  */
 ProtobufCAsyncSvc *protobuf_c_grpc_service_config_add_service(

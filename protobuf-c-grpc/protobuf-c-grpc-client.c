@@ -528,6 +528,8 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 	ProtobufCGrpcRetryPolicy *retry = NULL;
 	size_t n_method_retries = 0;
 	ProtobufCGrpcRetryPolicy *const *method_retries = NULL;
+	size_t n_method_timeouts = 0;
+	const uint64_t *method_timeouts = NULL;
 
 	if (c->shutting_down) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
@@ -548,6 +550,18 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 		retry = options->retry;
 		n_method_retries = options->n_method_retries;
 		method_retries = options->method_retries;
+	}
+	if (options != NULL && options->struct_size >=
+	    offsetof(ProtobufCGrpcClientAddServiceOptions, method_timeouts_ms) +
+	    sizeof options->method_timeouts_ms) {
+		n_method_timeouts = options->n_method_timeouts_ms;
+		method_timeouts = options->method_timeouts_ms;
+	}
+	if (method_timeouts != NULL && n_method_timeouts != descriptor->n_methods) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"%s: %zu timeouts for %u methods", descriptor->name,
+			n_method_timeouts, (unsigned) descriptor->n_methods);
+		return NULL;
 	}
 	if (retry != NULL && method_retries != NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
@@ -603,6 +617,13 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 	protobuf_c_grpc__client_service_set_path(svc, path);	/* now its own */
 	if (protobuf_c_grpc__client_service_set_retry(svc, retry, n_method_retries,
 						      method_retries) != 0) {
+		protobuf_c_grpc__client_service_free(svc);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
+		return NULL;
+	}
+	if (protobuf_c_grpc__client_service_set_method_timeouts(svc, n_method_timeouts,
+								method_timeouts) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");

@@ -60,6 +60,8 @@ test_demo(void)
 					   PROTOBUF_C_GRPC_RETRY_CODE(PROTOBUF_C_ERROR_ABORTED)));
 	/* another service has none; nothing is made of the service's name */
 	test_assert(protobuf_c_grpc_service_config_retry_policy(c, "example.Other", "SayHello") == NULL);
+	test_assert(protobuf_c_grpc_service_config_timeout_ms(c, "example.Greeter", "SayHello") == 1000);
+	test_assert(protobuf_c_grpc_service_config_timeout_ms(c, "example.Other", "SayHello") == 0);
 
 	/* the first policy that we have: the one before it is gRPC's, and not ours */
 	lb = protobuf_c_grpc_service_config_new_lb_policy(c);
@@ -128,6 +130,11 @@ test_lookup(void)
 	test_assert(protobuf_c_grpc_service_config_retry_policy(c, "b.S", "N") == NULL);
 	/* b.S has no entry of its own for its other methods: the default */
 	test_assert(protobuf_c_grpc_service_config_retry_policy(c, "b.S", "M") == def);
+	/* the timeout is chosen as the policy is: the entry that has it, and not another's */
+	test_assert(protobuf_c_grpc_service_config_timeout_ms(c, "a.S", "M") == 5000);
+	test_assert(protobuf_c_grpc_service_config_timeout_ms(c, "b.S", "N") == 5000);
+	test_assert(protobuf_c_grpc_service_config_timeout_ms(c, "a.S", "Other") == 0);
+	test_assert(protobuf_c_grpc_service_config_timeout_ms(c, "z.S", "M") == 0);
 	protobuf_c_grpc_service_config_free(c);
 
 	/* none matches: none */
@@ -141,6 +148,8 @@ test_lookup(void)
 		"named by two entries", NULL);
 	refused("{\"methodConfig\": [{\"name\": [{\"method\": \"M\"}]}]}", "without a service", NULL);
 	refused("{\"methodConfig\": [{\"timeout\": \"1s\"}]}", "has no name", NULL);
+	refused("{\"methodConfig\": [{\"name\": [{}], \"timeout\": \"0s\"}]}", "timeout must be positive", NULL);
+	refused("{\"methodConfig\": [{\"name\": [{}], \"timeout\": \"-1s\"}]}", "timeout", NULL);
 	puts("service config: lookup ok");
 }
 
@@ -222,7 +231,7 @@ test_unsupported(void)
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcServiceConfig *c;
 	const char *json =
-		"{\"methodConfig\": [{\"name\": [{}], \"timeout\": \"1s\", \"waitForReady\": true,"
+		"{\"methodConfig\": [{\"name\": [{}], \"waitForReady\": true,"
 		" \"maxRequestMessageBytes\": 1000, \"maxResponseMessageBytes\": 1000}],"
 		" \"healthCheckConfig\": {\"serviceName\": \"x\"}}";
 
@@ -230,7 +239,7 @@ test_unsupported(void)
 	o.user_data = &t;
 	c = protobuf_c_grpc_service_config_try_new(strlen(json), json, &o, &error);
 	test_assert(c != NULL);
-	test_assert(strstr(t.seen, "methodConfig.timeout ") != NULL);
+	test_assert(strstr(t.seen, "methodConfig.timeout") == NULL);	/* it is acted on */
 	test_assert(strstr(t.seen, "methodConfig.waitForReady ") != NULL);
 	test_assert(strstr(t.seen, "methodConfig.maxRequestMessageBytes ") != NULL);
 	test_assert(strstr(t.seen, "methodConfig.maxResponseMessageBytes ") != NULL);
@@ -315,6 +324,33 @@ test_add_service(void)
 			test_assert(protobuf_c_grpc_retry_policy_get_options(
 					    protobuf_c_grpc_client_service_retry_policy(svc, i))->max_attempts == 3);
 	free_client(client);
+
+	/* timeouts: the config's, by method, and a millisecond is not lost to rounding */
+	c = parse("{\"methodConfig\": ["
+		  "  {\"name\": [{\"service\": \"example.Greeter\"}], \"timeout\": \"2s\"},"
+		  "  {\"name\": [{\"service\": \"example.Greeter\", \"method\": \"Collect\"}], \"timeout\": \"0.0004s\"}]}");
+	client = new_client();
+	svc = protobuf_c_grpc_service_config_add_service(c, client, d, NULL);
+	for (i = 0; i < 3; i++)
+		test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, i) ==
+			    (strcmp(d->methods[i].name, "Collect") == 0 ? 1 : 2000));
+	test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 3) == 0);
+	free_client(client);
+
+	/* the program's own timeouts are used instead, as its policies are */
+	{
+		const uint64_t own[3] = { 5, 6, 7 };
+		ProtobufCGrpcClientAddServiceOptions to = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+
+		to.n_method_timeouts_ms = 3;
+		to.method_timeouts_ms = own;
+		client = new_client();
+		svc = protobuf_c_grpc_service_config_add_service(c, client, d, &to);
+		for (i = 0; i < 3; i++)
+			test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, i) == own[i]);
+		free_client(client);
+	}
+	protobuf_c_grpc_service_config_free(c);
 
 	/* the program's own retry policy, and its other options, are used instead of the config's */
 	c = parse(DEMO);

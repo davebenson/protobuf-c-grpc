@@ -194,6 +194,7 @@ typedef struct {
 	uint64_t hedge_delay_ms;
 	const Step *script;		/* what each request gets */
 	int script_n;
+	uint64_t method_timeout_ms;	/* the service's, for every method: 0: none */
 } Case;
 
 typedef struct {
@@ -311,6 +312,16 @@ run_case(const Case *c, Result *r)
 	po.backoff_multiplier = 2;
 	policy = protobuf_c_grpc_retry_policy_new(&po);
 	cso.retry = policy;
+	if (c->method_timeout_ms > 0) {
+		static uint64_t timeouts[16];	/* the descriptor's methods, all the same */
+		unsigned i;
+
+		test_assert(example__greeter__svc_descriptor.n_methods <= 16);
+		for (i = 0; i < example__greeter__svc_descriptor.n_methods; i++)
+			timeouts[i] = c->method_timeout_ms;
+		cso.n_method_timeouts_ms = example__greeter__svc_descriptor.n_methods;
+		cso.method_timeouts_ms = timeouts;
+	}
 	test_assert(protobuf_c_grpc_client_caller_init(&caller,
 		protobuf_c_grpc_client_add_service(client,
 			&example__greeter__svc_descriptor, &cso)) == 0);
@@ -426,6 +437,22 @@ test_retries(void)
 	run_case(&c, &r);
 	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1000);
 	puts("retry: the deadline ok");
+
+	/* the method's timeout is a deadline too, where the caller has none */
+	c.deadline_ms = 0;
+	c.method_timeout_ms = 50;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1000);
+	/* and the sooner of the two counts: the method's... */
+	c.deadline_ms = 20000;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1000);
+	/* ...or the caller's */
+	c.deadline_ms = 50;
+	c.method_timeout_ms = 20000;
+	run_case(&c, &r);
+	test_assert(r.code == PROTOBUF_C_ERROR_UNAVAILABLE && r.elapsed_ms < 1000);
+	puts("retry: the timeout of a method ok");
 }
 
 static void

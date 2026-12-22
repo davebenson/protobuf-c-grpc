@@ -2,8 +2,8 @@
 
 Status: stage 1 is built (`libprotobuf-c-grpc-service-config`, with protobuf-c
 1.5.3 or newer): reading and checking the config, the balancer's policy, retry and
-hedging policies by method, and throttling. Not built: timeouts by method (there
-is nowhere to put them yet), outlier detection, and getting the config from DNS.
+hedging policies and timeouts by method, and throttling. Not built: outlier
+detection, and getting the config from DNS.
 The trimmed schema is in
 [service-config/service_config.proto](../service-config/service_config.proto).
 
@@ -83,7 +83,12 @@ ProtobufCGrpcRetryPolicy *
 protobuf_c_grpc_service_config_retry_policy(
 	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
 
-/* add_service(), with the config's retry policies for the service's methods */
+/* the timeout of a method, in milliseconds (0: none), chosen as the policy is */
+uint64_t
+protobuf_c_grpc_service_config_timeout_ms(
+	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
+
+/* add_service(), with the config's retry policies and timeouts for the service's methods */
 ProtobufCAsyncSvc *
 protobuf_c_grpc_service_config_add_service(
 	const ProtobufCGrpcServiceConfig *config, ProtobufCGrpcClient *client,
@@ -119,7 +124,7 @@ The same name in two entries is an error.
 | `loadBalancingConfig` | `pick_first` or `round_robin`; none that we have is an error | |
 | `loadBalancingPolicy` (old) | used if there is no list | |
 | `shuffleAddressList` | | `pick_first` to shuffle |
-| `timeout` | | per-method timeouts, which are not built: told to `on_unsupported` |
+| `timeout` | a timeout by method (done) | `method_timeouts_ms` in the options of `add_service()` |
 | `retryPolicy` | a retry policy (done) | [RETRY.md](RETRY.md) |
 | `hedgingPolicy` | the same, with `allow_hedging`; its non-fatal codes are the codes (done) | [RETRY.md](RETRY.md) |
 | `retryThrottling` | the client's `retry_max_tokens` and `retry_token_ratio` (done) | [RETRY.md](RETRY.md) |
@@ -129,9 +134,12 @@ The same name in two entries is an error.
 | everything declared as a `Struct` | nothing | |
 
 **Timeouts.** As in gRPC, the config's timeout applies where it is sooner than
-what the program set, on the handle or the caller.
+what the program set, on the handle or the caller. `add_service()` gives them to the
+client as `method_timeouts_ms` (one for each method, 0 for none; a program may give
+those itself), and the call's deadline is the sooner of that and the timeout of the handle
+or caller it is made through. A timeout of 0 is refused, as is a negative one.
 
-**What we know and cannot do** is not an error: a `timeout`, say. It is not
+**What we know and cannot do** is not an error: a `waitForReady`, say. It is not
 silent either: the options of `try_new()` have a callback, `on_unsupported`, that
 is told of each setting that will have no effect.
 
@@ -154,8 +162,7 @@ to declare its message in the schema instead of the `Struct`.
 ## Stages
 
 1. The library: parse and check, the balancer's policy, retry and hedging
-   policies, throttling (built). Timeouts by method are still to do: they need a
-   place in the options of `add_service()`.
+   policies, timeouts by method, throttling (built).
 2. Outlier detection in the balancer, then from the config.
 3. (Retry and hedging: done, with stage 1.)
 4. Getting the config from DNS (the `TXT` record of `_grpc_config.`*host*, with
