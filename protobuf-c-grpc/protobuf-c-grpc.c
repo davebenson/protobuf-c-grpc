@@ -33,6 +33,7 @@
 #define HTTP2_CANCEL 8u
 
 typedef struct CallAttempt CallAttempt;
+typedef struct InvocationHandle InvocationHandle;
 typedef struct ClientCall ClientCall;
 typedef struct ClientService ClientService;
 
@@ -267,7 +268,7 @@ struct CallAttempt {
 	 * until the handler is invoked, and then the handler's view of the call */
 	char *rq_buf;
 	size_t rq_len, rq_cap, rq_n;
-	struct ServerCall_ *meta;
+	InvocationHandle *handle;
 
 	/* client: the headers of the response */
 	ProtobufCGrpcHeader *rcv;	/* the part of the response arriving: */
@@ -348,7 +349,7 @@ struct ClientCall {
  * gave references to, so it may outlive the call. Its fields are guarded by
  * `mu`; the call itself only changes on the loop thread.  The public members do
  * not change once the handler has it. */
-typedef struct ServerCall_ {
+struct InvocationHandle {
 	ProtobufCGrpcInvocation base;	/* what the program sees; first */
 	char *peer_identity;		/* base.peer_identity, owned */
 	pthread_mutex_t mu;
@@ -381,14 +382,14 @@ typedef struct ServerCall_ {
 	bool compression_decided;	/* too late for set_compression() */
 	ProtobufCGrpcStatusFunc end_func;	/* told when it ends; then NULL */
 	void *end_data;
-} ServerCall;
+};
 
 static int credential_header_ok(const ProtobufCGrpcHeader *h);
 static void call_unref(CallAttempt *c);
 static void server_send_initial(CallAttempt *c);
 
 static void
-server_call_unref(ServerCall *m)
+invocation_handle_unref(InvocationHandle *m)
 {
 	int refs;
 
@@ -410,9 +411,9 @@ server_call_unref(ServerCall *m)
 /* The call is over, with `status`: tell whoever the handler asked to be told
  * (once). */
 static void
-server_call_ended(CallAttempt *c, int status)
+invocation_ended(CallAttempt *c, int status)
 {
-	ServerCall *m = c->meta;
+	InvocationHandle *m = c->handle;
 	ProtobufCGrpcStatusFunc func;
 	void *data;
 
@@ -442,10 +443,10 @@ server_call_ended(CallAttempt *c, int status)
 static void
 server_note_cancelled(CallAttempt *c)
 {
-	if (c->meta != NULL) {
-		pthread_mutex_lock(&c->meta->mu);
-		c->meta->cancelled = true;
-		pthread_mutex_unlock(&c->meta->mu);
+	if (c->handle != NULL) {
+		pthread_mutex_lock(&c->handle->mu);
+		c->handle->cancelled = true;
+		pthread_mutex_unlock(&c->handle->mu);
 	}
 }
 
@@ -934,7 +935,7 @@ call_mark_done(CallAttempt *c, int status, const char *message)
 {
 	c->done = 1;
 	if (c->is_server)
-		server_call_ended(c, status);
+		invocation_ended(c, status);
 	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
 		       protobuf_c_grpc__status_level((ProtobufCErrorCode) status))) {
 		ProtobufCGrpcEvent ev;
@@ -1221,11 +1222,11 @@ call_unref(CallAttempt *c)
 	free(c->held);
 	free(c->req_path);
 	free(c->rq_buf);
-	if (c->meta != NULL) {
-		pthread_mutex_lock(&c->meta->mu);
-		c->meta->call = NULL;
-		pthread_mutex_unlock(&c->meta->mu);
-		server_call_unref(c->meta);
+	if (c->handle != NULL) {
+		pthread_mutex_lock(&c->handle->mu);
+		c->handle->call = NULL;
+		pthread_mutex_unlock(&c->handle->mu);
+		invocation_handle_unref(c->handle);
 	}
 	rcv_clear(c);
 	free(c->rcv);
@@ -1389,11 +1390,11 @@ server_decide_compression(CallAttempt *c)
 	if (c->comp_decided || c->conn == NULL)
 		return;
 	c->comp_decided = true;
-	if (c->meta != NULL) {
-		pthread_mutex_lock(&c->meta->mu);
-		mode = c->meta->compression;
-		c->meta->compression_decided = true;
-		pthread_mutex_unlock(&c->meta->mu);
+	if (c->handle != NULL) {
+		pthread_mutex_lock(&c->handle->mu);
+		mode = c->handle->compression;
+		c->handle->compression_decided = true;
+		pthread_mutex_unlock(&c->handle->mu);
 	}
 	c->out_comp = choose_compressor(c->conn, mode, c->accept_seen, c->accept_mask);
 }
@@ -1814,7 +1815,7 @@ server_take_meta(CallAttempt *c, bool want_init, bool want_trailers,
 		 size_t *n_init, ProtobufCGrpcHeader **init,
 		 size_t *n_trailers, ProtobufCGrpcHeader **trailers)
 {
-	ServerCall *m = c->meta;
+	InvocationHandle *m = c->handle;
 
 	*init = *trailers = NULL;
 	*n_init = *n_trailers = 0;
@@ -2233,18 +2234,18 @@ protobuf_c_grpc__server_stream_done_details(CallAttempt *c, const ProtobufCError
 
 /* the call whose handler this thread is running, for
  * protobuf_c_grpc_current_invocation() */
-static _Thread_local ServerCall *current_call;
+static _Thread_local InvocationHandle *current_invocation;
 
 ProtobufCGrpcInvocation *
 protobuf_c_grpc_current_invocation(void)
 {
-	return current_call != NULL ? &current_call->base : NULL;
+	return current_invocation != NULL ? &current_invocation->base : NULL;
 }
 
 /* Is the caller entitled to use the call: is it in the handler, or does it hold
  * a reference? (With the lock held.) */
 static bool
-server_call_usable(const ServerCall *m)
+invocation_handle_usable(const InvocationHandle *m)
 {
 	return m != NULL && (m->in_handler || m->user_refs > 0);
 }
@@ -2252,12 +2253,12 @@ server_call_usable(const ServerCall *m)
 ProtobufCGrpcInvocation *
 protobuf_c_grpc_invocation_ref(ProtobufCGrpcInvocation *call)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 
 	if (m == NULL)
 		return NULL;
 	pthread_mutex_lock(&m->mu);
-	if (!server_call_usable(m)) {
+	if (!invocation_handle_usable(m)) {
 		pthread_mutex_unlock(&m->mu);
 		return NULL;
 	}
@@ -2270,7 +2271,7 @@ protobuf_c_grpc_invocation_ref(ProtobufCGrpcInvocation *call)
 void
 protobuf_c_grpc_invocation_unref(ProtobufCGrpcInvocation *call)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 
 	if (m == NULL)
 		return;
@@ -2281,20 +2282,20 @@ protobuf_c_grpc_invocation_unref(ProtobufCGrpcInvocation *call)
 	}
 	m->user_refs--;
 	pthread_mutex_unlock(&m->mu);
-	server_call_unref(m);
+	invocation_handle_unref(m);
 }
 
 bool
 protobuf_c_grpc_invocation_peer_address(const ProtobufCGrpcInvocation *call,
 					 struct sockaddr_storage *addr, socklen_t *len)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	bool ok = false;
 
 	if (m == NULL)
 		return false;
 	pthread_mutex_lock(&m->mu);
-	if (server_call_usable(m) && m->remote.len > 0 && addr != NULL && len != NULL) {
+	if (invocation_handle_usable(m) && m->remote.len > 0 && addr != NULL && len != NULL) {
 		memcpy(addr, &m->remote.addr, m->remote.len);
 		*len = m->remote.len;
 		ok = true;
@@ -2306,13 +2307,13 @@ protobuf_c_grpc_invocation_peer_address(const ProtobufCGrpcInvocation *call,
 const char *
 protobuf_c_grpc_invocation_peer_address_string(const ProtobufCGrpcInvocation *call)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	const char *p = NULL;
 
 	if (m == NULL)
 		return NULL;
 	pthread_mutex_lock(&m->mu);
-	if (server_call_usable(m) && m->remote.text[0] != 0)
+	if (invocation_handle_usable(m) && m->remote.text[0] != 0)
 		p = m->remote.text;
 	pthread_mutex_unlock(&m->mu);
 	return p;
@@ -2321,13 +2322,13 @@ protobuf_c_grpc_invocation_peer_address_string(const ProtobufCGrpcInvocation *ca
 const char *
 protobuf_c_grpc_invocation_principal(const ProtobufCGrpcInvocation *call)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	const char *p = NULL;
 
 	if (m == NULL)
 		return NULL;
 	pthread_mutex_lock(&m->mu);
-	if (server_call_usable(m))
+	if (invocation_handle_usable(m))
 		p = m->principal;
 	pthread_mutex_unlock(&m->mu);
 	return p;
@@ -2337,14 +2338,14 @@ const ProtobufCGrpcHeader *
 protobuf_c_grpc_invocation_request_headers(const ProtobufCGrpcInvocation *call,
 					     size_t *n)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	const ProtobufCGrpcHeader *h = NULL;
 
 	*n = 0;
 	if (m == NULL)
 		return NULL;
 	pthread_mutex_lock(&m->mu);
-	if (server_call_usable(m)) {
+	if (invocation_handle_usable(m)) {
 		h = m->rq;
 		*n = m->n_rq;
 	}
@@ -2355,7 +2356,7 @@ protobuf_c_grpc_invocation_request_headers(const ProtobufCGrpcInvocation *call,
 /* Check and copy headers to send; with the lock held, as the caller decides
  * what to do with them. */
 static ProtobufCErrorCode
-server_call_copy_headers(size_t n, const ProtobufCGrpcHeader *h,
+invocation_handle_copy_headers(size_t n, const ProtobufCGrpcHeader *h,
 			 ProtobufCGrpcHeader **out)
 {
 	size_t i;
@@ -2376,19 +2377,19 @@ protobuf_c_grpc_invocation_set_headers(ProtobufCGrpcInvocation *call,
 					 size_t n_headers,
 					 const ProtobufCGrpcHeader *headers)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	ProtobufCGrpcHeader *copy;
 	ProtobufCErrorCode rv;
 
 	if (m == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	pthread_mutex_lock(&m->mu);
-	if (!server_call_usable(m) || m->set_headers_called || m->headers_sent ||
+	if (!invocation_handle_usable(m) || m->set_headers_called || m->headers_sent ||
 	    m->finished || m->call == NULL) {
 		pthread_mutex_unlock(&m->mu);
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	}
-	rv = server_call_copy_headers(n_headers, headers, &copy);
+	rv = invocation_handle_copy_headers(n_headers, headers, &copy);
 	if (rv == PROTOBUF_C_ERROR_OK) {
 		m->init = copy;
 		m->n_init = n_headers;
@@ -2403,19 +2404,19 @@ protobuf_c_grpc_invocation_set_trailers(ProtobufCGrpcInvocation *call,
 					  size_t n_headers,
 					  const ProtobufCGrpcHeader *headers)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	ProtobufCGrpcHeader *copy;
 	ProtobufCErrorCode rv;
 
 	if (m == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	pthread_mutex_lock(&m->mu);
-	if (!server_call_usable(m) || m->set_trailers_called || m->finished ||
+	if (!invocation_handle_usable(m) || m->set_trailers_called || m->finished ||
 	    m->call == NULL) {
 		pthread_mutex_unlock(&m->mu);
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	}
-	rv = server_call_copy_headers(n_headers, headers, &copy);
+	rv = invocation_handle_copy_headers(n_headers, headers, &copy);
 	if (rv == PROTOBUF_C_ERROR_OK) {
 		m->trailers = copy;
 		m->n_trailers = n_headers;
@@ -2429,14 +2430,14 @@ int
 protobuf_c_grpc_invocation_remaining_ms(const ProtobufCGrpcInvocation *call,
 					  uint64_t *ms)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	uint64_t deadline = 0;
 
 	*ms = 0;
 	if (m == NULL)
 		return 0;
 	pthread_mutex_lock(&m->mu);
-	if (server_call_usable(m))
+	if (invocation_handle_usable(m))
 		deadline = m->deadline_ns;
 	pthread_mutex_unlock(&m->mu);
 	if (deadline == 0)
@@ -2456,13 +2457,13 @@ protobuf_c_grpc_invocation_remaining_ms(const ProtobufCGrpcInvocation *call,
 bool
 protobuf_c_grpc_invocation_is_cancelled(const ProtobufCGrpcInvocation *call)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	bool rv = false;
 
 	if (m == NULL)
 		return false;
 	pthread_mutex_lock(&m->mu);
-	if (server_call_usable(m))
+	if (invocation_handle_usable(m))
 		rv = m->cancelled;
 	pthread_mutex_unlock(&m->mu);
 	return rv;
@@ -2472,14 +2473,14 @@ ProtobufCErrorCode
 protobuf_c_grpc_invocation_on_end(ProtobufCGrpcInvocation *call,
 				    ProtobufCGrpcStatusFunc func, void *data)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	bool ended;
 	int status;
 
 	if (m == NULL || func == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	pthread_mutex_lock(&m->mu);
-	if (!server_call_usable(m) || m->on_end_called ||
+	if (!invocation_handle_usable(m) || m->on_end_called ||
 	    (m->thread_safe && !pthread_equal(pthread_self(), m->home))) {
 		pthread_mutex_unlock(&m->mu);
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
@@ -2507,7 +2508,7 @@ ProtobufCErrorCode
 protobuf_c_grpc_invocation_set_compression(ProtobufCGrpcInvocation *call,
 					     ProtobufCGrpcCompressionMode mode)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 
 	if (m == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
@@ -2515,7 +2516,7 @@ protobuf_c_grpc_invocation_set_compression(ProtobufCGrpcInvocation *call,
 	    mode > PROTOBUF_C_GRPC_COMPRESSION_NONE)
 		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
 	pthread_mutex_lock(&m->mu);
-	if (!server_call_usable(m) || m->set_compression_called || m->headers_sent ||
+	if (!invocation_handle_usable(m) || m->set_compression_called || m->headers_sent ||
 	    m->compression_decided ||
 	    m->finished || m->call == NULL) {
 		pthread_mutex_unlock(&m->mu);
@@ -2530,13 +2531,13 @@ protobuf_c_grpc_invocation_set_compression(ProtobufCGrpcInvocation *call,
 ProtobufCErrorCode
 protobuf_c_grpc_invocation_send_headers(ProtobufCGrpcInvocation *call)
 {
-	ServerCall *m = (ServerCall *) call;
+	InvocationHandle *m = (InvocationHandle *) call;
 	CallAttempt *c;
 
 	if (m == NULL)
 		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;
 	pthread_mutex_lock(&m->mu);
-	if (!server_call_usable(m) || m->send_headers_called || m->headers_sent ||
+	if (!invocation_handle_usable(m) || m->send_headers_called || m->headers_sent ||
 	    m->finished || m->call == NULL ||
 	    (m->thread_safe && !pthread_equal(pthread_self(), m->home))) {
 		pthread_mutex_unlock(&m->mu);
@@ -2551,10 +2552,10 @@ protobuf_c_grpc_invocation_send_headers(ProtobufCGrpcInvocation *call)
 
 /* The handler's view of the call: made when the handler is invoked, from what
  * the call has by then. NULL if there is no memory. */
-static ServerCall *
-server_call_new(CallAttempt *c, ServerShared *shared)
+static InvocationHandle *
+invocation_handle_new(CallAttempt *c, ServerShared *shared)
 {
-	ServerCall *m = calloc(1, sizeof *m);
+	InvocationHandle *m = calloc(1, sizeof *m);
 
 	if (m == NULL)
 		return NULL;
@@ -2612,8 +2613,8 @@ server_invoke(CallAttempt *c, const ProtobufCMessage *input)
 	ProtobufCAsyncInvokeData data;
 	ProtobufCPushStream *requests = NULL;
 
-	c->meta = server_call_new(c, shared);
-	if (c->meta == NULL) {
+	c->handle = invocation_handle_new(c, shared);
+	if (c->handle == NULL) {
 		server_finish(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 		return;
 	}
@@ -2651,21 +2652,21 @@ server_invoke(CallAttempt *c, const ProtobufCMessage *input)
 	c->refs++;
 	c->refs++;			/* until this function is done */
 	c->in_invoke = true;
-	pthread_mutex_lock(&c->meta->mu);
-	c->meta->in_handler = true;
-	pthread_mutex_unlock(&c->meta->mu);
+	pthread_mutex_lock(&c->handle->mu);
+	c->handle->in_handler = true;
+	pthread_mutex_unlock(&c->handle->mu);
 	{
 		/* a handler may run inside another: one that gives another
 		 * connection its input, say (protobuf-c-grpc-conn.h) */
-		ServerCall *outer = current_call;
+		InvocationHandle *outer = current_invocation;
 
-		current_call = c->meta;
+		current_invocation = c->handle;
 		c->service->invoke(c->service, &data);
-		current_call = outer;
+		current_invocation = outer;
 	}
-	pthread_mutex_lock(&c->meta->mu);
-	c->meta->in_handler = false;
-	pthread_mutex_unlock(&c->meta->mu);
+	pthread_mutex_lock(&c->handle->mu);
+	c->handle->in_handler = false;
+	pthread_mutex_unlock(&c->handle->mu);
 	c->in_invoke = false;
 	if (requests != NULL) {
 		if (requests->message == NULL || requests->end == NULL ||
