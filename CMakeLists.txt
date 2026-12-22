@@ -239,6 +239,7 @@ add_library(protobuf-c-grpc
   protobuf-c-grpc/protobuf-c-grpc-log.c
   protobuf-c-grpc/protobuf-c-grpc-idmap.c
   protobuf-c-grpc/protobuf-c-grpc-reflection.c
+  protobuf-c-grpc/protobuf-c-grpc-load.c
   ${REFLECTION_PBC}
   protobuf-c-grpc/grpc-reflection.svc.pb-c.c)
 target_include_directories(protobuf-c-grpc PUBLIC
@@ -1476,6 +1477,16 @@ if(BUILD_TESTS)
         target_link_libraries(test-shutdown protobuf-c-grpc-${lib})
         add_test(NAME shutdown COMMAND test-shutdown)
         set_tests_properties(shutdown PROPERTIES TIMEOUT 120)
+
+        add_executable(test-load t/load.c
+          t/loop-backend-${backend}.c
+          ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+        target_include_directories(test-load PRIVATE
+          ${CMAKE_CURRENT_SOURCE_DIR}/t
+          ${CMAKE_CURRENT_BINARY_DIR}/examples)
+        target_link_libraries(test-load protobuf-c-grpc-${lib})
+        add_test(NAME load COMMAND test-load)
+        set_tests_properties(load PROPERTIES TIMEOUT 120)
       endif()
 
       add_executable(test-keepalive-${backend} t/keepalive.c

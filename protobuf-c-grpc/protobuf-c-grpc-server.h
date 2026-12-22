@@ -83,6 +83,39 @@ ProtobufCGrpcServer *protobuf_c_grpc_server_try_new(
 	const ProtobufCGrpcServerOptions *options, ProtobufCError *error);
 void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
 
+/**
+ * How loaded a server is: what protobuf_c_grpc_server_get_load() gives. The utilizations are fractions (1.0: at the
+ * limit); each is the highest over the connections, as a server is as full as its fullest, since the limits are
+ * those of a connection.
+ */
+typedef struct ProtobufCGrpcLoad {
+	/** sizeof(ProtobufCGrpcLoad) in the library: fields are added at the end; read one only if this covers it. */
+	size_t struct_size;
+	/** The time that the rates are over, in seconds: the window, or less just after the server was made. */
+	double window_s;
+	/** Calls of methods that ended in the window, and those among them that ended with a status that is the
+	 *  server's fault (`INTERNAL`, `UNKNOWN`, `UNAVAILABLE`, `DATA_LOSS`, `DEADLINE_EXCEEDED`: not those that the caller
+	 *  caused, such as `INVALID_ARGUMENT`, `NOT_FOUND` or `CANCELLED`). */
+	uint64_t calls, errors;
+	/** `calls` and `errors` a second. */
+	double rps, eps;
+	/** Calls under way now. */
+	uint64_t pending;
+	size_t n_connections;
+	/** Streams in use over the limit of the connection (`max_concurrent_streams`); bytes queued to send over its limit
+	 *  (`max_connection_buffered_bytes`; 0 if there is none); calls under way over `max_pending_calls` (0 if not set). */
+	double streams_utilization, buffer_utilization, pending_utilization;
+	/** The greatest of those three: the resource that fills first. */
+	double utilization;
+} ProtobufCGrpcLoad;
+
+/**
+ * The server's load, if its options say `track_load` (else -1 and `*out` is untouched). The rates and `pending` are as
+ * they are; the utilizations are looked at once a second at most (a pass over the connections), so they may be a
+ * second old. On the loop's thread.
+ */
+int protobuf_c_grpc_server_get_load(ProtobufCGrpcServer *server, ProtobufCGrpcLoad *out);
+
 /** The number of connections that the server has now (accepted, and not yet closed). O(1); on the loop's thread. */
 size_t protobuf_c_grpc_server_n_connections(const ProtobufCGrpcServer *server);
 
@@ -429,6 +462,17 @@ struct ProtobufCGrpcServerOptions {
 	 */
 	void (*connections_changed)(ProtobufCGrpcServer *server, size_t n_connections, void *data);
 	void *connections_data;
+	/**
+	 * Keep the figures that protobuf_c_grpc_server_get_load() gives: the calls finished lately, and how full the
+	 * connections are. Off by default: it costs an observer, a clock reading when a call ends, and a pass over
+	 * the connections a second at most when asked. (Health checking and ORCA reports turn it on for themselves.)
+	 */
+	bool track_load;
+	/** The window of the rates, in seconds, up to 60. 0 means 10. */
+	unsigned load_window_s;
+	/** The number of calls under way that the program counts as the server being full (its handler pool, a queue):
+	 *  `pending_utilization` is the calls under way over this. 0: not counted. */
+	size_t max_pending_calls;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

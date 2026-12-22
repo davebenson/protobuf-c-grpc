@@ -595,6 +595,16 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 		protobuf_c_grpc__compressors_destroy(server->n_compressors, server->compressors);
 	free(server->compressors);
 	protobuf_c_grpc__obs_free(&server->obs);
+	protobuf_c_grpc__load_free(server->load);
+	server->load = NULL;
+}
+
+int
+protobuf_c_grpc_server_get_load(ProtobufCGrpcServer *server, ProtobufCGrpcLoad *out)
+{
+	if (server == NULL || server->load == NULL)
+		return -1;
+	return protobuf_c_grpc__load_get(server->load, out);
 }
 
 ProtobufCGrpcServer *
@@ -638,11 +648,35 @@ protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
 			"out of memory");
 		return NULL;
 	}
-	if (protobuf_c_grpc__obs_init(&server->obs, true, o.n_observers, o.observers, NULL) != 0) {
-		free(server);
-		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
-			"an observer was refused");
-		return NULL;
+	{
+		/* the program's observers, and the load tracker's if it was asked for (one more than the most,
+		 * so that obs_init is the one to refuse too many) */
+		ProtobufCGrpcObserver *obs[PROTOBUF_C_GRPC_MAX_OBSERVERS + 1];
+		ProtobufCGrpcObserver *const *list = o.observers;
+		size_t n_obs = o.n_observers;
+
+		if (o.track_load) {
+			server->load = protobuf_c_grpc__load_new(server, o.load_window_s, o.max_pending_calls);
+			if (server->load == NULL) {
+				free(server);
+				protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+					"out of memory");
+				return NULL;
+			}
+			if (n_obs <= PROTOBUF_C_GRPC_MAX_OBSERVERS) {
+				if (n_obs > 0)
+					memcpy(obs, o.observers, n_obs * sizeof *obs);
+				obs[n_obs++] = protobuf_c_grpc__load_observer(server->load);
+				list = obs;
+			}
+		}
+		if (protobuf_c_grpc__obs_init(&server->obs, true, n_obs, list, NULL) != 0) {
+			protobuf_c_grpc__load_free(server->load);
+			free(server);
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"an observer was refused");
+			return NULL;
+		}
 	}
 	server->obs.get_tracer = o.get_optional_tracer;
 	server->obs.release_tracer = o.release_tracer;

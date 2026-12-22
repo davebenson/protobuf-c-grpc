@@ -130,6 +130,7 @@ libprotobuf_c_grpc_la_SOURCES = \
 	json/protobuf-c-secure-buffer.c \
 	protobuf-c-grpc/protobuf-c-grpc-idmap.c \
 	protobuf-c-grpc/protobuf-c-grpc-reflection.c \
+	protobuf-c-grpc/protobuf-c-grpc-load.c \
 	$(reflection_pbc) \
 	protobuf-c-grpc/grpc-reflection.svc.pb-c.c
 libprotobuf_c_grpc_la_LIBADD = $(PROTOBUF_C_LIBS) $(NGHTTP2V2_LIBS)
@@ -902,6 +903,13 @@ nodist_t_test_shutdown_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb
 t_test_shutdown_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_shutdown_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 EXTRA_DIST += t/shutdown.c
+check_PROGRAMS += t/test-load
+TESTS += t/test-load
+t_test_load_SOURCES = t/load.c t/loop-backend-poll.c
+nodist_t_test_load_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_load_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_load_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/load.c
 if PBC_FEATURES
 check_PROGRAMS += t/test-service-config
 TESTS += t/test-service-config

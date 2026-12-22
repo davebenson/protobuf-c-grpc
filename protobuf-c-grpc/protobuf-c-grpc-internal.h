@@ -294,6 +294,7 @@ struct ProtobufCGrpcServer {
 	bool shutting_down;
 	bool http1;			/* the options' */
 	ServerShared *shared;		/* thread_safe servers only */
+	struct ServerLoad *load;	/* if the options say track_load */
 	/* connections_changed, and graceful shutdown (protobuf_c_grpc_server_shutdown()) */
 	void (*on_conns)(ProtobufCGrpcServer *, size_t, void *);
 	void *on_conns_data;
@@ -547,6 +548,17 @@ void protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service);
 /* The wait-for-ready settings of a service (`n` of them for the methods, or none: `methods` NULL). */
 int protobuf_c_grpc__client_service_set_wait_for_ready(ProtobufCAsyncSvc *service, ProtobufCGrpcWaitForReady all,
 						       size_t n, const ProtobufCGrpcWaitForReady *methods);
+/* load.c: what get_load() gives. `observer` is the one to add to the server's. */
+struct ServerLoad;
+struct ServerLoad *protobuf_c_grpc__load_new(ProtobufCGrpcServer *server, unsigned window_s,
+					     size_t max_pending);
+ProtobufCGrpcObserver *protobuf_c_grpc__load_observer(struct ServerLoad *load);
+void protobuf_c_grpc__load_free(struct ServerLoad *load);
+int protobuf_c_grpc__load_get(struct ServerLoad *load, ProtobufCGrpcLoad *out);
+/* core: how full a connection is: its streams, and queued bytes (the limits are 0 when there is none). */
+void protobuf_c_grpc__conn_load(const ProtobufCGrpcConn *conn, size_t *open_streams, size_t *max_streams,
+				size_t *buffered, size_t *max_buffered);
+
 /* A server connection starts to wind down (GOAWAY, then wait for its calls, then close): what idleness and age do. */
 void protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why);
 

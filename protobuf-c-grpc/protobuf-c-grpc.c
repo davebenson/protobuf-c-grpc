@@ -6035,6 +6035,25 @@ conn_start_drain(ProtobufCGrpcConn *conn, const char *why)
 }
 
 void
+protobuf_c_grpc__conn_load(const ProtobufCGrpcConn *conn, size_t *open_streams, size_t *max_streams,
+			   size_t *buffered, size_t *max_buffered)
+{
+	const Stream *c;
+	size_t n = 0, cmax = conn->options.max_connection_buffered_bytes
+		? conn->options.max_connection_buffered_bytes
+		: PROTOBUF_C_GRPC_DEFAULT_MAX_CONNECTION_BUFFERED_BYTES;
+
+	for (c = conn->calls; c != NULL; c = c->next)
+		if (!c->stream_gone)
+			n++;
+	*open_streams = n;
+	*max_streams = conn->options.max_concurrent_streams != 0 ? conn->options.max_concurrent_streams
+		: PROTOBUF_C_GRPC_DEFAULT_MAX_CONCURRENT_STREAMS;
+	*buffered = conn->out_buffered;
+	*max_buffered = cmax == SIZE_MAX ? 0 : cmax;
+}
+
+void
 protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why)
 {
 	if (conn == NULL || !conn->is_server || conn->ng == NULL || conn->drain != DRAIN_NONE)
