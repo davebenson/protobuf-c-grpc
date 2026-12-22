@@ -38,6 +38,9 @@
 #ifdef HAVE_LB
 #include <protobuf-c-grpc/protobuf-c-grpc-lb.h>
 #endif
+#ifdef HAVE_SERVICE_CONFIG
+#include <protobuf-c-grpc/protobuf-c-grpc-service-config.h>
+#endif
 #include <protobuf-c-grpc/protobuf-c-grpc-synchronous.h>
 #include <protobuf-c-grpc/protobuf-c-json.h>
 #include <protobuf-c-grpc/protobuf-c-registry-reflection.h>
@@ -114,6 +117,7 @@ typedef struct {
 	unsigned throttle_tokens;	/* -retry-throttle MAX,RATIO */
 	double throttle_ratio;
 	const char *lb;			/* -lb: pick_first or round_robin */
+	const char *service_config;	/* -service-config: a file, or JSON itself */
 	const char *address;		/* as given: -lb takes a list */
 } Opts;
 
@@ -183,6 +187,11 @@ static const char *help_text =
 "                           -hedge-delay SECONDS (all at once if 0); the first to\n"
 "                           answer wins. -retry-codes then lists the statuses that\n"
 "                           start the next at once\n"
+"  -service-config FILE|JSON  a gRPC service config (JSON, in a file or given here):\n"
+"                           the balancing policy, and for each method its timeout and\n"
+"                           retry or hedging policy, and throttling. The flags above\n"
+"                           win over it. The timeout applies where it is sooner than\n"
+"                           -max-time\n"
 "  -retry-throttle MAX,RATIO a budget for retries (gRPC's retryThrottling); -api async\n"
 "  -lb pick_first|round_robin  balance over the addresses of the name, or over a\n"
 "                           list host:port,host:port; -api async\n"
@@ -301,6 +310,12 @@ parse_flags(int argc, char **argv, Opts *o)
 			if (*end != ',' || o->throttle_tokens == 0 || o->throttle_tokens > 1000 ||
 			    (o->throttle_ratio = atof(end + 1)) <= 0)
 				die(2, "-retry-throttle is MAX,RATIO: MAX from 1 to 1000, RATIO above 0, not \"%s\"", val);
+		} else if (IS("service-config")) {
+			NEED();
+#ifndef HAVE_SERVICE_CONFIG
+			die(2, "-service-config needs a build with the service config library (protobuf-c 1.5.3)");
+#endif
+			o->service_config = val;
 		} else if (IS("lb")) {
 			NEED();
 			if (strcmp(val, "pick_first") != 0 && strcmp(val, "round_robin") != 0)
@@ -759,6 +774,74 @@ show_headers(const ProtobufCGrpcHeadersInfo *info, void *data)
 
 /* ---- retries, hedging, throttling, balancing ---- */
 
+#ifdef HAVE_SERVICE_CONFIG
+static ProtobufCGrpcServiceConfig *service_config;	/* -service-config, or NULL */
+static bool config_verbose;
+
+static void
+config_unsupported(void *data, const char *setting)
+{
+	(void) data;
+	if (config_verbose)
+		fprintf(stderr, "service config: %s is not acted on\n", setting);
+}
+
+/* The config is JSON in the argument, or the contents of the file that it names. */
+static void
+load_service_config(const Opts *o)
+{
+	ProtobufCGrpcServiceConfigOptions co = PROTOBUF_C_GRPC_SERVICE_CONFIG_OPTIONS_INIT;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	const char *text = o->service_config;
+	char *from_file = NULL;
+
+	while (*text == ' ' || *text == '\t' || *text == '\n')
+		text++;
+	if (*text != '{') {
+		FILE *f = fopen(o->service_config, "r");
+
+		if (f == NULL)
+			die(2, "-service-config: cannot read %s: %s", o->service_config, strerror(errno));
+		text = from_file = read_all(f);
+		fclose(f);
+	}
+	config_verbose = o->verbose;
+	co.on_unsupported = config_unsupported;
+	service_config = protobuf_c_grpc_service_config_try_new(strlen(text), text, &co, &error);
+	if (service_config == NULL)
+		die(2, "-service-config: %s", error.message);
+	free(from_file);
+}
+
+/* What the config gives add_service() for this service, in `options`; `policies` and `timeouts` are
+ * the room for it (one for each method) and must stay while `options` is used. The flags win:
+ * a retry policy that they ask for is the caller's, which is not this one. */
+static void
+config_service_options(const ProtobufCSvcDescriptor *d, ProtobufCGrpcClientAddServiceOptions *options,
+		       ProtobufCGrpcRetryPolicy ***policies, uint64_t **timeouts)
+{
+	unsigned i;
+	bool any_policy = false, any_timeout = false;
+
+	*policies = calloc(d->n_methods ? d->n_methods : 1, sizeof **policies);
+	*timeouts = calloc(d->n_methods ? d->n_methods : 1, sizeof **timeouts);
+	for (i = 0; i < d->n_methods; i++) {
+		(*policies)[i] = protobuf_c_grpc_service_config_retry_policy(service_config, d->name, d->methods[i].name);
+		(*timeouts)[i] = protobuf_c_grpc_service_config_timeout_ms(service_config, d->name, d->methods[i].name);
+		any_policy = any_policy || (*policies)[i] != NULL;
+		any_timeout = any_timeout || (*timeouts)[i] != 0;
+	}
+	if (any_policy) {
+		options->n_method_retries = d->n_methods;
+		options->method_retries = *policies;
+	}
+	if (any_timeout) {
+		options->n_method_timeouts_ms = d->n_methods;
+		options->method_timeouts_ms = *timeouts;
+	}
+}
+#endif
+
 static ProtobufCErrorCode
 code_by_name(const char *tok)
 {
@@ -812,8 +895,18 @@ make_retry_policy(const Opts *o)
 	ProtobufCGrpcRetryPolicy *policy;
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 
+	if (o->retry_attempts == 1 && o->hedge_attempts < 2) {
+		/* one attempt: no retries, whatever the service config says */
+		memset(&po, 0, sizeof po);
+		po.struct_size = sizeof po;
+		po.max_attempts = 1;
+		policy = protobuf_c_grpc_retry_policy_try_new(&po, &error);
+		if (policy == NULL)
+			die(2, "the retry flags are not valid: %s", error.message);
+		return policy;
+	}
 	if (!policy_wanted(o))
-		return NULL;		/* (one attempt is no retries) */
+		return NULL;
 	if (o->retry_attempts >= 2 && o->hedge_attempts >= 2)
 		die(2, "-retry-attempts and -hedge-attempts are two ways to make attempts: use one");
 	memset(&po, 0, sizeof po);
@@ -925,7 +1018,16 @@ async_client_new(const Call *c, ProtobufCGrpcClientOptions *co)
 #ifdef HAVE_LB
 	const Opts *o = c->o;
 
-	if (!c->plain && o->lb != NULL) {
+	ProtobufCGrpcLbPolicy *policy = NULL;
+
+	if (!c->plain && o->lb != NULL)
+		policy = strcmp(o->lb, "round_robin") == 0 ? protobuf_c_grpc_lb_policy_round_robin_new()
+							   : protobuf_c_grpc_lb_policy_pick_first_new();
+#ifdef HAVE_SERVICE_CONFIG
+	else if (!c->plain && service_config != NULL)
+		policy = protobuf_c_grpc_service_config_new_lb_policy(service_config);
+#endif
+	if (policy != NULL) {
 		ProtobufCGrpcLbOptions lo = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
 
 		if (o->unix_socket)
@@ -959,8 +1061,7 @@ async_client_new(const Call *c, ProtobufCGrpcClientOptions *co)
 			lo.resolver = protobuf_c_grpc_lb_resolver_dns_new(&ro);
 		}
 		lo.client = co;
-		lo.policy = strcmp(o->lb, "round_robin") == 0 ? protobuf_c_grpc_lb_policy_round_robin_new()
-							       : protobuf_c_grpc_lb_policy_pick_first_new();
+		lo.policy = policy;
 		return protobuf_c_grpc_lb_client_new(&lo);
 	}
 #endif
@@ -1001,12 +1102,28 @@ call_async(Call *c)
 	if (!c->plain) {
 		co.retry_max_tokens = o->throttle_tokens;
 		co.retry_token_ratio = o->throttle_ratio;
-		if (o->verbose && policy_wanted(o)) {
+#ifdef HAVE_SERVICE_CONFIG
+		if (service_config != NULL && o->throttle_tokens == 0)
+			protobuf_c_grpc_service_config_client_options(service_config, &co);
+#endif
+		if (o->verbose && (policy_wanted(o) || o->service_config != NULL)) {
 			co.observers = attempt_observers;
 			co.n_observers = 1;
 		}
 	}
 	a.client = async_client_new(c, &co);
+#ifdef HAVE_SERVICE_CONFIG
+	if (!c->plain && service_config != NULL) {
+		ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+		ProtobufCGrpcRetryPolicy **policies;
+		uint64_t *timeouts;
+
+		config_service_options(c->service, &so, &policies, &timeouts);
+		svc = protobuf_c_grpc_client_add_service(a.client, c->service, &so);
+		free(policies);
+		free(timeouts);
+	} else
+#endif
 	svc = protobuf_c_grpc_client_add_service(a.client, c->service, NULL);
 	if (o->max_time > 0)
 		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
@@ -1128,13 +1245,25 @@ call_sync(Call *c)
 	so.keepalive_time_ms = ms(o->keepalive_time);
 	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
 	so.status_registry = c->status_registry;
-	if (!c->plain && o->verbose && policy_wanted(o)) {
+	if (!c->plain && o->verbose && (policy_wanted(o) || o->service_config != NULL)) {
 		so.observers = attempt_observers;
 		so.n_observers = 1;
 	}
 	if (!o->plaintext)
 		so.secure_transport = make_tls(o);
 	client = protobuf_c_grpc_sync_client_new(&so);
+#ifdef HAVE_SERVICE_CONFIG
+	if (!c->plain && service_config != NULL) {
+		ProtobufCGrpcClientAddServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+		ProtobufCGrpcRetryPolicy **policies;
+		uint64_t *timeouts;
+
+		config_service_options(c->service, &cso, &policies, &timeouts);
+		svc = protobuf_c_grpc_sync_client_add_service(client, c->service, &cso);
+		free(policies);
+		free(timeouts);
+	} else
+#endif
 	svc = protobuf_c_grpc_sync_client_add_service(client, c->service, NULL);
 	if (protobuf_c_grpc_sync_caller_init(&caller, svc) != 0)
 		die(1, "cannot make a caller");
@@ -2158,6 +2287,10 @@ main(int argc, char **argv)
 	first = parse_flags(argc, argv, &o);
 	text_output = o.text_format;
 	init_attempt_observer();
+#ifdef HAVE_SERVICE_CONFIG
+	if (o.service_config != NULL)
+		load_service_config(&o);
+#endif
 	if (o.use_sync && (o.throttle_tokens > 0 || o.lb != NULL))
 		die(2, "-retry-throttle and -lb need -api async (the synchronous client has neither)");
 #ifdef HAVE_ZLIB

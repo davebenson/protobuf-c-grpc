@@ -84,6 +84,12 @@ check "unknown flag" 2 "unknown flag" "$clone" -nonsense list
 check "bad -api" 2 "sync or async" "$clone" -api both list
 check "-expand-headers is a gap" 2 "not supported" "$clone" -expand-headers list
 
+# the service config library is built with protobuf-c 1.5.3 or newer only
+case $("$clone" -service-config '{}' list 2>&1) in
+*"needs a build"*) have_config= ;;
+*) have_config=1 ;;
+esac
+
 # ---- cleartext, on each API ----
 start_server $base
 p=localhost:$base
@@ -113,6 +119,20 @@ for api in async sync; do
 	$c -v -retry-attempts 3 -retry-codes UNAVAILABLE -d '{"name":"details"}' $p example.Greeter/SayHello >"$dir/out" 2>&1
 	grep -qF "Attempt 1 ended: INVALID_ARGUMENT" "$dir/out" && ! grep -qF "Attempt 2" "$dir/out" || fail "$api: a status that is not listed was tried again"
 	check "$api: retry codes by number" 67 "Attempt 2 ended: INVALID_ARGUMENT" $c -v -retry-attempts 2 -retry-codes 3 -retry-initial-backoff 0.02 -d '{"name":"details"}' $p example.Greeter/SayHello
+	if [ -n "$have_config" ]; then
+		cfg='{"methodConfig":[{"name":[{"service":"example.Greeter"}],"timeout":"5s","waitForReady":true,"retryPolicy":{"maxAttempts":3,"initialBackoff":"0.02s","maxBackoff":"0.1s","backoffMultiplier":2,"retryableStatusCodes":["INVALID_ARGUMENT"]}}]}'
+		printf '%s\n' "$cfg" >"$dir/sc.json"
+		check "$api: service config retries" 67 "Attempt 3 ended: INVALID_ARGUMENT" $c -v -service-config "$cfg" -d '{"name":"details"}' $p example.Greeter/SayHello
+		check "$api: service config from a file" 67 "Attempt 3 ended: INVALID_ARGUMENT" $c -v -service-config "$dir/sc.json" -d '{"name":"details"}' $p example.Greeter/SayHello
+		check "$api: service config, what is not acted on" 67 "methodConfig.waitForReady is not acted on" $c -v -service-config "$cfg" -d '{"name":"details"}' $p example.Greeter/SayHello
+		$c -v -service-config "$cfg" -retry-attempts 1 -d '{"name":"details"}' $p example.Greeter/SayHello >"$dir/out" 2>&1
+		grep -qF "Attempt 1 ended" "$dir/out" && ! grep -qF "Attempt 2" "$dir/out" || fail "$api: -retry-attempts 1 did not turn the config's retries off"
+		check "$api: service config, a call that works" 0 "Hello, cfg!" $c -service-config "$dir/sc.json" -d '{"name":"cfg"}' $p example.Greeter/SayHello
+		check "$api: service config, a typo" 2 'unknown field "timout"' $c -service-config '{"methodConfig":[{"name":[{}],"timout":"1s"}]}' $p list
+		check "$api: service config, no file" 2 "cannot read" $c -service-config "$dir/nope.json" $p list
+		check "$api: service config, a bad policy" 2 "maxAttempts must be at least 2" $c -service-config '{"methodConfig":[{"name":[{}],"retryPolicy":{"maxAttempts":1}}]}' $p list
+		check "$api: service config does not change reflection" 0 "grpc.reflection.v1.ServerReflection" $c -service-config "$cfg" $p list
+	fi
 	check "$api: hedging, all at once" 0 "Hello, hedge!" $c -hedge-attempts 3 -d '{"name":"hedge"}' $p example.Greeter/SayHello
 	check "$api: hedging with a delay" 0 "Hello, hedge!" $c -hedge-attempts 2 -hedge-delay 0.2 -d '{"name":"hedge"}' $p example.Greeter/SayHello
 	check "$api: transparent retry" 0 "Hello, tr!" $c -retry-transparent -d '{"name":"tr"}' $p example.Greeter/SayHello
@@ -170,6 +190,9 @@ $clone -plaintext -user-agent myapp/1 -d '{"name":"ua"}' $p example.Greeter/SayH
 check "throttling" 0 "Hello, thr!" $clone -plaintext -retry-throttle 10,0.5 -d '{"name":"thr"}' $p example.Greeter/SayHello
 check "balancing: pick_first, a name" 0 "Hello, pf!" $clone -plaintext -lb pick_first -d '{"name":"pf"}' 127.0.0.1:$base example.Greeter/SayHello
 check "balancing: round_robin, a list" 0 "Hello, rr!" $clone -plaintext -lb round_robin -d '{"name":"rr"}' 127.0.0.1:$base,127.0.0.1:$base example.Greeter/SayHello
+if [ -n "$have_config" ]; then
+	check "service config: the balancing policy" 0 "Hello, lbc!" $clone -plaintext -service-config '{"loadBalancingConfig":[{"round_robin":{}}],"retryThrottling":{"maxTokens":10,"tokenRatio":0.5}}' -d '{"name":"lbc"}' 127.0.0.1:$base,127.0.0.1:$base example.Greeter/SayHello
+fi
 check "balancing: sync has none" 2 "need -api async" $clone -plaintext -api sync -lb round_robin -d '{}' $p example.Greeter/SayHello
 check "throttling: sync has none" 2 "need -api async" $clone -plaintext -api sync -retry-throttle 10,0.5 -d '{}' $p example.Greeter/SayHello
 check "balancing: a bad policy" 2 "pick_first or round_robin" $clone -plaintext -lb nope -d '{}' $p example.Greeter/SayHello
