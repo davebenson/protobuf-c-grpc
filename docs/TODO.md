@@ -69,15 +69,20 @@ What [grpcurl](https://github.com/fullstorydev/grpcurl) has and
   to send", "Estimated response size", "Sent N requests and received M
   responses".
 - [ ] `-alts` and its flags (Google's ALTS handshake), if a use turns up.
-- [ ] Stream the requests from standard input as they are typed, while
-  responses arrive (now they are all read before the first is sent); the text
-  format for a stream of requests.
+- [x] Stream the requests from standard input as they are typed, while
+  responses arrive (`-d @` for a stream of requests reads standard input on a thread, on both APIs).
+  Left: the text format for a stream of requests.
+- [x] Retries, hedging, throttling, timeouts, a balancer, a service config and wait for ready as flags
+  (`-retry-attempts`, `-hedge-attempts`, `-retry-throttle`, `-timeout`, `-lb`, `-service-config`,
+  `-wait-for-ready`), several requests and several methods in one run, `-repeat` and `-parallel`
+  (the README has them all).
 - [ ] `list` and `describe` through `grpc.reflection.v1alpha` for servers that
   have only that (the fetch for a call has it already).
 - [ ] Sample values in `-msg-template`, not the defaults; the template of a
   message that reflection described.
 - [ ] A smoke test of `Any` through the registry.
-- [ ] Name resolution in the address (`dns:///`, several addresses).
+- [ ] Name resolution in the address: several addresses are done (`-lb` with `host:port,host:port`, and a
+  name that has several, by DNS); the `dns:///` target syntax is not.
 - [ ] Try what the others do with the same server: grpcurl itself, `grpc_cli`,
   [Evans](https://github.com/ktr0731/evans), [grpc-client-cli](https://github.com/vadimi/grpc-client-cli),
   [gWhisper](https://github.com/IBM/gWhisper), and [buf curl](https://buf.build);
@@ -154,6 +159,8 @@ how people will first meet it.
   and `call_ended`; a faster formatter (time and `snprintf` dominate: about 1.7 us
   a line); logging from a handler with the call's context.
 
+- [x] Retries are visible: the `call_retry` event, the counts on `call_finished`, and gRFC A96's
+  `grpc.client.call.retries`, `.transparent_retries`, `.hedges` and `.retry_delay` (A96 is still experimental).
 - [ ] **Health**: a ready-made `grpc.health.v1.Health` (with `Watch`), and the
   client side, for [grpc_health_probe](https://github.com/grpc-ecosystem/grpc-health-probe)
   and Kubernetes.
@@ -203,6 +210,30 @@ how people will first meet it.
   field path, the sentence and the rule id), by the protovalidate adapter (`bad_request` in its options;
   protobuf-c 1.5.3).
 
+## Before benchmarking again (found while updating the guides, December 2026)
+
+What is still missing from the gRPC guides that a deployment would meet, and that is worth settling before the
+code is refined and measured again. In order of how much it could change the numbers or the design:
+
+- [ ] **Calls over a server's stream limit.** A server allows 100 concurrent streams per connection (fixed in
+  `settings.max_concurrent_streams_remote`, not an option); the guide says that calls beyond that fail with
+  `UNAVAILABLE`, where gRPC's own libraries queue them. **Measured** (December 2026, one client, 150 calls at once
+  to a handler that holds them): the server held 100, and the other 50 ended `UNAVAILABLE` at once (the 100 were
+  then answered normally). So a benchmark or a program with more than 100 calls in flight on a connection loses
+  the rest. Make the limit an option, and queue the calls over it (a client that knows the server's setting can
+  hold them; a refused stream is already `unprocessed`, so a transparent retry could take them).
+- [ ] **Backpressure on a server's requests** (a producer that ignores `pause()`, and a server's streams of
+  requests, are not held back), and a limit on queued data.
+- [ ] **Graceful shutdown**: GOAWAY, then wait for the calls in flight, then close;
+  `NOT_SERVING` for health while it happens.
+- [ ] **Health** (`grpc.health.v1`, `Check` and `Watch`) and **channelz**: both are asked for by
+  Kubernetes and `grpcdebug`.
+- [ ] **Interceptors**: a chain, instead of wrapping services by hand; the per-call context that links a
+  handler's outgoing calls to its own deadline and cancellation is part of it.
+- [ ] Retries: server pushback and retrying a stream of requests. Load balancing: outlier detection.
+- [ ] Message size limits by method from a service config (`maxRequestMessageBytes`).
+- [ ] The per-attempt statistics do not count a call that waited for a connection until its first attempt.
+
 ## Name resolution and balancing
 
 From the resolvers and balancers of awesome-grpc
@@ -228,12 +259,19 @@ resolution, load balancing and service config.
   waiting (the DNS resolver's first lookup is waited for, so only a resolver
   of another kind meets it); per-address Prometheus labels, if anyone wants
   them (left out for their cardinality).
-- [ ] Service config (retry, timeout and wait-for-ready per method), and then
-  retries and hedging by it.
-- [ ] Load balancing: notice servers that are struggling (errors, slowness) and give them fewer calls.
-  Wanted before retries.
-- [ ] Retries and hedging: the design is in [RETRY.md](RETRY.md).
-- [ ] Service config (JSON) for clients: the design is in [SERVICE_CONFIG.md](SERVICE_CONFIG.md).
+- [x] Retries and hedging ([RETRY.md](RETRY.md)): policies by service, method or caller, throttling,
+  transparent retry, events and the metrics of gRFC A96, in the async and the sync client. Left: server pushback
+  (`grpc-retry-pushback-ms`), and retrying a stream of requests.
+- [x] Wait for ready, per call, method or service (`wait_for_ready`): a call that finds no connection waits for
+  one, until its deadline. Left: its calls are not in the per-attempt statistics until their first attempt.
+- [x] Connection counts and a hook (`ready_connections_changed`, `n_connections`, `keep_connected`).
+- [x] Service config (JSON) for clients ([SERVICE_CONFIG.md](SERVICE_CONFIG.md), `libprotobuf-c-grpc-service-config`,
+  with protobuf-c 1.5.3): the balancer's policy, and by method the timeout, wait for ready, retry or hedging policy,
+  and throttling. Left: `maxRequestMessageBytes` and `maxResponseMessageBytes` (accepted, not acted on), outlier
+  detection, getting the config from DNS (a `TXT` record) and applying a new one to a running client.
+- [ ] Load balancing: notice servers that are struggling (errors, slowness) and give them fewer calls
+  (outlier detection, gRFC A50), and client-side health checking. It would make retries and hedging
+  spread better.
 - [ ] xDS, if there is a deployment that needs it.
 
 ## Other transports

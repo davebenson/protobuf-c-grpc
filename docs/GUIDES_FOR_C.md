@@ -20,16 +20,16 @@ was found by reading it and has not been tested.
 | [Custom Load Balancing Policies](#custom-load-balancing-policies) | Supported (optional library): `pick_first`, `round_robin`, your own |
 | [Custom Name Resolution](#custom-name-resolution) | Supported (optional library): static list, DNS, your own |
 | [Deadlines](#deadlines) | Mostly supported |
-| [Debugging](#debugging) | Minimal |
+| [Debugging](#debugging) | Events and a log for connections and calls; statistics; no channelz |
 | [Error Handling](#error-handling) | Supported |
 | [Flow Control](#flow-control) | Advisory when sending; client only when receiving |
 | [Graceful Shutdown](#graceful-shutdown) | Missing |
 | [Health Checking](#health-checking) | By implementing the service yourself |
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
-| [Load Balancing](#load-balancing) | Supported (optional library): DNS and `round_robin` |
+| [Load Balancing](#load-balancing) | Supported (optional library): DNS and `round_robin`; connection counts and a ready hook |
 | [Metadata](#metadata) | Supported (headers and trailers, both ends) |
-| [OpenTelemetry Metrics](#opentelemetry-metrics) | Supported (optional libraries): gRPC's names, pushed over OTLP |
+| [OpenTelemetry Metrics](#opentelemetry-metrics) | Supported (optional libraries): gRPC's names (A66, and A96 for retries), pushed over OTLP |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
 | [Request Hedging](#request-hedging) | Supported: `allow_hedging` in a retry policy |
@@ -339,17 +339,23 @@ tells the handler as for a cancellation ([Cancellation](#cancellation)).
 
 [Guide](https://grpc.io/docs/guides/debugging/)
 
-* `on_call_done` (client and server options) reports every call's method,
-  status and message. Logging it is the first step.
-* [Statistics](METRICS.md) count calls and connections.
-* With `reflection`, `grpcurl` can call your server.
+* **Events and a log.** Observers (`protobuf-c-grpc-events.h`, [EVENTS.md](EVENTS.md)) are told of connections (opened, closed,
+  failed and why, GOAWAY, keepalive), of a client's connections to each address, of calls and their attempts (including each
+  retry, hedge and wait for a connection: `call_retry`), of messages, headers and validation failures;
+  `protobuf-c-grpc-log.h` writes them as lines of text or JSON, by level, to a file or a function of yours.
+  Ask for the kinds you want: nothing is built for the others.
+* `on_call_done` (client and server options) reports every call's method, status and message.
+* [Statistics](METRICS.md) count calls and connections, and Prometheus and OTLP export them.
+* A client says how many connections it has and how many are ready, and tells you when that changes
+  (`ready_connections_changed`; see "Knowing when the connections are ready" in [USING.md](USING.md)).
+* With `reflection`, `grpcurl` (or `examples/grpcurl-clone`, which shows retries and attempts under `-v`) can call your server.
 * Wireshark decodes cleartext (h2c) traffic.
 
 **To improve**
 
-* A log hook for what is now silent: failed connections and their reason, TLS
-  errors, protocol errors, a peer's GOAWAY. This is the most useful item here.
-* The channelz service, which `grpcdebug` reads.
+* The channelz service, which `grpcdebug` reads, and a health service.
+* Some of what the log would want: a TLS handshake event (version, cipher, ALPN), the peer's address, a request
+  ID in the events; more under Observability in [TODO.md](TODO.md).
 
 ## Error Handling
 
@@ -675,7 +681,15 @@ told from another, what it does not do) is in [LOAD_BALANCING.md](LOAD_BALANCING
 **To improve**
 
 * Client-side health checking, so that a connected server that is not serving is left
-  out; a Kubernetes resolver; weights; [service config](#service-config) per method.
+  out; outlier detection (leaving out servers that fail or are slow: [SERVICE_CONFIG.md](SERVICE_CONFIG.md));
+  a Kubernetes resolver; weights.
+
+**Connections.** A client says how many connections it has and how many are ready
+(`protobuf_c_grpc_client_n_connections()`, `..._n_ready_connections()`), and can tell you when that
+changes (`ready_connections_changed`), so that a program can start when "all" or "one" is ready. They are made when a call
+needs one, unless `keep_connected` is set, which connects at once and stays connected. A call can wait for a
+connection instead of failing: [Wait-for-Ready](#wait-for-ready). Per-method settings (timeouts, retries, wait for ready)
+and the policy can come from a [service config](#service-config).
 
 ## Metadata
 
@@ -885,6 +899,8 @@ OpenTelemetry SDK's own meter instead, write an observer.
 
 **To improve**
 
+* The retries of a call are in the four histograms of gRFC A96 (`grpc.client.call.retries`, `.transparent_retries`,
+  `.hedges`, `.retry_delay`), which appear once a call has retried ([METRICS.md](METRICS.md)).
 * Tracing: there are no spans. A `traceparent` header can be carried as [metadata](#metadata), and
   an observer sees it, but nothing makes or exports spans.
 
@@ -894,7 +910,7 @@ OpenTelemetry SDK's own meter instead, write an observer.
 
 * **Reuse the client and its service handles.** A client keeps one connection.
 * **Concurrency:** a server accepts 100 concurrent calls per connection. Calls
-  beyond that **fail** with `UNAVAILABLE`; gRPC's own libraries queue them.
+  beyond that **fail** with `UNAVAILABLE` (measured: of 150 at once on one connection, 100 were served and 50 failed); gRPC's own libraries queue them.
   Bound what you have in flight, or use several clients.
 * **Streams** save the per-call cost, but see
   [Flow Control](#flow-control).
@@ -1114,11 +1130,9 @@ Ordered by risk to a user, then by what unblocks the most.
 | 1 | A per-call context: done for metadata, deadline and cancellation; still to do: linking outgoing calls to it | interceptors, tracing, deadline propagation |
 | 2 | Backpressure on a server's requests, and a limit on queued data | long uploads |
 | 3 | Graceful shutdown | safe deployments |
-| 4 | A log hook | debugging all of the above |
-| 5 | Queue calls over the stream limit; `uv` `TCP_NODELAY` | performance (both small) |
-| 6 | Health service | |
-| 7 | Compression per call, and a retry after UNIMPLEMENTED | (the rest of compression is done) |
-| 8 | Service config, hedging, backend metrics, health checks for the balancer (resolvers and load balancing are done: [LOAD_BALANCING.md](LOAD_BALANCING.md)) | large deployments |
+| 4 | Channelz, and a health service | debugging, Kubernetes |
+| 5 | Queue calls over the stream limit, and make the limit an option; `uv` `TCP_NODELAY` | performance, many calls at once |
+| 6 | Outlier detection, backend metrics, health checks for the balancer (resolvers, load balancing, retries, hedging, wait for ready and service config are done: [LOAD_BALANCING.md](LOAD_BALANCING.md), [RETRY.md](RETRY.md)) | large deployments |
 
 ### Since the review of November 2026
 
@@ -1127,5 +1141,6 @@ protocol corrections, the client with reconnection and backoff, call
 credentials and authentication, TLS peer identity, reflection, statistics,
 per-call status and cancellation, handler-chosen status, keepalive, telling
 handlers of cancellation and of their deadline, metadata, and client-side name
-resolution and load balancing. Still open: backpressure, graceful shutdown,
-compression, error details, health checking and interceptors.
+resolution and load balancing, compression, error details, a log, retries and hedging, wait for ready, a service config,
+and connection counts with a hook. Still open: backpressure, graceful shutdown, health checking, channelz and
+interceptors; see [TODO.md](TODO.md).
