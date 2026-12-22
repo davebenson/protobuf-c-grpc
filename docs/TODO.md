@@ -213,25 +213,42 @@ how people will first meet it.
 ## Before benchmarking again (found while updating the guides, December 2026)
 
 What is still missing from the gRPC guides that a deployment would meet, and that is worth settling before the
-code is refined and measured again. In order of how much it could change the numbers or the design:
+code is refined and measured again. In the order of work agreed (December 2026):
 
-- [ ] **Calls over a server's stream limit.** A server allows 100 concurrent streams per connection (fixed in
-  `settings.max_concurrent_streams_remote`, not an option); the guide says that calls beyond that fail with
-  `UNAVAILABLE`, where gRPC's own libraries queue them. **Measured** (December 2026, one client, 150 calls at once
-  to a handler that holds them): the server held 100, and the other 50 ended `UNAVAILABLE` at once (the 100 were
-  then answered normally). So a benchmark or a program with more than 100 calls in flight on a connection loses
-  the rest. Make the limit an option, and queue the calls over it (a client that knows the server's setting can
-  hold them; a refused stream is already `unprocessed`, so a transparent retry could take them).
-- [ ] **Backpressure on a server's requests** (a producer that ignores `pause()`, and a server's streams of
-  requests, are not held back), and a limit on queued data.
-- [ ] **Graceful shutdown**: GOAWAY, then wait for the calls in flight, then close;
-  `NOT_SERVING` for health while it happens.
-- [ ] **Health** (`grpc.health.v1`, `Check` and `Watch`) and **channelz**: both are asked for by
-  Kubernetes and `grpcdebug`.
-- [ ] **Interceptors**: a chain, instead of wrapping services by hand; the per-call context that links a
-  handler's outgoing calls to its own deadline and cancellation is part of it.
-- [ ] Retries: server pushback and retrying a stream of requests. Load balancing: outlier detection.
-- [ ] Message size limits by method from a service config (`maxRequestMessageBytes`).
+1. [ ] **Calls over a server's stream limit.** A server allows 100 concurrent streams per connection (fixed in
+   `settings.max_concurrent_streams_remote`, not an option), which is too low. **Measured** (December 2026, one client,
+   150 calls at once to a handler that holds them): the server held 100, and the other 50 ended `UNAVAILABLE` at once
+   (the 100 were then answered normally); gRPC's own libraries queue them.
+   - [ ] A much higher default, and the limit an option of the server (`max_concurrent_streams`).
+   - [ ] A client **queues** the calls that would be over the server's limit (as the server's SETTINGS say it) and starts
+     them as streams end; their deadlines and cancellation go on while they wait; a refused stream
+     is already `unprocessed`, so a transparent retry covers a limit that the client did not know.
+2. [ ] **A limit on buffered data, and the call is cancelled if it is passed** (`RESOURCE_EXHAUSTED`), where now a
+   producer that ignores `pause()` grows the queue without limit, and a server's streams of requests are not held
+   back at all.
+   - [ ] What a call has queued to send (a handler's responses, a client's requests, a unary response).
+   - [ ] What a call has received and not yet given to the program (a server's requests; a client's responses
+     to a consumer that paused).
+   - [ ] A limit for a connection as a whole, besides the one for each call.
+   - [ ] Backpressure on a server's requests: the handler can `pause()` them.
+3. [ ] **Graceful shutdown**, by the protocol: stop accepting, send GOAWAY (twice, as RFC 9113 has it: first with
+   the highest stream ID, so that streams in flight are not refused, then with the last one that was accepted),
+   let the calls in flight finish, and close what is left after a grace period. A callback says when it is done.
+4. [ ] **Health**, `grpc.health.v1` (`Check` and `Watch`), a ready-made service with a status for each service
+   name, `NOT_SERVING` set by graceful shutdown; and the client side that the balancer wants.
+5. [ ] **Channelz**, `grpc.channelz.v1`, over the statistics that the server and the client keep, for
+   `grpcdebug`. (4 and 5 are separate: health first.)
+6. [ ] **Interceptors**: low priority. A chain would do; so would helper service-wrappers (logging, a deadline,
+   metadata, recovery) in the style of `protobuf-c-grpc-validator.h`. The per-call context that links a
+   handler's outgoing calls to its own deadline and cancellation goes with it.
+
+Separate points, each its own piece of work:
+
+- [ ] Retries: server pushback (`grpc-retry-pushback-ms`).
+- [ ] Retries: a stream of requests (the client would have to keep what it has sent).
+- [ ] Load balancing: outlier detection (gRFC A50), and the same from a service config.
+- [ ] Service config: message size limits by method (`maxRequestMessageBytes`, `maxResponseMessageBytes`).
+- [ ] Service config: getting it from DNS (a `TXT` record), and applying a new one to a running client.
 - [ ] The per-attempt statistics do not count a call that waited for a connection until its first attempt.
 
 ## Name resolution and balancing
