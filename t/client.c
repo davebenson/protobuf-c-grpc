@@ -395,8 +395,8 @@ test_service_path(void)
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
 	ProtobufCGrpcAddServiceOptions under = PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT;
-	ProtobufCGrpcClientServiceOptions cu =
-		PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientAddServiceOptions cu =
+		PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 	const ProtobufCSvcDescriptor *d = &example__greeter__svc_descriptor;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;

@@ -217,7 +217,7 @@ run_peer(const int *actions, bool retry, Outcome *o)
 	struct sockaddr_in a;
 	socklen_t alen = sizeof a;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcClientServiceOptions so = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicy *policy = NULL;
 	ProtobufCGrpcClient *client;

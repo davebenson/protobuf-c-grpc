@@ -144,13 +144,13 @@ ProtobufCGrpcSyncClient *protobuf_c_grpc_sync_client_try_new(
 ProtobufCSyncSvc *protobuf_c_grpc_sync_client_add_service(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor,
-	const ProtobufCGrpcClientServiceOptions *options);
+	const ProtobufCGrpcClientAddServiceOptions *options);
 /** protobuf_c_grpc_sync_client_add_service(), but a failure is returned: NULL,
  *  with the reason in `error` (may be NULL). */
 ProtobufCSyncSvc *protobuf_c_grpc_sync_client_try_add_service(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor,
-	const ProtobufCGrpcClientServiceOptions *options, ProtobufCError *error);
+	const ProtobufCGrpcClientAddServiceOptions *options, ProtobufCError *error);
 
 /** The handle that protobuf_c_grpc_sync_client_add_service() made for the
  *  service of this name, or NULL if the client has none. */

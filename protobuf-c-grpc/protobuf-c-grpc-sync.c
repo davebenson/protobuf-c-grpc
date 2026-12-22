@@ -375,7 +375,7 @@ ProtobufCSyncSvc *
 protobuf_c_grpc_sync_client_try_add_service(
 	ProtobufCGrpcSyncClient *s,
 	const ProtobufCSvcDescriptor *descriptor,
-	const ProtobufCGrpcClientServiceOptions *options,
+	const ProtobufCGrpcClientAddServiceOptions *options,
 	ProtobufCError *error)
 {
 	ProtobufCGrpc__Waiter *w = &shared;
@@ -414,7 +414,7 @@ ProtobufCSyncSvc *
 protobuf_c_grpc_sync_client_add_service(
 	ProtobufCGrpcSyncClient *client,
 	const ProtobufCSvcDescriptor *descriptor,
-	const ProtobufCGrpcClientServiceOptions *options)
+	const ProtobufCGrpcClientAddServiceOptions *options)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCSyncSvc *service =

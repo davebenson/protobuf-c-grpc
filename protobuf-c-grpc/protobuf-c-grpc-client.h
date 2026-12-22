@@ -210,8 +210,8 @@ ProtobufCGrpcClient *protobuf_c_grpc_client_try_new(
  * Options for protobuf_c_grpc_client_add_service(); see the note about options
  * structs in protobuf-c-grpc.h.
  */
-typedef struct ProtobufCGrpcClientServiceOptions {
-	/** sizeof(ProtobufCGrpcClientServiceOptions). */
+typedef struct ProtobufCGrpcClientAddServiceOptions {
+	/** sizeof(ProtobufCGrpcClientAddServiceOptions). */
 	size_t struct_size;
 	/**
 	 * The path that the service's methods are under on the server: a method is
@@ -233,10 +233,10 @@ typedef struct ProtobufCGrpcClientServiceOptions {
 	 */
 	size_t n_method_retries;
 	ProtobufCGrpcRetryPolicy *const *method_retries;
-} ProtobufCGrpcClientServiceOptions;
+} ProtobufCGrpcClientAddServiceOptions;
 
-#define PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT \
-	{ sizeof(ProtobufCGrpcClientServiceOptions) }
+#define PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcClientAddServiceOptions) }
 
 /**
  * Add a service to the client: the ProtobufCAsyncSvc for `descriptor` that
@@ -272,13 +272,13 @@ typedef struct ProtobufCGrpcClientServiceOptions {
 ProtobufCAsyncSvc *protobuf_c_grpc_client_add_service(
 	ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *descriptor,
-	const ProtobufCGrpcClientServiceOptions *options);
+	const ProtobufCGrpcClientAddServiceOptions *options);
 /** protobuf_c_grpc_client_add_service(), but a failure is returned: NULL,
  *  with the reason in `error` (may be NULL). */
 ProtobufCAsyncSvc *protobuf_c_grpc_client_try_add_service(
 	ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *descriptor,
-	const ProtobufCGrpcClientServiceOptions *options, ProtobufCError *error);
+	const ProtobufCGrpcClientAddServiceOptions *options, ProtobufCError *error);
 
 /** The retry policy of a method of a service that
  *  protobuf_c_grpc_client_add_service() made, or NULL if it has none. It is

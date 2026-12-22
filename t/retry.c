@@ -253,7 +253,7 @@ run_case(const Case *c, Result *r)
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcClientServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientAddServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicy *policy;
 	ProtobufCGrpcServer *server;
@@ -539,7 +539,7 @@ test_throttling(void)
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcClientServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientAddServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicy *policy;
 	ProtobufCGrpcServer *server;
@@ -720,7 +720,7 @@ test_caller_off(void)
 	ProtobufCAsyncSvc *services[] = { &greeter.base };
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcClientServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientAddServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 	ProtobufCGrpcRetryPolicy *retrying = make_policy(5), *once = make_policy(1);
 	ProtobufCGrpcServer *server;
 	ProtobufCGrpcClientCaller caller;

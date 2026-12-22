@@ -518,7 +518,7 @@ protobuf_c_grpc__client_acquire_conn(ProtobufCGrpcClient *c)
 ProtobufCAsyncSvc *
 protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 				    const ProtobufCSvcDescriptor *descriptor,
-				const ProtobufCGrpcClientServiceOptions *options,
+				const ProtobufCGrpcClientAddServiceOptions *options,
 				ProtobufCError *error)
 {
 	ProtobufCAsyncSvc *svc;
@@ -540,10 +540,10 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 		return NULL;
 	}
 	if (options != NULL && options->struct_size <
-	    offsetof(ProtobufCGrpcClientServiceOptions, path) + sizeof options->path)
+	    offsetof(ProtobufCGrpcClientAddServiceOptions, path) + sizeof options->path)
 		options = NULL;
 	if (options != NULL && options->struct_size >=
-	    offsetof(ProtobufCGrpcClientServiceOptions, method_retries) +
+	    offsetof(ProtobufCGrpcClientAddServiceOptions, method_retries) +
 	    sizeof options->method_retries) {
 		retry = options->retry;
 		n_method_retries = options->n_method_retries;
@@ -640,7 +640,7 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 ProtobufCAsyncSvc *
 protobuf_c_grpc_client_add_service(ProtobufCGrpcClient *client,
 				    const ProtobufCSvcDescriptor *descriptor,
-				    const ProtobufCGrpcClientServiceOptions *options)
+				    const ProtobufCGrpcClientAddServiceOptions *options)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCAsyncSvc *service =

@@ -73,7 +73,7 @@ protobuf_c_grpc_service_config_new_lb_policy(const ProtobufCGrpcServiceConfig *c
 void protobuf_c_grpc_service_config_service_options(
 	const ProtobufCGrpcServiceConfig *config,
 	const ProtobufCSvcDescriptor *service,
-	ProtobufCGrpcClientServiceOptions *options);
+	ProtobufCGrpcClientAddServiceOptions *options);
 ```
 
 ```c
@@ -83,7 +83,7 @@ ProtobufCGrpcServiceConfig *config =
 lb.policy = protobuf_c_grpc_service_config_new_lb_policy(config);
 ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lb);
 
-ProtobufCGrpcClientServiceOptions so = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 protobuf_c_grpc_service_config_service_options(config, &demo__echo__svc_descriptor, &so);
 svc = protobuf_c_grpc_client_add_service(client, &demo__echo__svc_descriptor, &so);
 ```

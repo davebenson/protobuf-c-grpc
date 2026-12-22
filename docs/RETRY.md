@@ -140,7 +140,7 @@ all the methods, or one for each method. The options exist, with `path`; these
 members are added to them.
 
 ```c
-typedef struct ProtobufCGrpcClientServiceOptions {
+typedef struct ProtobufCGrpcClientAddServiceOptions {
 	size_t struct_size;
 	const char *path;	/* as now */
 	/* a policy for every method ... */
@@ -149,7 +149,7 @@ typedef struct ProtobufCGrpcClientServiceOptions {
 	 * NULL entries are not retried.  Set one of the two. */
 	size_t n_method_retries;
 	ProtobufCGrpcRetryPolicy *const *method_retries;
-} ProtobufCGrpcClientServiceOptions;
+} ProtobufCGrpcClientAddServiceOptions;
 
 svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor,
                                          &options);	/* or NULL */

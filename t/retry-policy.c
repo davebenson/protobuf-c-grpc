@@ -176,7 +176,7 @@ test_service_options(void)
 	ProtobufCGrpcRetryPolicy *a = protobuf_c_grpc_retry_policy_new(&o);
 	ProtobufCGrpcRetryPolicy *b;
 	const ProtobufCSvcDescriptor *d = &example__greeter__svc_descriptor;
-	ProtobufCGrpcClientServiceOptions so = PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcRetryPolicy *by_method[3];
 	ProtobufCGrpcClient *c = new_client();
