@@ -1,6 +1,6 @@
 // A trimmed copy of grpc/service_config/service_config.proto, from
 // https://github.com/grpc/grpc-proto, for reading gRPC service configs.  See
-// docs/SERVICE_CONFIG.md.  Not built yet.
+// docs/SERVICE_CONFIG.md.  Built into libprotobuf-c-grpc-service-config.
 //
 // Copyright 2016 The gRPC Authors
 //

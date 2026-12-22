@@ -548,6 +548,26 @@ if(WITH_LB)
   install(FILES protobuf-c-grpc/protobuf-c-grpc-lb.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-lb)
+  # (protobuf-c 1.5.3: its schema is built with the plugin that refers to ProtobufCFeatures)
+  if(PROTOBUF_C_HAS_FEATURES)
+    # gRPC service config (JSON), read into balancer and retry settings: see docs/SERVICE_CONFIG.md
+    add_library(protobuf-c-grpc-service-config service-config/protobuf-c-grpc-service-config.c
+      service-config/service_config.pb-c.c
+      protobuf-c-grpc/google/protobuf/struct.pb-c.c protobuf-c-grpc/google/protobuf/wrappers.pb-c.c)
+    target_include_directories(protobuf-c-grpc-service-config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+      PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/service-config)
+    target_link_libraries(protobuf-c-grpc-service-config PUBLIC protobuf-c-grpc-lb protobuf-c-grpc)
+    target_compile_options(protobuf-c-grpc-service-config PRIVATE -Wall -Wextra)
+    set_source_files_properties(service-config/service_config.pb-c.c
+      protobuf-c-grpc/google/protobuf/struct.pb-c.c protobuf-c-grpc/google/protobuf/wrappers.pb-c.c
+      PROPERTIES COMPILE_OPTIONS "-w")
+    set_target_properties(protobuf-c-grpc-service-config PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+    install(TARGETS protobuf-c-grpc-service-config ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+      LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES protobuf-c-grpc/protobuf-c-grpc-service-config.h
+      DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+    grpc_pc(protobuf-c-grpc-service-config)
+  endif()
 endif()
 if(ZSTD_FOUND)
   add_library(protobuf-c-grpc-zstd zstd/protobuf-c-grpc-zstd.c)
@@ -1139,6 +1159,16 @@ if(BUILD_TESTS)
     target_link_libraries(test-retry-policy protobuf-c-grpc-poll)
     add_test(NAME retry-policy COMMAND test-retry-policy)
     set_tests_properties(retry-policy PROPERTIES TIMEOUT 60)
+    if(TARGET protobuf-c-grpc-service-config)
+      add_executable(test-service-config t/service-config.c
+        ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+      target_include_directories(test-service-config PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/t
+        ${CMAKE_CURRENT_BINARY_DIR}/examples)
+      target_link_libraries(test-service-config protobuf-c-grpc-service-config protobuf-c-grpc-poll)
+      add_test(NAME service-config COMMAND test-service-config)
+      set_tests_properties(service-config PROPERTIES TIMEOUT 60)
+    endif()
     add_executable(test-unprocessed t/unprocessed.c t/loop-backend-poll.c
       ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
     target_include_directories(test-unprocessed PRIVATE

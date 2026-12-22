@@ -34,7 +34,7 @@ was found by reading it and has not been tested.
 | [Reflection](#reflection) | Supported |
 | [Request Hedging](#request-hedging) | Supported: `allow_hedging` in a retry policy |
 | [Retry](#retry) | Supported: retry policies, throttling, transparent retry; off unless given |
-| [Service Config](#service-config) | Missing |
+| [Service Config](#service-config) | Partly: load balancing, retry and hedging, throttling (optional library) |
 | [Status Codes](#status-codes) | Supported |
 | [Wait-for-Ready](#wait-for-ready) | Missing |
 
@@ -1017,13 +1017,27 @@ from the first attempt to the end. `on_call_done` and the status callback are to
 
 [Guide](https://grpc.io/docs/guides/service-config/)
 
-Not supported. Timeouts are set in code, per handle or caller.
+Supported in part, by an optional library (`libprotobuf-c-grpc-service-config`, with protobuf-c 1.5.3 or newer).
+`protobuf_c_grpc_service_config_new()` reads a service config in JSON; a typo in it is an error, and what gRPC has and we do not act on
+(timeouts, wait-for-ready, message size limits) is accepted and reported to a callback. It gives the balancer's policy, the retry
+and hedging policy of each method, and throttling, to put in the options that C code could give:
+
+    ProtobufCGrpcServiceConfig *config = protobuf_c_grpc_service_config_new(len, json);
+    ProtobufCGrpcLbOptions lb = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
+
+    lb.policy = protobuf_c_grpc_service_config_new_lb_policy(config);	/* NULL: the default */
+    /* ... the rest of lb: the resolver ... */
+    ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lb);
+    ProtobufCAsyncSvc *svc = protobuf_c_grpc_service_config_add_service(config, client, &example__greeter__svc_descriptor, NULL);
+
+    protobuf_c_grpc_service_config_free(config);	/* the client has its own references */
+
+See [SERVICE_CONFIG.md](SERVICE_CONFIG.md).
 
 **To improve**
 
-Only worth doing once retry exists. A first step would be
-per-method timeouts, next to the retry policies, in the options of the client's
-`add_service()`; reading the JSON form (protobuf-c's JSON parser can) could follow.
+Timeouts by method, which need a place in the options of the client's `add_service()`; outlier detection;
+getting the config from DNS.
 
 ## Status Codes
 

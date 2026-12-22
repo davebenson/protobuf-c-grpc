@@ -350,6 +350,21 @@ libprotobuf_c_grpc_lb_la_LIBADD = libprotobuf-c-grpc.la
 libprotobuf_c_grpc_lb_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-lb.h
 pkgconfig_DATA += libprotobuf-c-grpc-lb.pc
+# gRPC service config (JSON), read into balancer and retry settings: see docs/SERVICE_CONFIG.md
+# (protobuf-c 1.5.3: its schema is built with the plugin that refers to ProtobufCFeatures)
+if PBC_FEATURES
+lib_LTLIBRARIES += libprotobuf-c-grpc-service-config.la
+libprotobuf_c_grpc_service_config_la_SOURCES = service-config/protobuf-c-grpc-service-config.c \
+	service-config/service_config.pb-c.c service-config/service_config.pb-c.h \
+	protobuf-c-grpc/google/protobuf/struct.pb-c.c protobuf-c-grpc/google/protobuf/struct.pb-c.h \
+	protobuf-c-grpc/google/protobuf/wrappers.pb-c.c protobuf-c-grpc/google/protobuf/wrappers.pb-c.h
+libprotobuf_c_grpc_service_config_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/service-config
+libprotobuf_c_grpc_service_config_la_LIBADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+libprotobuf_c_grpc_service_config_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-service-config.h
+pkgconfig_DATA += libprotobuf-c-grpc-service-config.pc
+endif
+EXTRA_DIST += libprotobuf-c-grpc-service-config.pc.in service-config/service_config.proto t/service-config.c
 if WITH_ZSTD
 lib_LTLIBRARIES += libprotobuf-c-grpc-zstd.la
 libprotobuf_c_grpc_zstd_la_SOURCES = zstd/protobuf-c-grpc-zstd.c
@@ -852,6 +867,14 @@ t_test_lb_poll_SOURCES = t/lb.c t/loop-backend-poll.c
 nodist_t_test_lb_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_lb_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_lb_poll_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+if PBC_FEATURES
+check_PROGRAMS += t/test-service-config
+TESTS += t/test-service-config
+t_test_service_config_SOURCES = t/service-config.c
+nodist_t_test_service_config_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_service_config_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_service_config_LDADD = libprotobuf-c-grpc-service-config.la libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+endif
 endif
 if BUILD_GLIB_TESTS
 check_PROGRAMS += t/test-threads-glib t/test-threads-server-glib t/test-sync-glib t/test-cancel-glib t/test-keepalive-glib

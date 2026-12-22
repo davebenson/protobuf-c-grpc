@@ -1,8 +1,11 @@
 # Service config: design note
 
-Status: proposed. The trimmed schema is in
-[service-config/service_config.proto](../service-config/service_config.proto);
-nothing is built from it yet.
+Status: stage 1 is built (`libprotobuf-c-grpc-service-config`, with protobuf-c
+1.5.3 or newer): reading and checking the config, the balancer's policy, retry and
+hedging policies by method, and throttling. Not built: timeouts by method (there
+is nowhere to put them yet), outlier detection, and getting the config from DNS.
+The trimmed schema is in
+[service-config/service_config.proto](../service-config/service_config.proto).
 
 A gRPC [service config](https://github.com/grpc/grpc/blob/master/doc/service_config.md)
 is JSON that says how clients should call a service: which load balancing
@@ -52,8 +55,10 @@ program does not write itself.
 
 ## The library
 
-`libprotobuf-c-grpc-service-config` reads the JSON and hands back the things
-that a program would otherwise make itself. The core does not depend on it.
+`libprotobuf-c-grpc-service-config` (`protobuf-c-grpc-service-config.h`) reads
+the JSON and hands back the things that a program would otherwise make itself.
+The core does not depend on it. It is built only with protobuf-c 1.5.3 or newer,
+as the schema's generated code uses `ProtobufCFeatures`.
 
 ```c
 /* parsed and checked; it does not change afterwards */
@@ -65,31 +70,43 @@ protobuf_c_grpc_service_config_try_new(
 	const ProtobufCGrpcServiceConfigOptions *options, ProtobufCError *error);
 void protobuf_c_grpc_service_config_free(ProtobufCGrpcServiceConfig *config);
 
-/* the balancer's policy: the first in loadBalancingConfig that we have */
+/* the balancer's policy: the first in loadBalancingConfig that we have; NULL if it names none */
 ProtobufCGrpcLbPolicy *
 protobuf_c_grpc_service_config_new_lb_policy(const ProtobufCGrpcServiceConfig *config);
 
-/* fill in what add_service() takes, for this service */
-void protobuf_c_grpc_service_config_service_options(
-	const ProtobufCGrpcServiceConfig *config,
+/* the client's throttling options */
+void protobuf_c_grpc_service_config_client_options(
+	const ProtobufCGrpcServiceConfig *config, ProtobufCGrpcClientOptions *options);
+
+/* the retry or hedging policy of a method, as gRPC picks the entry (NULL: none) */
+ProtobufCGrpcRetryPolicy *
+protobuf_c_grpc_service_config_retry_policy(
+	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
+
+/* add_service(), with the config's retry policies for the service's methods */
+ProtobufCAsyncSvc *
+protobuf_c_grpc_service_config_add_service(
+	const ProtobufCGrpcServiceConfig *config, ProtobufCGrpcClient *client,
 	const ProtobufCSvcDescriptor *service,
-	ProtobufCGrpcClientAddServiceOptions *options);
+	const ProtobufCGrpcClientAddServiceOptions *options);	/* may be NULL */
 ```
 
 ```c
 ProtobufCGrpcServiceConfig *config =
 	protobuf_c_grpc_service_config_new(len, json);
 
+ProtobufCGrpcLbOptions lb = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
 lb.policy = protobuf_c_grpc_service_config_new_lb_policy(config);
+...
 ProtobufCGrpcClient *client = protobuf_c_grpc_lb_client_new(&lb);
 
-ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
-protobuf_c_grpc_service_config_service_options(config, &demo__echo__svc_descriptor, &so);
-svc = protobuf_c_grpc_client_add_service(client, &demo__echo__svc_descriptor, &so);
+svc = protobuf_c_grpc_service_config_add_service(config, client, &demo__echo__svc_descriptor, NULL);
+protobuf_c_grpc_service_config_free(config);	/* the client has its own references */
 ```
 
-The program decides what comes from the config: it may set a policy or an
-option of its own instead.
+The program decides what comes from the config: a `retry` or `method_retries`
+that it gives `add_service()` is used instead of the config's, and it may set any
+option of its own.
 
 ## Settings
 
@@ -102,21 +119,23 @@ The same name in two entries is an error.
 | `loadBalancingConfig` | `pick_first` or `round_robin`; none that we have is an error | |
 | `loadBalancingPolicy` (old) | used if there is no list | |
 | `shuffleAddressList` | | `pick_first` to shuffle |
-| `timeout` | a timeout by method | per-method timeouts in the service options |
-| `retryPolicy` | a retry policy | [RETRY.md](RETRY.md) |
-| `hedgingPolicy` | the same, with `allow_hedging`; its non-fatal codes are the codes | [RETRY.md](RETRY.md) |
-| `retryThrottling` | the client's `retry_max_tokens` and `retry_token_ratio` | [RETRY.md](RETRY.md) |
-| `waitForReady` | | wait-for-ready, which we do not have |
-| `maxRequestMessageBytes`, `maxResponseMessageBytes` | | limits by method |
+| `timeout` | | per-method timeouts, which are not built: told to `on_unsupported` |
+| `retryPolicy` | a retry policy (done) | [RETRY.md](RETRY.md) |
+| `hedgingPolicy` | the same, with `allow_hedging`; its non-fatal codes are the codes (done) | [RETRY.md](RETRY.md) |
+| `retryThrottling` | the client's `retry_max_tokens` and `retry_token_ratio` (done) | [RETRY.md](RETRY.md) |
+| `waitForReady` | | wait-for-ready, which we do not have: told to `on_unsupported` |
+| `maxRequestMessageBytes`, `maxResponseMessageBytes` | | limits by method: told to `on_unsupported` |
 | `outlier_detection_experimental` | the balancer's outlier detection | see below |
 | everything declared as a `Struct` | nothing | |
 
 **Timeouts.** As in gRPC, the config's timeout applies where it is sooner than
 what the program set, on the handle or the caller.
 
-**What we know and cannot do** is not an error: a `retryPolicy` before retries
-exist, say. It is not silent either: the options of `try_new()` have a callback
-that is told of each setting that will have no effect.
+**What we know and cannot do** is not an error: a `timeout`, say. It is not
+silent either: the options of `try_new()` have a callback, `on_unsupported`, that
+is told of each setting that will have no effect.
+
+**`maxAttempts`** is not capped, where gRPC treats more than 5 as 5.
 
 **Checks.** `try_new()` refuses what gRPC refuses: a retry policy without codes
 or with `maxAttempts` under 2, backoffs that are not positive, throttling
@@ -134,9 +153,11 @@ to declare its message in the schema instead of the `Struct`.
 
 ## Stages
 
-1. The library: parse and check, the balancer's policy, timeouts by method.
+1. The library: parse and check, the balancer's policy, retry and hedging
+   policies, throttling (built). Timeouts by method are still to do: they need a
+   place in the options of `add_service()`.
 2. Outlier detection in the balancer, then from the config.
-3. Retry and hedging, as their stages land.
+3. (Retry and hedging: done, with stage 1.)
 4. Getting the config from DNS (the `TXT` record of `_grpc_config.`*host*, with
    gRPC's percentage and host name selection), and applying a new one to a
    running client.
@@ -146,8 +167,7 @@ to declare its message in the schema instead of the `Struct`.
 1. gRPC takes status codes in any case (`"unavailable"`) or as numbers. Our
    parser takes numbers, and names only as written. Add a parser flag, or
    accept the difference?
-2. Is `Struct` for the unsupported settings worth it? It costs the generated
-   code of `struct.proto`. The other way is `ignore_unknown` always, and typos
-   pass.
+2. (Settled: `Struct` for the unsupported settings is kept; the library carries
+   the generated code of `struct.proto` and `wrappers.proto`.)
 3. Should the balancer's options take a config directly, as a shorthand for
    the calls above?

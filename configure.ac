@@ -299,5 +299,5 @@ AM_CONDITIONAL([BUILD_EXAMPLES],
                [test "x$enable_examples" != xno -a "$have_uv" = yes -a -n "$PROTOC" -a -n "$PROTOC_GEN_C" -a -n "$PROTOC_GEN_C_SVC"])
 AM_CONDITIONAL([EXAMPLES_OPENSSL], [test "$have_openssl" = yes])
 
-AC_CONFIG_FILES([Makefile libprotobuf-c-grpc-lb.pc libprotobuf-c-grpc-protovalidate.pc libprotobuf-c-grpc.pc libprotobuf-c-grpc-uv.pc libprotobuf-c-grpc-uring.pc libprotobuf-c-grpc-password.pc libprotobuf-c-grpc-oauth.pc libprotobuf-c-grpc-http1.pc libprotobuf-c-grpc-gcp.pc libprotobuf-c-grpc-dispatch.pc libprotobuf-c-grpc-glib.pc libprotobuf-c-grpc-openssl.pc libprotobuf-c-grpc-gnutls.pc libprotobuf-c-grpc-zlib.pc libprotobuf-c-grpc-zstd.pc libprotobuf-c-grpc-snappy.pc libprotobuf-c-grpc-prometheus.pc libprotobuf-c-grpc-otlp.pc])
+AC_CONFIG_FILES([Makefile libprotobuf-c-grpc-lb.pc libprotobuf-c-grpc-protovalidate.pc libprotobuf-c-grpc.pc libprotobuf-c-grpc-uv.pc libprotobuf-c-grpc-uring.pc libprotobuf-c-grpc-password.pc libprotobuf-c-grpc-oauth.pc libprotobuf-c-grpc-http1.pc libprotobuf-c-grpc-gcp.pc libprotobuf-c-grpc-dispatch.pc libprotobuf-c-grpc-glib.pc libprotobuf-c-grpc-openssl.pc libprotobuf-c-grpc-gnutls.pc libprotobuf-c-grpc-zlib.pc libprotobuf-c-grpc-zstd.pc libprotobuf-c-grpc-snappy.pc libprotobuf-c-grpc-prometheus.pc libprotobuf-c-grpc-otlp.pc libprotobuf-c-grpc-service-config.pc])
 AC_OUTPUT

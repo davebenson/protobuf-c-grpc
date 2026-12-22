@@ -1,0 +1,472 @@
+/* Reading a gRPC service config: see protobuf-c-grpc-service-config.h and docs/SERVICE_CONFIG.md. */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-service-config.h"
+#include "protobuf-c-grpc/protobuf-c-json.h"
+#include "service_config.pb-c.h"
+
+typedef ProtobufCGrpc__ServiceConfig__ServiceConfig ServiceConfigMsg;
+typedef ProtobufCGrpc__ServiceConfig__MethodConfig MethodConfigMsg;
+typedef ProtobufCGrpc__ServiceConfig__LoadBalancingConfig LbConfigMsg;
+
+/* what a methodConfig says of one name of it: "" and "" is every method of every service */
+typedef struct {
+	char *service;
+	char *method;		/* "" for every method of the service */
+	ProtobufCGrpcRetryPolicy *policy;	/* may be NULL: it has none, which is not the same as no entry */
+} Entry;
+
+typedef enum { LB_NONE, LB_PICK_FIRST, LB_ROUND_ROBIN } LbKind;
+
+struct ProtobufCGrpcServiceConfig {
+	Entry *entries;
+	size_t n_entries;
+	size_t cap_entries;
+	LbKind lb;
+	unsigned max_tokens;		/* 0: no throttling */
+	double token_ratio;
+};
+
+/* reading */
+typedef struct {
+	ProtobufCGrpcServiceConfig *config;
+	ProtobufCGrpcServiceConfigOptions options;
+	ProtobufCError *error;
+	bool failed;
+	bool got_message;
+} Parse;
+
+#define FAIL(p, ...) \
+	(protobuf_c_grpc__error_set((p)->error, PROTOBUF_C_ERROR_INVALID_ARGUMENT, \
+				    "service config: " __VA_ARGS__), (p)->failed = true, false)
+
+static void
+unsupported(const Parse *p, const char *setting)
+{
+	if (p->options.on_unsupported != NULL)
+		p->options.on_unsupported(p->options.user_data, setting);
+}
+
+void
+protobuf_c_grpc_service_config_free(ProtobufCGrpcServiceConfig *config)
+{
+	if (config == NULL)
+		return;
+	for (size_t i = 0; i < config->n_entries; i++) {
+		free(config->entries[i].service);
+		free(config->entries[i].method);
+		protobuf_c_grpc_retry_policy_unref(config->entries[i].policy);
+	}
+	free(config->entries);
+	free(config);
+}
+
+static bool
+add_entry(Parse *p, const char *service, const char *method, ProtobufCGrpcRetryPolicy *policy)
+{
+	ProtobufCGrpcServiceConfig *c = p->config;
+
+	if (service[0] == '\0' && method[0] != '\0')
+		return FAIL(p, "a method name without a service name");
+	for (size_t i = 0; i < c->n_entries; i++)
+		if (strcmp(c->entries[i].service, service) == 0 &&
+		    strcmp(c->entries[i].method, method) == 0)
+			return FAIL(p, "\"%s%s%s\" is named by two entries of methodConfig",
+				    service, method[0] != '\0' ? "/" : "", method);
+	if (c->n_entries == c->cap_entries) {
+		size_t ncap = c->cap_entries != 0 ? c->cap_entries * 2 : 8;
+		Entry *n = realloc(c->entries, ncap * sizeof *n);
+
+		if (n == NULL)
+			return FAIL(p, "out of memory");
+		c->entries = n;
+		c->cap_entries = ncap;
+	}
+	Entry *e = &c->entries[c->n_entries];
+
+	e->service = strdup(service);
+	e->method = strdup(method);
+	if (e->service == NULL || e->method == NULL) {
+		free(e->service);
+		free(e->method);
+		return FAIL(p, "out of memory");
+	}
+	e->policy = protobuf_c_grpc_retry_policy_ref(policy);
+	c->n_entries++;
+	return true;
+}
+
+/* a duration of the config, in milliseconds, rounded up so that a nonzero one stays so */
+static bool
+duration_ms(const Google__Protobuf__Duration *d, uint64_t *ms)
+{
+	if (d->seconds < 0 || d->nanos < 0 || d->seconds > INT64_C(31536000000))
+		return false;
+	*ms = (uint64_t) d->seconds * 1000 + ((uint64_t) d->nanos + 999999) / 1000000;
+	return true;
+}
+
+/* the status codes of the config are gRPC's numbers, as ours are; OK is not one that is retried */
+static bool
+codes_to_bits(Parse *p, size_t n, const ProtobufCGrpc__ServiceConfig__Code *codes, size_t index,
+	      const char *what, uint32_t *bits)
+{
+	*bits = 0;
+	for (size_t i = 0; i < n; i++) {
+		if (codes[i] == PROTOBUF_C_GRPC__SERVICE_CONFIG__CODE__OK)
+			return FAIL(p, "methodConfig[%zu]: OK is not a status code to try again on (%s)",
+				    index, what);
+		*bits |= PROTOBUF_C_GRPC_RETRY_CODE((unsigned) codes[i]);
+	}
+	return true;
+}
+
+/* make the policy of a methodConfig, or none (*policy NULL) */
+static bool
+make_policy(Parse *p, size_t index, const MethodConfigMsg *mc, ProtobufCGrpcRetryPolicy **policy)
+{
+	ProtobufCGrpcRetryPolicyOptions po;
+	ProtobufCError e = PROTOBUF_C_ERROR_INIT;
+
+	memset(&po, 0, sizeof po);
+	po.struct_size = sizeof po;
+	*policy = NULL;
+	switch (mc->retry_or_hedging_policy_case) {
+	case PROTOBUF_C_GRPC__SERVICE_CONFIG__METHOD_CONFIG__RETRY_OR_HEDGING_POLICY__NOT_SET:
+		return true;
+	case PROTOBUF_C_GRPC__SERVICE_CONFIG__METHOD_CONFIG__RETRY_OR_HEDGING_POLICY_RETRY_POLICY: {
+		const ProtobufCGrpc__ServiceConfig__MethodConfig__RetryPolicy *r = mc->retry_policy;
+
+		if (r->max_attempts < 2)
+			return FAIL(p, "methodConfig[%zu]: retryPolicy.maxAttempts must be at least 2", index);
+		if (r->initial_backoff == NULL || !duration_ms(r->initial_backoff, &po.initial_backoff_ms) ||
+		    po.initial_backoff_ms == 0)
+			return FAIL(p, "methodConfig[%zu]: retryPolicy.initialBackoff must be positive", index);
+		if (r->max_backoff == NULL || !duration_ms(r->max_backoff, &po.max_backoff_ms) ||
+		    po.max_backoff_ms == 0)
+			return FAIL(p, "methodConfig[%zu]: retryPolicy.maxBackoff must be positive", index);
+		if (!(r->backoff_multiplier > 0))
+			return FAIL(p, "methodConfig[%zu]: retryPolicy.backoffMultiplier must be positive", index);
+		if (r->n_retryable_status_codes == 0)
+			return FAIL(p, "methodConfig[%zu]: retryPolicy.retryableStatusCodes is empty", index);
+		po.max_attempts = r->max_attempts;
+		po.backoff_multiplier = r->backoff_multiplier;
+		if (!codes_to_bits(p, r->n_retryable_status_codes, r->retryable_status_codes, index,
+				   "retryableStatusCodes", &po.retryable_codes))
+			return false;
+		break;
+	}
+	case PROTOBUF_C_GRPC__SERVICE_CONFIG__METHOD_CONFIG__RETRY_OR_HEDGING_POLICY_HEDGING_POLICY: {
+		const ProtobufCGrpc__ServiceConfig__MethodConfig__HedgingPolicy *h = mc->hedging_policy;
+
+		if (h->max_attempts < 2)
+			return FAIL(p, "methodConfig[%zu]: hedgingPolicy.maxAttempts must be at least 2", index);
+		if (h->hedging_delay != NULL && !duration_ms(h->hedging_delay, &po.hedging_delay_ms))
+			return FAIL(p, "methodConfig[%zu]: hedgingPolicy.hedgingDelay is not a duration of 0 or more",
+				    index);
+		po.max_attempts = h->max_attempts;
+		po.allow_hedging = true;
+		if (!codes_to_bits(p, h->n_non_fatal_status_codes, h->non_fatal_status_codes, index,
+				   "nonFatalStatusCodes", &po.retryable_codes))
+			return false;
+		break;
+	}
+	default:
+		return FAIL(p, "methodConfig[%zu]: a policy that is not known", index);
+	}
+	*policy = protobuf_c_grpc_retry_policy_try_new(&po, &e);
+	if (*policy == NULL) {
+		FAIL(p, "methodConfig[%zu]: %s", index, e.message != NULL ? e.message : "bad policy");
+		protobuf_c_error_clear(&e);
+		return false;
+	}
+	return true;
+}
+
+static bool
+read_method_configs(Parse *p, const ServiceConfigMsg *m)
+{
+	for (size_t i = 0; i < m->n_method_config; i++) {
+		const MethodConfigMsg *mc = m->method_config[i];
+		ProtobufCGrpcRetryPolicy *policy;
+
+		if (mc->n_name == 0)
+			return FAIL(p, "methodConfig[%zu] has no name", i);
+		if (!make_policy(p, i, mc, &policy))
+			return false;
+		for (size_t j = 0; j < mc->n_name; j++)
+			if (!add_entry(p, mc->name[j]->service, mc->name[j]->method, policy)) {
+				protobuf_c_grpc_retry_policy_unref(policy);
+				return false;
+			}
+		protobuf_c_grpc_retry_policy_unref(policy);
+		if (mc->timeout != NULL)
+			unsupported(p, "methodConfig.timeout");
+		if (mc->wait_for_ready != NULL)
+			unsupported(p, "methodConfig.waitForReady");
+		if (mc->max_request_message_bytes != NULL)
+			unsupported(p, "methodConfig.maxRequestMessageBytes");
+		if (mc->max_response_message_bytes != NULL)
+			unsupported(p, "methodConfig.maxResponseMessageBytes");
+	}
+	return true;
+}
+
+/* the first policy of the list that we have; the old single-policy field if there is no list */
+static bool
+read_lb(Parse *p, const ServiceConfigMsg *m)
+{
+	ProtobufCGrpcServiceConfig *c = p->config;
+
+	for (size_t i = 0; i < m->n_load_balancing_config && c->lb == LB_NONE; i++) {
+		const LbConfigMsg *l = m->load_balancing_config[i];
+
+		switch (l->policy_case) {
+		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY__NOT_SET:
+			/* with ignore_unknown, a policy that the schema has never heard of reads as this */
+			if (!p->options.ignore_unknown)
+				return FAIL(p, "loadBalancingConfig[%zu] names no policy", i);
+			break;
+		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_PICK_FIRST:
+			c->lb = LB_PICK_FIRST;
+			if (l->pick_first->shuffle_address_list)
+				unsupported(p, "loadBalancingConfig.pick_first.shuffleAddressList");
+			break;
+		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_ROUND_ROBIN:
+			c->lb = LB_ROUND_ROBIN;
+			break;
+		default:
+			break;		/* a policy of gRPC's that we do not have: the next one */
+		}
+	}
+	if (m->n_load_balancing_config > 0) {
+		if (c->lb == LB_NONE)
+			return FAIL(p, "loadBalancingConfig has no policy that we have (pick_first, round_robin)");
+		return true;
+	}
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+	switch (m->load_balancing_policy) {
+	case PROTOBUF_C_GRPC__SERVICE_CONFIG__SERVICE_CONFIG__LOAD_BALANCING_POLICY__ROUND_ROBIN:
+		c->lb = LB_ROUND_ROBIN;
+		break;
+	default:
+		break;
+	}
+#pragma GCC diagnostic pop
+	return true;
+}
+
+static bool
+read_throttling(Parse *p, const ServiceConfigMsg *m)
+{
+	const ProtobufCGrpc__ServiceConfig__ServiceConfig__RetryThrottlingPolicy *t = m->retry_throttling;
+
+	if (t == NULL)
+		return true;
+	if (t->max_tokens < 1 || t->max_tokens > 1000)
+		return FAIL(p, "retryThrottling.maxTokens must be from 1 to 1000");
+	if (!(t->token_ratio > 0))
+		return FAIL(p, "retryThrottling.tokenRatio must be positive");
+	p->config->max_tokens = t->max_tokens;
+	p->config->token_ratio = t->token_ratio;
+	return true;
+}
+
+static protobuf_c_boolean
+on_message(const ProtobufCMessage *message, void *user_data)
+{
+	Parse *p = user_data;
+	const ServiceConfigMsg *m = (const ServiceConfigMsg *) message;
+
+	p->got_message = true;
+	if (!read_lb(p, m) || !read_method_configs(p, m) || !read_throttling(p, m))
+		return false;
+	if (m->health_check_config != NULL)
+		unsupported(p, "healthCheckConfig");
+	if (m->connection_scaling != NULL)
+		unsupported(p, "connectionScaling");
+	return true;
+}
+
+ProtobufCGrpcServiceConfig *
+protobuf_c_grpc_service_config_try_new(size_t len, const char *json,
+				       const ProtobufCGrpcServiceConfigOptions *options,
+				       ProtobufCError *error)
+{
+	Parse p;
+	ProtobufCJsonParserOptions jo;
+	ProtobufCJsonParser *parser;
+
+	memset(&p, 0, sizeof p);
+	memset(&jo, 0, sizeof jo);
+	jo.struct_size = sizeof jo;
+	p.error = error;
+	if (options != NULL && options->struct_size >= sizeof *options)
+		p.options = *options;
+	else if (options != NULL) {
+		FAIL(&p, "the options struct is too small");
+		return NULL;
+	}
+	p.config = calloc(1, sizeof *p.config);
+	if (p.config == NULL) {
+		FAIL(&p, "out of memory");
+		return NULL;
+	}
+	jo.descriptor = &protobuf_c_grpc__service_config__service_config__descriptor;
+	jo.on_message = on_message;
+	jo.user_data = &p;
+	jo.flags = PROTOBUF_C_JSON_PARSER_SINGLE_VALUE |
+		   (p.options.ignore_unknown ? PROTOBUF_C_JSON_PARSER_IGNORE_UNKNOWN_FIELDS |
+					       PROTOBUF_C_JSON_PARSER_IGNORE_UNKNOWN_ENUM_VALUES : 0);
+	parser = protobuf_c_json_parser_new(&jo);
+	if (parser == NULL) {
+		FAIL(&p, "out of memory");
+		protobuf_c_grpc_service_config_free(p.config);
+		return NULL;
+	}
+	if (!protobuf_c_json_parser_feed(parser, len, json) || !protobuf_c_json_parser_finish(parser)) {
+		if (!p.failed) {
+			const ProtobufCJsonError *je = protobuf_c_json_parser_error(parser);
+
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+						   "service config: %s", je->message);
+		}
+		protobuf_c_json_parser_free(parser);
+		protobuf_c_grpc_service_config_free(p.config);
+		return NULL;
+	}
+	protobuf_c_json_parser_free(parser);
+	return p.config;
+}
+
+ProtobufCGrpcServiceConfig *
+protobuf_c_grpc_service_config_new(size_t len, const char *json)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcServiceConfig *c = protobuf_c_grpc_service_config_try_new(len, json, NULL, &error);
+
+	if (c == NULL)
+		protobuf_c_grpc__fatal("protobuf_c_grpc_service_config_new", &error);
+	return c;
+}
+
+/* using it */
+
+ProtobufCGrpcLbPolicy *
+protobuf_c_grpc_service_config_new_lb_policy(const ProtobufCGrpcServiceConfig *config)
+{
+	switch (config->lb) {
+	case LB_PICK_FIRST:
+		return protobuf_c_grpc_lb_policy_pick_first_new();
+	case LB_ROUND_ROBIN:
+		return protobuf_c_grpc_lb_policy_round_robin_new();
+	default:
+		return NULL;
+	}
+}
+
+void
+protobuf_c_grpc_service_config_client_options(const ProtobufCGrpcServiceConfig *config,
+					      ProtobufCGrpcClientOptions *options)
+{
+	if (config->max_tokens == 0)
+		return;
+	options->retry_max_tokens = config->max_tokens;
+	options->retry_token_ratio = config->token_ratio;
+}
+
+/* the entry that gRPC picks: service and method, else service, else neither */
+static const Entry *
+find_entry(const ProtobufCGrpcServiceConfig *c, const char *service, const char *method)
+{
+	const Entry *best = NULL;
+	int best_rank = 0;
+
+	for (size_t i = 0; i < c->n_entries; i++) {
+		const Entry *e = &c->entries[i];
+		int rank;
+
+		if (e->service[0] == '\0')
+			rank = 1;
+		else if (strcmp(e->service, service) != 0)
+			continue;
+		else if (e->method[0] == '\0')
+			rank = 2;
+		else if (strcmp(e->method, method) != 0)
+			continue;
+		else
+			rank = 3;
+		if (rank > best_rank) {
+			best = e;
+			best_rank = rank;
+		}
+	}
+	return best;
+}
+
+ProtobufCGrpcRetryPolicy *
+protobuf_c_grpc_service_config_retry_policy(const ProtobufCGrpcServiceConfig *config,
+					    const char *service, const char *method)
+{
+	const Entry *e = find_entry(config, service, method);
+
+	return e != NULL ? e->policy : NULL;
+}
+
+ProtobufCAsyncSvc *
+protobuf_c_grpc_service_config_try_add_service(const ProtobufCGrpcServiceConfig *config,
+					       ProtobufCGrpcClient *client,
+					       const ProtobufCSvcDescriptor *descriptor,
+					       const ProtobufCGrpcClientAddServiceOptions *options,
+					       ProtobufCError *error)
+{
+	ProtobufCGrpcClientAddServiceOptions o;
+	ProtobufCGrpcRetryPolicy **policies = NULL;
+	ProtobufCAsyncSvc *svc;
+
+	/* a copy of what we were given, however much of it there is; the rest is zero */
+	memset(&o, 0, sizeof o);
+	if (options != NULL)
+		memcpy(&o, options, options->struct_size < sizeof o ? options->struct_size : sizeof o);
+	o.struct_size = sizeof o;
+	if (descriptor->name != NULL && o.retry == NULL && o.method_retries == NULL &&
+	    descriptor->n_methods > 0) {
+		bool any = false;
+
+		policies = calloc(descriptor->n_methods, sizeof *policies);
+		if (policies == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+			return NULL;
+		}
+		for (unsigned i = 0; i < descriptor->n_methods; i++) {
+			policies[i] = protobuf_c_grpc_service_config_retry_policy(
+				config, descriptor->name, descriptor->methods[i].name);
+			any = any || policies[i] != NULL;
+		}
+		if (any) {
+			o.method_retries = policies;
+			o.n_method_retries = descriptor->n_methods;
+		}
+	}
+	svc = protobuf_c_grpc_client_try_add_service(client, descriptor, &o, error);
+	free(policies);
+	return svc;
+}
+
+ProtobufCAsyncSvc *
+protobuf_c_grpc_service_config_add_service(const ProtobufCGrpcServiceConfig *config,
+					   ProtobufCGrpcClient *client,
+					   const ProtobufCSvcDescriptor *descriptor,
+					   const ProtobufCGrpcClientAddServiceOptions *options)
+{
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCAsyncSvc *svc =
+		protobuf_c_grpc_service_config_try_add_service(config, client, descriptor, options, &error);
+
+	if (svc == NULL)
+		protobuf_c_grpc__fatal("protobuf_c_grpc_service_config_add_service", &error);
+	return svc;
+}
