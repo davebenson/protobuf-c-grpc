@@ -294,6 +294,16 @@ struct ProtobufCGrpcServer {
 	bool shutting_down;
 	bool http1;			/* the options' */
 	ServerShared *shared;		/* thread_safe servers only */
+	/* connections_changed, and graceful shutdown (protobuf_c_grpc_server_shutdown()) */
+	void (*on_conns)(ProtobufCGrpcServer *, size_t, void *);
+	void *on_conns_data;
+	size_t told_conns;		/* what the program was last told */
+	bool notify_posted;		/* a notice is posted, or running: the server is not freed under it */
+	bool draining;			/* shutdown() was called */
+	bool shutdown_pending;		/* ...and its done() has not been called */
+	void (*shutdown_done)(ProtobufCGrpcServer *, void *);
+	void *shutdown_data;
+	void *grace_timer;		/* of the I/O system, while there is one */
 
 	/* optional authenticator; the lower case names of the headers it wants
 	 * are copied here */
@@ -537,6 +547,9 @@ void protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service);
 /* The wait-for-ready settings of a service (`n` of them for the methods, or none: `methods` NULL). */
 int protobuf_c_grpc__client_service_set_wait_for_ready(ProtobufCAsyncSvc *service, ProtobufCGrpcWaitForReady all,
 						       size_t n, const ProtobufCGrpcWaitForReady *methods);
+/* A server connection starts to wind down (GOAWAY, then wait for its calls, then close): what idleness and age do. */
+void protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why);
+
 /* The client's calls that wait for a connection (wait for ready), as two pointers: the first and the last, in
  * the order they were parked. And the table that the client's calls are in. */
 struct ClientCall **protobuf_c_grpc__client_parked(ProtobufCGrpcClient *client);

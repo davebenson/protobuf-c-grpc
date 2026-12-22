@@ -406,8 +406,11 @@ protobuf_c_grpc__responses_cancel(ResponseStream *rs)
 static void
 server_maybe_finish(ProtobufCGrpcServer *server)
 {
-	if (!server->shutting_down || server->n_conns > 0)
+	if (!server->shutting_down || server->n_conns > 0 || server->notify_posted)
 		return;
+	if (server->grace_timer != NULL && server->io != NULL)
+		server->io->timer_free(server->io, server->grace_timer);
+	server->grace_timer = NULL;
 	if (server->hook != NULL)
 		server->io->remove_iteration_hook(server->io, server->hook);
 	if (server->shared != NULL)
@@ -420,6 +423,51 @@ server_maybe_finish(ProtobufCGrpcServer *server)
 	free(server->listeners);
 	protobuf_c_grpc__server_free_registry(server);
 	free(server);
+}
+
+/* on the loop: the number of connections has changed, or is none and the shutdown waits for that */
+static void
+server_notify_run(void *arg)
+{
+	ProtobufCGrpcServer *server = arg;
+
+	/* `notify_posted` stays set, so that the program can free the server in a notice */
+	if (!server->shutting_down && server->on_conns != NULL && server->n_conns != server->told_conns) {
+		server->told_conns = server->n_conns;
+		server->on_conns(server, server->told_conns, server->on_conns_data);
+	}
+	if (!server->shutting_down && server->shutdown_pending && server->n_conns == 0) {
+		server->shutdown_pending = false;
+		if (server->grace_timer != NULL) {
+			server->io->timer_free(server->io, server->grace_timer);
+			server->grace_timer = NULL;
+		}
+		if (server->shutdown_done != NULL)
+			server->shutdown_done(server, server->shutdown_data);
+	}
+	server->notify_posted = false;
+	if (!server->shutting_down &&
+	    ((server->on_conns != NULL && server->n_conns != server->told_conns) ||
+	     (server->shutdown_pending && server->n_conns == 0))) {
+		/* it changed again while the program was told */
+		server->notify_posted = true;
+		if (server->io->post == NULL || server->io->post(server->io, server_notify_run, server) != 0)
+			server->notify_posted = false;
+	} else {
+		server_maybe_finish(server);
+	}
+}
+
+static void
+server_notify_schedule(ProtobufCGrpcServer *server)
+{
+	if (server->notify_posted || server->shutting_down || server->io == NULL)
+		return;
+	if (server->on_conns == NULL && !server->shutdown_pending)
+		return;
+	server->notify_posted = true;
+	if (server->io->post == NULL || server->io->post(server->io, server_notify_run, server) != 0)
+		server_notify_run(server);	/* no way to defer: from where the change is made */
 }
 
 static void
@@ -438,6 +486,7 @@ server_conn_closed(void *arg, bool established)
 	ProtobufCGrpcServer *server = arg;
 	(void) established;
 	server->n_conns--;
+	server_notify_schedule(server);
 	server_maybe_finish(server);
 }
 
@@ -472,8 +521,8 @@ server_accepted(void *data, void *stream)
 	ProtobufCGrpcSecureTransport *tls = NULL;
 	ConnPump *p;
 
-	if (server->shutting_down) {
-		io->stream_close(io, stream);
+	if (server->shutting_down || server->draining) {
+		io->stream_close(io, stream);	/* it is going away: the client goes to another */
 		return;
 	}
 	conn = protobuf_c_grpc_conn_server_new(server, &server->conn_options);
@@ -508,6 +557,7 @@ server_accepted(void *data, void *stream)
 		server->conns->pprev = &p->next;
 	server->conns = p;
 	server->n_conns++;
+	server_notify_schedule(server);
 	p->dirty_list = &server->dirty;
 	p->http1 = server->http1;
 	protobuf_c_grpc__conn_set_wake(conn, server_conn_wake, p);
@@ -674,6 +724,8 @@ protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
 	server->conn_options.on_call_done = o.on_call_done;
 	server->conn_options.user_data = o.user_data;
 	server->conn_options.max_concurrent_streams = o.max_concurrent_streams;
+	server->on_conns = o.connections_changed;
+	server->on_conns_data = o.connections_data;
 	server->conn_options.max_buffered_bytes = o.max_buffered_bytes;
 	server->conn_options.max_connection_buffered_bytes = o.max_connection_buffered_bytes;
 	server->conn_options.glitch_ratelim_burst = o.glitch_ratelim_burst;
@@ -799,6 +851,56 @@ protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
 
 	if (protobuf_c_grpc_server_try_listen(server, host, port, &error) != 0)
 		protobuf_c_grpc__fatal("server_listen", &error);
+}
+
+size_t
+protobuf_c_grpc_server_n_connections(const ProtobufCGrpcServer *server)
+{
+	return server->n_conns;
+}
+
+bool
+protobuf_c_grpc_server_is_shutting_down(const ProtobufCGrpcServer *server)
+{
+	return server->draining || server->shutting_down;
+}
+
+/* the grace period is over: what is still open is closed, and its calls fail */
+static void
+server_grace_over(void *arg)
+{
+	ProtobufCGrpcServer *server = arg;
+	ConnPump *p;
+
+	for (p = server->conns; p != NULL; p = p->next)
+		protobuf_c_grpc__pump_close(p);
+}
+
+void
+protobuf_c_grpc_server_shutdown(ProtobufCGrpcServer *server, uint64_t grace_ms,
+				ProtobufCGrpcServerShutdownFunc done, void *data)
+{
+	ConnPump *p;
+	size_t i;
+
+	if (server == NULL || server->io == NULL || server->shutting_down || server->draining)
+		return;
+	server->draining = true;
+	server->shutdown_pending = true;
+	server->shutdown_done = done;
+	server->shutdown_data = data;
+	for (i = 0; i < server->n_listeners; i++)
+		server->io->unlisten(server->io, server->listeners[i]);
+	server->n_listeners = 0;
+	for (p = server->conns; p != NULL; p = p->next)
+		if (p->gw == NULL)		/* (an HTTP/1.1 connection has no HTTP/2 to say it in) */
+			protobuf_c_grpc__conn_begin_drain(p->conn, "shutdown");
+	if (grace_ms > 0 && server->n_conns > 0) {
+		server->grace_timer = server->io->timer_new(server->io, server_grace_over, server);
+		if (server->grace_timer != NULL)
+			server->io->timer_start(server->io, server->grace_timer, grace_ms);
+	}
+	server_notify_schedule(server);		/* with none open, it is over now */
 }
 
 void

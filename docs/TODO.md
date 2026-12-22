@@ -239,9 +239,13 @@ code is refined and measured again. In the order of work agreed (December 2026):
      queue of responses is bounded by count and then by the window. Left: a limit in bytes on that queue.
    - [x] A limit for a connection as a whole, besides the one for each call: `max_connection_buffered_bytes` (64 MiB).
    - [x] Backpressure on a server's requests: the handler can `pause()` them (`t/buffer-limit.c`).
-3. [ ] **Graceful shutdown**, by the protocol: stop accepting, send GOAWAY (twice, as RFC 9113 has it: first with
-   the highest stream ID, so that streams in flight are not refused, then with the last one that was accepted),
-   let the calls in flight finish, and close what is left after a grace period. A callback says when it is done.
+3. [x] **Graceful shutdown**, by the protocol (`protobuf_c_grpc_server_shutdown()`, `t/shutdown.c`): stop accepting, send
+   GOAWAY twice (RFC 9113: first with the highest stream ID, so that streams in flight are not refused, then with the last one
+   that was accepted), let the calls finish, and close what is left after a grace period. It is over when the server's
+   number of connections is none: `protobuf_c_grpc_server_n_connections()`, and a `connections_changed` option that tells
+   it, as the client's `ready_connections_changed` does; `done` is called then.
+   Left: a health service answering `NOT_SERVING` by itself meanwhile (`protobuf_c_grpc_server_is_shutting_down()` is there for
+   it); a shorter notice than 500 ms as an option; an HTTP/1.1 connection (`http1`) is only closed at the end of the grace period.
 4. [ ] **Health**, `grpc.health.v1` (`Check` and `Watch`), a ready-made service with a status for each service
    name, `NOT_SERVING` set by graceful shutdown; and the client side that the balancer wants.
 5. [ ] **Channelz**, `grpc.channelz.v1`, over the statistics that the server and the client keep, for

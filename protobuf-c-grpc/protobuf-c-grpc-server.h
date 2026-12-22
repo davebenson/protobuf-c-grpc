@@ -83,6 +83,34 @@ ProtobufCGrpcServer *protobuf_c_grpc_server_try_new(
 	const ProtobufCGrpcServerOptions *options, ProtobufCError *error);
 void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
 
+/** The number of connections that the server has now (accepted, and not yet closed). O(1); on the loop's thread. */
+size_t protobuf_c_grpc_server_n_connections(const ProtobufCGrpcServer *server);
+
+/** Told when a server's graceful shutdown is over: it has no connection. See protobuf_c_grpc_server_shutdown(). */
+typedef void (*ProtobufCGrpcServerShutdownFunc)(ProtobufCGrpcServer *server, void *data);
+
+/**
+ * Shut the server down gracefully, as HTTP/2 has it, instead of closing at once as protobuf_c_grpc_server_free() does:
+ * stop accepting connections, and wind each one down: a GOAWAY that warns the client, a final one 500 ms later that
+ * names the last call that was accepted (a client sends new calls on a new connection; the calls that are under
+ * way are not refused), then the connection waits for its calls to finish and closes shortly after the last. A
+ * client of this library does that without any effort. Connections that an HTTP/1.1 client made (`http1`) are not
+ * wound down: they are closed when the grace period is over.
+ *
+ * `grace_ms` is the longest to wait for the calls: when it has passed, the connections that are still open are
+ * closed, and their calls fail (the clients see `UNAVAILABLE`). 0 waits for ever.
+ *
+ * It is over when the server has no connection, which is what protobuf_c_grpc_server_n_connections() says (and
+ * `connections_changed` tells): then `done` is called, once, on the loop, never from inside the library's own
+ * callbacks, and the grace timer is cancelled. The server then still exists: free it. (If it is freed before that,
+ * `done` is not called.) A second call does nothing. Call it on the loop's thread. `done` may be NULL.
+ */
+void protobuf_c_grpc_server_shutdown(ProtobufCGrpcServer *server, uint64_t grace_ms,
+				     ProtobufCGrpcServerShutdownFunc done, void *data);
+
+/** Has protobuf_c_grpc_server_shutdown() been called? (A health service says `NOT_SERVING` while it is true.) */
+bool protobuf_c_grpc_server_is_shutting_down(const ProtobufCGrpcServer *server);
+
 /**
  * Options for protobuf_c_grpc_server_add_service(); see the note about options
  * structs above.
@@ -393,6 +421,14 @@ struct ProtobufCGrpcServerOptions {
 	/** The same for all the calls of a connection together. 0 means
 	 *  PROTOBUF_C_GRPC_DEFAULT_MAX_CONNECTION_BUFFERED_BYTES (64 MiB); SIZE_MAX, no limit. */
 	size_t max_connection_buffered_bytes;
+	/**
+	 * Told, on the loop, when the number of the server's connections changes: `n_connections` is
+	 * protobuf_c_grpc_server_n_connections() as it is when this runs. It is never called from inside the library's
+	 * own callbacks, so it may call the server (even free it); changes that follow each other may be one call, and it is
+	 * not called if the number is what it was last told. NULL: not told. (A server without an I/O system has none.)
+	 */
+	void (*connections_changed)(ProtobufCGrpcServer *server, size_t n_connections, void *data);
+	void *connections_data;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

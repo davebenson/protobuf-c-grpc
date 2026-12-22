@@ -23,7 +23,7 @@ was found by reading it and has not been tested.
 | [Debugging](#debugging) | Events and a log for connections and calls; statistics; no channelz |
 | [Error Handling](#error-handling) | Supported |
 | [Flow Control](#flow-control) | Advisory when sending; client only when receiving |
-| [Graceful Shutdown](#graceful-shutdown) | Missing |
+| [Graceful Shutdown](#graceful-shutdown) | Supported: `protobuf_c_grpc_server_shutdown()`, over when the connections are none |
 | [Health Checking](#health-checking) | By implementing the service yourself |
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
@@ -459,23 +459,35 @@ connection failures, are left out).
 
 [Guide](https://grpc.io/docs/guides/server-graceful-stop/)
 
-Not supported. `protobuf_c_grpc_server_free()` stops listening and closes every
-connection at once: no GOAWAY, and calls in flight fail.
+Supported, in two steps that the program sees: `protobuf_c_grpc_server_shutdown()` starts it, and the server's **number of connections**
+reaching 0 ends it.
 
-The best you can do is to take the server out of your load balancer, wait until
-`pending` in its [statistics](METRICS.md) is 0, then free it. Calls arriving
-meanwhile are still accepted.
+    static void conns(ProtobufCGrpcServer *server, size_t n, void *data)       /* option: connections_changed */
+    {
+            fprintf(stderr, "%zu connections\n", n);
+    }
+    static void done(ProtobufCGrpcServer *server, void *data)
+    {
+            protobuf_c_grpc_server_free(server);       /* allowed from here */
+    }
+    ...
+    protobuf_c_grpc_server_shutdown(server, 30000, done, data);     /* 30 s of grace; 0: wait for ever */
 
-A client does handle a server's GOAWAY: new calls get a new connection, and
-those under way finish on the old one.
+It stops listening (the port is free for a server that takes over), and winds each connection down as HTTP/2 has it: a first
+GOAWAY that warns the client but refuses nothing, a final one 500 ms later that names the last call accepted (so no call
+that is on its way is lost), a wait for the calls under way, and the close shortly after the last of them. A client of this
+library that hears the warning sends its new calls on a new connection, and closes the old one when it has no call left (so an idle
+connection is often gone at once). When the **grace period** is over, the connections still open are closed and
+their calls fail (`UNAVAILABLE`). `done` is called once, on the loop, when no connection is left: the number that
+`protobuf_c_grpc_server_n_connections()` gives and `connections_changed` tells (as a client's `ready_connections_changed` does). Connections
+that an HTTP/1.1 client made (`http1`) have no GOAWAY: they close at the end of the grace period.
+`protobuf_c_grpc_server_is_shutting_down()` is for what should say so meanwhile (a health service answers `NOT_SERVING`).
+`protobuf_c_grpc_server_free()` is still the abrupt way: no GOAWAY, and calls in flight fail.
 
 **To improve**
 
-* `protobuf_c_grpc_server_shutdown(server, grace_ms, done, data)`: stop
-  listening, send GOAWAY, let calls finish, close at the deadline. nghttp2
-  provides the GOAWAY calls.
-* The pieces for GOAWAY and draining exist (the connection age limit uses
-  them); what is missing is a way to ask for it for all connections.
+* A health service that says `NOT_SERVING` by itself while a shutdown goes on.
+* A shorter notice than 500 ms, as an option.
 
 ## Health Checking
 
@@ -1139,10 +1151,9 @@ Ordered by risk to a user, then by what unblocks the most.
 |--:|---|---|
 | 1 | A per-call context: done for metadata, deadline and cancellation; still to do: linking outgoing calls to it | interceptors, tracing, deadline propagation |
 | 2 | Backpressure on a server's requests, and a limit on queued data | long uploads |
-| 3 | Graceful shutdown | safe deployments |
-| 4 | Channelz, and a health service | debugging, Kubernetes |
-| 5 | `uv` `TCP_NODELAY` | performance (small) |
-| 6 | Outlier detection, backend metrics, health checks for the balancer (resolvers, load balancing, retries, hedging, wait for ready and service config are done: [LOAD_BALANCING.md](LOAD_BALANCING.md), [RETRY.md](RETRY.md)) | large deployments |
+| 3 | Channelz, and a health service | debugging, Kubernetes |
+| 4 | `uv` `TCP_NODELAY` | performance (small) |
+| 5 | Outlier detection, backend metrics, health checks for the balancer (resolvers, load balancing, retries, hedging, wait for ready and service config are done: [LOAD_BALANCING.md](LOAD_BALANCING.md), [RETRY.md](RETRY.md)) | large deployments |
 
 ### Since the review of November 2026
 
@@ -1152,5 +1163,5 @@ credentials and authentication, TLS peer identity, reflection, statistics,
 per-call status and cancellation, handler-chosen status, keepalive, telling
 handlers of cancellation and of their deadline, metadata, and client-side name
 resolution and load balancing, compression, error details, a log, retries and hedging, wait for ready, a service config,
-and connection counts with a hook. Still open: backpressure, graceful shutdown, health checking, channelz and
+and connection counts with a hook. Still open: health checking, channelz and
 interceptors; see [TODO.md](TODO.md).

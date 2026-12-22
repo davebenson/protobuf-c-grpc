@@ -6014,6 +6014,34 @@ conn_own_expiry(const ProtobufCGrpcConn *conn)
 }
 
 /* Returns -1 when the connection is to be closed now. */
+/* A server connection starts to wind down: the first GOAWAY (a notice, which names no last stream, so that
+ * what is in flight is not refused); DRAIN_NOTICE_NS later the final one; then the calls finish, and the
+ * connection closes shortly after the last. (Its expiry does the steps.) */
+static void
+conn_start_drain(ProtobufCGrpcConn *conn, const char *why)
+{
+	nghttp2_conn_submit_shutdown_notice(ng_out(conn));
+	conn->drain = DRAIN_NOTICE;
+	conn->drain_at_ns = add_sat(now_ns(), DRAIN_NOTICE_NS);
+	conn_note(conn, PROTOBUF_C_GRPC_EVENT_DRAIN, PROTOBUF_C_GRPC_LOG_INFO, why);
+	if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
+		ProtobufCGrpcEvent ev;
+
+		conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_GOAWAY,
+				PROTOBUF_C_GRPC_LOG_INFO);
+		ev.message = "shutdown notice";
+		protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
+	}
+}
+
+void
+protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why)
+{
+	if (conn == NULL || !conn->is_server || conn->ng == NULL || conn->drain != DRAIN_NONE)
+		return;
+	conn_start_drain(conn, why);
+}
+
 static int
 conn_own_handle_expiry(ProtobufCGrpcConn *conn, uint64_t now)
 {
@@ -6045,18 +6073,7 @@ conn_own_handle_expiry(ProtobufCGrpcConn *conn, uint64_t now)
 			ms_after(conn->created_ns, o->max_connection_age_ms) <= now
 			? "age" : "idle";
 
-		nghttp2_conn_submit_shutdown_notice(ng_out(conn));
-		conn->drain = DRAIN_NOTICE;
-		conn->drain_at_ns = add_sat(now, DRAIN_NOTICE_NS);
-		conn_note(conn, PROTOBUF_C_GRPC_EVENT_DRAIN, PROTOBUF_C_GRPC_LOG_INFO, why);
-		if (OBS_WANTS(conn->obs, PROTOBUF_C_GRPC_EVENT_GOAWAY)) {
-			ProtobufCGrpcEvent ev;
-
-			conn_event_init(conn, &ev, PROTOBUF_C_GRPC_EVENT_GOAWAY,
-					PROTOBUF_C_GRPC_LOG_INFO);
-			ev.message = "shutdown notice";
-			protobuf_c_grpc__obs_emit(conn->obs, &ev, NULL);
-		}
+		conn_start_drain(conn, why);
 	}
 	if (conn->is_server && o->max_connection_age_ms != 0 &&
 	    o->max_connection_age_grace_ms != 0 && conn->drain != DRAIN_NONE &&
