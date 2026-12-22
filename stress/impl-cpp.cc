@@ -73,6 +73,30 @@ private:
 	stress::Rsp rsp_;
 };
 
+/* Collect: one answer, for the first message's call, that counts them. */
+class CollectReactor : public grpc::ServerReadReactor<stress::Req> {
+public:
+	explicit CollectReactor(stress::Rsp *rsp) : rsp_(rsp) { StartRead(&req_); }
+	void OnReadDone(bool ok) override
+	{
+		if (!ok) {		/* the client is done writing */
+			rsp_->set_count(count_);
+			Finish(Status::OK);
+			return;
+		}
+		if (count_++ == 0) {
+			rsp_->set_id(req_.id());
+			rsp_->set_sent_ns(req_.sent_ns());
+		}
+		StartRead(&req_);
+	}
+	void OnDone() override { delete this; }
+private:
+	stress::Rsp *rsp_;
+	stress::Req req_;
+	int64_t count_ = 0;
+};
+
 /* One Address per matching record. */
 class LookupReactor : public grpc::ServerWriteReactor<stress::Address> {
 public:
@@ -150,6 +174,11 @@ class StressService final : public stress::Stress::CallbackService {
 	Echo(grpc::CallbackServerContext *) override
 	{
 		return new EchoReactor();
+	}
+	grpc::ServerReadReactor<stress::Req> *
+	Collect(grpc::CallbackServerContext *, stress::Rsp *rsp) override
+	{
+		return new CollectReactor(rsp);
 	}
 	grpc::ServerWriteReactor<stress::Address> *
 	Lookup(grpc::CallbackServerContext *, const stress::Query *q) override
@@ -311,6 +340,46 @@ private:
 	stress::Rsp rsp_;
 };
 
+class CollectCall : public grpc::ClientWriteReactor<stress::Req> {
+public:
+	explicit CollectCall(int64_t id) : id_(id), n_(cfg.echo_count > 0 ? cfg.echo_count : 1)
+	{
+		expect(1);
+		stub->async()->Collect(&ctx_, &rsp_, this);
+		WriteNext();
+		StartCall();
+	}
+	void OnWriteDone(bool ok) override
+	{
+		if (ok)
+			WriteNext();
+	}
+	void OnDone(const Status &st) override
+	{
+		if (st.ok())
+			reply(rsp_.id() != id_ || rsp_.count() != n_, rsp_.sent_ns());
+		call_done("Collect", st);
+		delete this;
+	}
+private:
+	void WriteNext()
+	{
+		if (sent_ == n_) {
+			StartWritesDone();
+			return;
+		}
+		sent_++;
+		req_.set_id(id_);
+		req_.set_sent_ns(now_ns());
+		StartWrite(&req_);
+	}
+	grpc::ClientContext ctx_;
+	int64_t id_;
+	int n_, sent_ = 0;
+	stress::Req req_;
+	stress::Rsp rsp_;
+};
+
 class LookupCall : public grpc::ClientReadReactor<stress::Address> {
 public:
 	explicit LookupCall(int64_t id) : id_(id)
@@ -368,6 +437,9 @@ start_one(int64_t id)
 		break;
 	case M_LOOKUP:
 		new LookupCall(id);	/* deletes itself when done */
+		break;
+	case M_COLLECT:
+		new CollectCall(id);
 		break;
 	default:
 		new EchoCall(id);

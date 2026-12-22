@@ -16,9 +16,12 @@ short run of every method (`stress/smoke.sh`).
 * `-m` picks the method: `noop` (answers at once), `spin` (the server
   busy-waits `-d` milliseconds), `delay` (the server answers after `-d`
   milliseconds from a timer), `echo` (a bidirectional stream of `-c`
-  messages, each answered), `lookup` (a small address book: the request is a
-  first and last name, the response is a stream of that person's address
-  records; see below), or `mixed` (all of them in turn).
+  messages, each answered: bidirectional streaming), `collect` (client
+  streaming: `-c` messages, one response that names the call and counts the
+  messages, which the client checks), `lookup` (server streaming: a small
+  address book: the request is a first and last name, the response is a stream
+  of that person's address records; see below), or `mixed` (all of them in
+  turn). `-c` is the number of messages of `echo` and `collect` calls.
 * `-S` and `-C` pick the implementation of the server and of the clients:
   `c` (this library, the default) or `cpp` (gRPC C++). They are separate, so
   `-S cpp -C c` runs this library's clients against a gRPC C++ server (and

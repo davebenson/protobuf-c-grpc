@@ -54,7 +54,7 @@ for bin in "$@"; do
 		[ "$c" = rust ] && c=exec:$rust
 		[ "$s" = go ] && s=exec:$go
 		[ "$c" = go ] && c=exec:$go
-		for method in noop spin delay echo lookup mixed; do
+		for method in noop spin delay echo lookup collect mixed; do
 			"$bin" -n 3 -p 8 -r 300 -d 1 -m "$method" -f "$book" \
 				-S "$s" -C "$c" -P "$port" -t 60 || status=1
 			port=$((port + 1))	# no clash with sockets left in TIME_WAIT

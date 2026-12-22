@@ -89,6 +89,21 @@ sealed class Service : global::Stress.Stress.StressBase
             await replies.WriteAsync(Reply(r));
     }
 
+    // One answer: the first message's call, and how many came.
+    public override async Task<Rsp> Collect(IAsyncStreamReader<Req> requests, ServerCallContext context)
+    {
+        var rsp = new Rsp();
+        await foreach (var r in requests.ReadAllAsync())
+        {
+            if (rsp.Count++ == 0)
+            {
+                rsp.Id = r.Id;
+                rsp.SentNs = r.SentNs;
+            }
+        }
+        return rsp;
+    }
+
     public override async Task Lookup(Query q, IServerStreamWriter<Address> replies,
         ServerCallContext context)
     {
@@ -122,7 +137,7 @@ static class Client
         int durationMs, int echoCount)
     {
         if (method == "mixed")
-            method = new[] { "noop", "spin", "delay", "echo", "lookup" }[id % 5];
+            method = new[] { "noop", "spin", "delay", "echo", "lookup", "collect" }[id % 6];
         if (method is "noop" or "spin" or "delay")
         {
             Interlocked.Increment(ref expected);
@@ -144,6 +159,17 @@ static class Client
                 await call.RequestStream.WriteAsync(new Req { Id = id, SentNs = NowNs() });
             await call.RequestStream.CompleteAsync();
             await reader;
+        }
+        else if (method == "collect")
+        {
+            var n = Math.Max(echoCount, 1);
+            Interlocked.Increment(ref expected);
+            using var call = c.Collect();
+            for (var i = 0; i < n; i++)
+                await call.RequestStream.WriteAsync(new Req { Id = id, SentNs = NowNs() });
+            await call.RequestStream.CompleteAsync();
+            var r = await call.ResponseAsync;
+            Got(r.Id == id && r.Count == n, r.SentNs);
         }
         else
         {

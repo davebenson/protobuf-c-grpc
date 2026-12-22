@@ -123,6 +123,7 @@ enum Method {
     Delay,
     Echo,
     Lookup,
+    Collect,
 }
 
 fn method_for(name: &str, id: i64) -> Method {
@@ -132,8 +133,9 @@ fn method_for(name: &str, id: i64) -> Method {
         "delay" => Method::Delay,
         "echo" => Method::Echo,
         "lookup" => Method::Lookup,
-        _ => [Method::Noop, Method::Spin, Method::Delay, Method::Echo, Method::Lookup]
-            [(id % 5) as usize], // mixed
+        "collect" => Method::Collect,
+        _ => [Method::Noop, Method::Spin, Method::Delay, Method::Echo, Method::Lookup, Method::Collect]
+            [(id % 6) as usize], // mixed
     }
 }
 
@@ -150,20 +152,20 @@ struct Service;
 impl Stress for Service {
     async fn noop(&self, req: Request<Req>) -> Result<Response<Rsp>, Status> {
         let r = req.into_inner();
-        Ok(Response::new(Rsp { id: r.id, sent_ns: r.sent_ns }))
+        Ok(Response::new(Rsp { id: r.id, sent_ns: r.sent_ns, count: 0 }))
     }
 
     async fn spin(&self, req: Request<Req>) -> Result<Response<Rsp>, Status> {
         let r = req.into_inner();
         let end = Instant::now() + Duration::from_millis(r.duration_ms.max(0) as u64);
         tokio::task::block_in_place(|| while Instant::now() < end {});
-        Ok(Response::new(Rsp { id: r.id, sent_ns: r.sent_ns }))
+        Ok(Response::new(Rsp { id: r.id, sent_ns: r.sent_ns, count: 0 }))
     }
 
     async fn delay(&self, req: Request<Req>) -> Result<Response<Rsp>, Status> {
         let r = req.into_inner();
         tokio::time::sleep(Duration::from_millis(r.duration_ms.max(0) as u64)).await;
-        Ok(Response::new(Rsp { id: r.id, sent_ns: r.sent_ns }))
+        Ok(Response::new(Rsp { id: r.id, sent_ns: r.sent_ns, count: 0 }))
     }
 
     type EchoStream = RspStream;
@@ -171,8 +173,22 @@ impl Stress for Service {
     async fn echo(&self, req: Request<Streaming<Req>>) -> Result<Response<RspStream>, Status> {
         let out = req
             .into_inner()
-            .map(|r| r.map(|r| Rsp { id: r.id, sent_ns: r.sent_ns }));
+            .map(|r| r.map(|r| Rsp { id: r.id, sent_ns: r.sent_ns, count: 0 }));
         Ok(Response::new(Box::pin(out)))
+    }
+
+    // One answer for the stream: the first message's call, and how many came.
+    async fn collect(&self, req: Request<Streaming<Req>>) -> Result<Response<Rsp>, Status> {
+        let mut s = req.into_inner();
+        let mut rsp = Rsp { id: 0, sent_ns: 0, count: 0 };
+        while let Some(r) = s.message().await? {
+            if rsp.count == 0 {
+                rsp.id = r.id;
+                rsp.sent_ns = r.sent_ns;
+            }
+            rsp.count += 1;
+        }
+        Ok(Response::new(rsp))
     }
 
     type LookupStream = AddressStream;
@@ -304,6 +320,22 @@ async fn one_call(
                     }
                 }
                 Err(s) => shared.failed("Echo", &s),
+            }
+        }
+        Method::Collect => {
+            let n = o.echo_count.max(1);
+            let (tx, rx) = tokio::sync::mpsc::channel::<Req>(n);
+            for _ in 0..n {
+                let _ = tx.send(Req { id, sent_ns: now_ns(), duration_ms: 0 }).await;
+            }
+            drop(tx); // the end of the request stream
+            shared.expected.fetch_add(1, Ordering::Relaxed);
+            match client.collect(ReceiverStream::new(rx)).await {
+                Ok(r) => {
+                    let r = r.into_inner();
+                    shared.reply(r.id == id && r.count == n as i64, r.sent_ns);
+                }
+                Err(s) => shared.failed("Collect", &s),
             }
         }
         Method::Lookup => {

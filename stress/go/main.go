@@ -111,7 +111,7 @@ func methodFor(name string, id int64) string {
 	if name != "mixed" {
 		return name
 	}
-	return [...]string{"noop", "spin", "delay", "echo", "lookup"}[id%5]
+	return [...]string{"noop", "spin", "delay", "echo", "lookup", "collect"}[id%6]
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +147,24 @@ func (service) Echo(st grpc.BidiStreamingServer[pb.Req, pb.Rsp]) error {
 		if err := st.Send(&pb.Rsp{Id: r.Id, SentNs: r.SentNs}); err != nil {
 			return err
 		}
+	}
+}
+
+// Collect: one answer for the stream, for the first message's call, counting them.
+func (service) Collect(st grpc.ClientStreamingServer[pb.Req, pb.Rsp]) error {
+	rsp := &pb.Rsp{}
+	for {
+		r, err := st.Recv()
+		if err == io.EOF {
+			return st.SendAndClose(rsp)
+		}
+		if err != nil {
+			return err
+		}
+		if rsp.Count == 0 {
+			rsp.Id, rsp.SentNs = r.Id, r.SentNs
+		}
+		rsp.Count++
 	}
 }
 
@@ -267,6 +285,28 @@ func oneCall(c pb.StressClient, t *totals, o *options, id int64) {
 		}
 		st.CloseSend()
 		<-done
+	case "collect":
+		n := o.echoCount
+		if n < 1 {
+			n = 1
+		}
+		t.expected.Add(1)
+		st, err := c.Collect(ctx)
+		if err != nil {
+			t.failed("Collect", err)
+			return
+		}
+		for i := 0; i < n; i++ {
+			if err := st.Send(&pb.Req{Id: id, SentNs: nowNs()}); err != nil {
+				break
+			}
+		}
+		r, err := st.CloseAndRecv()
+		if err != nil {
+			t.failed("Collect", err)
+			return
+		}
+		t.reply(r.Id == id && r.Count == int64(n), r.SentNs)
 	case "lookup":
 		first, last := queryFor(id)
 		t.expected.Add(countMatches(first, last))

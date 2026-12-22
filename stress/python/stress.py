@@ -56,6 +56,15 @@ class Service(stress_pb2_grpc.StressServicer):
         async for r in requests:
             yield pb.Rsp(id=r.id, sent_ns=r.sent_ns)
 
+    async def Collect(self, requests, context):
+        # one answer: the first message's call, and how many came
+        rsp = pb.Rsp()
+        async for r in requests:
+            if rsp.count == 0:
+                rsp.id, rsp.sent_ns = r.id, r.sent_ns
+            rsp.count += 1
+        return rsp
+
     async def Lookup(self, q, context):
         for r in book:
             if row_matches(r, q.first_name, q.last_name):
@@ -84,7 +93,7 @@ class Totals:
 async def one_call(stub, t, o, i):
     method = o.method
     if method == "mixed":
-        method = ("noop", "spin", "delay", "echo", "lookup")[i % 5]
+        method = ("noop", "spin", "delay", "echo", "lookup", "collect")[i % 6]
     if method in ("noop", "spin", "delay"):
         t.expected += 1
         call = {"noop": stub.Noop, "spin": stub.Spin, "delay": stub.Delay}[method]
@@ -103,6 +112,16 @@ async def one_call(stub, t, o, i):
             await call.write(pb.Req(id=i, sent_ns=time.monotonic_ns()))
         await call.done_writing()
         await reader
+    elif method == "collect":
+        n = max(o.echo_count, 1)
+        t.expected += 1
+
+        async def requests():
+            for _ in range(n):
+                yield pb.Req(id=i, sent_ns=time.monotonic_ns())
+
+        r = await stub.Collect(requests())
+        t.reply(r.id == i and r.count == n, r.sent_ns)
     else:
         first, last = query_for(i)
         matches = {r for r in book if row_matches(r, first, last)}

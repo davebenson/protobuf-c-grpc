@@ -14,8 +14,9 @@
 extern "C" {
 #endif
 
-typedef enum { M_NOOP, M_SPIN, M_DELAY, M_ECHO, M_LOOKUP, M_MIXED } Method;
-#define N_METHODS 6
+typedef enum { M_NOOP, M_SPIN, M_DELAY, M_ECHO, M_LOOKUP, M_COLLECT, M_MIXED } Method;
+#define N_METHODS 7
+#define N_MIXED 6		/* the methods that `mixed` goes through, in the order of the enum */
 extern const char *const method_names[N_METHODS];
 
 /* Which implementation plays the server, or a client: the ones linked into

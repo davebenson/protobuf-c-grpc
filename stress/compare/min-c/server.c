@@ -70,6 +70,7 @@ lookup(Stress__Stress__AsyncSvc *service, const Stress__Query *q,
 #define stress_spin NULL
 #define stress_delay NULL
 #define stress_echo NULL
+#define stress_collect NULL
 #define stress_lookup lookup
 
 int

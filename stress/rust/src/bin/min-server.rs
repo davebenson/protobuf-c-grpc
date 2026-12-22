@@ -59,6 +59,9 @@ impl Stress for Service {
     async fn echo(&self, _: Request<Streaming<Req>>) -> Result<Response<Self::EchoStream>, Status> {
         Err(Status::unimplemented(""))
     }
+    async fn collect(&self, _: Request<Streaming<Req>>) -> Result<Response<Rsp>, Status> {
+        Err(Status::unimplemented(""))
+    }
 }
 
 #[tokio::main]

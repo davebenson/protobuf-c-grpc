@@ -47,6 +47,14 @@ const service = {
     call.on('data', (r) => call.write(reply(r)));
     call.on('end', () => call.end());
   },
+  Collect: (call, done) => {
+    // one answer: the first message's call, and how many came
+    const rsp = { id: 0, sent_ns: 0, count: 0 };
+    call.on('data', (r) => {
+      if (rsp.count++ === 0) { rsp.id = r.id; rsp.sent_ns = r.sent_ns; }
+    });
+    call.on('end', () => done(null, rsp));
+  },
   Lookup: (call) => {
     const q = call.request;
     for (const r of book) {
@@ -82,7 +90,7 @@ function runClient(o) {
 
   function oneCall(id, finished) {
     let method = o.method;
-    if (method === 'mixed') method = ['noop', 'spin', 'delay', 'echo', 'lookup'][id % 5];
+    if (method === 'mixed') method = ['noop', 'spin', 'delay', 'echo', 'lookup', 'collect'][id % 6];
     const failed = (err) => {
       if (errors++ === 0) console.error(`client ${process.pid}: ${method} failed: ${err.message}`);
     };
@@ -93,6 +101,17 @@ function runClient(o) {
         if (err) failed(err); else got(r.id === id, r.sent_ns);
         finished();
       });
+      return;
+    }
+    if (method === 'collect') {
+      const n = Math.max(o['echo-count'], 1);
+      expected++;
+      const stream = client.Collect((err, r) => {
+        if (err) failed(err); else got(r.id === id && r.count === n, r.sent_ns);
+        finished();
+      });
+      for (let i = 0; i < n; i++) stream.write({ id, sent_ns: nowNs() });
+      stream.end();
       return;
     }
     let stream, first, last, matches;

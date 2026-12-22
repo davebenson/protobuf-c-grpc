@@ -142,6 +142,69 @@ stress_echo(Stress__Stress__AsyncSvc *s, ProtobufCPushStream *requests,
 	requests->consumer_data = responses;
 }
 
+/* Collect: the one answer says which call it is for (the first message's) and
+ * how many messages there were. */
+typedef struct {
+	int64_t id, sent_ns, count;
+	Stress__Rsp__AsyncSvcClosure closure;
+	void *closure_data;
+} CollectState;
+
+static void
+collect_message(ProtobufCPushStream *requests, const ProtobufCMessage *msg)
+{
+	CollectState *cs = requests->consumer_data;
+	const Stress__Req *req = (const Stress__Req *) msg;
+
+	if (cs->count++ == 0) {
+		cs->id = req->id;
+		cs->sent_ns = req->sent_ns;
+	}
+}
+
+static void
+collect_end(ProtobufCPushStream *requests)
+{
+	CollectState *cs = requests->consumer_data;
+	Stress__Rsp rsp = STRESS__RSP__INIT;
+
+	rsp.id = cs->id;
+	rsp.sent_ns = cs->sent_ns;
+	rsp.count = cs->count;
+	cs->closure(&rsp, NULL, cs->closure_data);
+}
+
+static void
+collect_error(ProtobufCPushStream *requests, const ProtobufCError *error)
+{
+	CollectState *cs = requests->consumer_data;
+
+	cs->closure(NULL, error, cs->closure_data);
+}
+
+static void
+collect_destroy(ProtobufCPushStream *requests)
+{
+	free(requests->consumer_data);
+}
+
+static void
+stress_collect(Stress__Stress__AsyncSvc *s, ProtobufCPushStream *requests,
+	       Stress__Rsp__AsyncSvcClosure closure, void *d)
+{
+	CollectState *cs = calloc(1, sizeof *cs);
+	(void) s;
+
+	test_assert(cs != NULL);
+	cs->closure = closure;
+	cs->closure_data = d;
+	requests->message = collect_message;
+	requests->end = collect_end;
+	requests->error = collect_error;
+	requests->consumer_data = cs;
+	requests->consumer_destroy = collect_destroy;
+}
+
 /* Runs in the server process: says "ready" on `out_fd` once it listens, then
  * serves until it is killed. */
 void
@@ -192,6 +255,20 @@ on_rsp(const Stress__Rsp *rsp, const ProtobufCError *error, void *closure_data)
 		return;
 	replies_got++;
 	if (rsp->id != (int64_t) (intptr_t) closure_data)
+		wrong_replies++;
+	latency_record(rsp->sent_ns);
+}
+
+/* The one answer of a Collect: for the call, and counting every message sent. */
+static void
+on_collected(const Stress__Rsp *rsp, const ProtobufCError *error, void *closure_data)
+{
+	(void) error;
+	if (rsp == NULL)
+		return;
+	replies_got++;
+	if (rsp->id != (int64_t) (intptr_t) closure_data ||
+	    rsp->count != (int64_t) (cfg.echo_count > 0 ? cfg.echo_count : 1))
 		wrong_replies++;
 	latency_record(rsp->sent_ns);
 }
@@ -258,6 +335,19 @@ start_one(void)
 		stress__stress__async_svc__lookup(svc, &q, test_responses(
 			&stress__address__descriptor,
 			(ProtobufCAsyncSvcClosure) on_address, tag));
+		break;
+	}
+	case M_COLLECT: {
+		TestUp *in = test_up(&stress__req__descriptor);
+		int i, n = cfg.echo_count > 0 ? cfg.echo_count : 1;
+
+		stress__stress__async_svc__collect(svc, in->stream, on_collected, tag);
+		replies_expected++;
+		for (i = 0; i < n; i++) {
+			req.sent_ns = now_ns();
+			test_send(in, &req.base);
+		}
+		test_end(in);
 		break;
 	}
 	default: {

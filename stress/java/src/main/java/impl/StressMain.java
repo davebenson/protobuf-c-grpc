@@ -79,6 +79,22 @@ public final class StressMain {
             };
         }
 
+        /** One answer: the first message's call, and how many came. */
+        @Override public StreamObserver<Req> collect(StreamObserver<Rsp> out) {
+            return new StreamObserver<Req>() {
+                private final Rsp.Builder rsp = Rsp.newBuilder();
+                private long n;
+                @Override public void onNext(Req r) {
+                    if (n++ == 0) rsp.setId(r.getId()).setSentNs(r.getSentNs());
+                }
+                @Override public void onError(Throwable t) { }
+                @Override public void onCompleted() {
+                    out.onNext(rsp.setCount(n).build());
+                    out.onCompleted();
+                }
+            };
+        }
+
         @Override public void lookup(Query q, StreamObserver<Address> out) {
             for (String[] r : book) {
                 if (!rowMatches(r, q.getFirstName(), q.getLastName())) continue;
@@ -128,7 +144,7 @@ public final class StressMain {
     static void oneCall(StressGrpc.StressStub stub, Totals t, Semaphore slots, String method,
                         long id, int durationMs, int echoCount) {
         if (method.equals("mixed"))
-            method = new String[] {"noop", "spin", "delay", "echo", "lookup"}[(int) (id % 5)];
+            method = new String[] {"noop", "spin", "delay", "echo", "lookup", "collect"}[(int) (id % 6)];
         Replies<Rsp> rsp = new Replies<>(r -> t.reply(r.getId() == id, r.getSentNs()), t, slots);
         Req.Builder req = Req.newBuilder().setId(id).setDurationMs(durationMs);
         switch (method) {
@@ -139,6 +155,14 @@ public final class StressMain {
                 t.expect(echoCount);
                 StreamObserver<Req> out = stub.echo(rsp);
                 for (int i = 0; i < echoCount; i++) out.onNext(req.setSentNs(System.nanoTime()).build());
+                out.onCompleted();
+            }
+            case "collect" -> {
+                final int n = Math.max(echoCount, 1);
+                t.expect(1);
+                StreamObserver<Req> out = stub.collect(new Replies<Rsp>(
+                    r -> t.reply(r.getId() == id && r.getCount() == n, r.getSentNs()), t, slots));
+                for (int i = 0; i < n; i++) out.onNext(req.setSentNs(System.nanoTime()).build());
                 out.onCompleted();
             }
             default -> {

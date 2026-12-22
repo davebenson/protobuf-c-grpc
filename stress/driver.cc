@@ -7,7 +7,7 @@
  *                 [-S c|cpp] [-C c|cpp] [-P port] [-t seconds]
  *
  *   -n  number of client processes                       (default 1)
- *   -m  noop | spin | delay | echo | lookup | mixed      (default noop)
+ *   -m  noop | spin | delay | echo | lookup | collect | mixed   (default noop)
  *         noop   the server answers at once
  *         spin   the server busy-waits for -d milliseconds, then answers
  *         delay  the server answers after -d milliseconds, from a timer
@@ -15,11 +15,13 @@
  *         lookup address book: the request is a name, the response is a
  *                stream of that person's address records, read from the
  *                -f file (the client checks every record and the count)
+ *         collect client stream: -c request messages, one answer for all
+ *                (it says how many it got, which the client checks)
  *         mixed  rotate through all of the above
  *   -p  requests each client keeps in flight             (default 10)
  *   -r  responses each client waits for before it stops  (default 1000)
  *   -d  duration for spin and delay, in milliseconds     (default 1)
- *   -c  messages per echo call                           (default 4)
+ *   -c  messages per echo or collect call                (default 4)
  *   -f  address book, tab separated: first_name last_name street city
  *       state zip phone; '#' starts a comment line  (default addresses.tsv
  *       next to this program's sources; needed by lookup and mixed)
@@ -94,7 +96,7 @@ static void
 usage(const char *prog)
 {
 	fprintf(stderr,
-		"usage: %s [-n clients] [-m noop|spin|delay|echo|lookup|mixed]\n"
+		"usage: %s [-n clients] [-m noop|spin|delay|echo|lookup|collect|mixed]\n"
 		"          [-p pending] [-r requests] [-d duration_ms] [-c echo_messages]\n"
 		"          [-f addresses.tsv] [-g glitch_limit] [-S impl] [-C impl] [-P port]\n"
 		"          [-t seconds]\n", prog);

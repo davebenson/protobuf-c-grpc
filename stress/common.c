@@ -14,7 +14,7 @@
 #include "common.h"
 
 const char *const method_names[N_METHODS] = {
-	"noop", "spin", "delay", "echo", "lookup", "mixed"
+	"noop", "spin", "delay", "echo", "lookup", "collect", "mixed"
 };
 const char *const impl_names[2] = { "c", "cpp" };
 
@@ -40,8 +40,8 @@ now_us_gtod(void)
 Method
 method_for(int64_t id)
 {
-	/* mixed: noop, spin, delay, echo, lookup in turn */
-	return cfg.method == M_MIXED ? (Method) (id % 5) : cfg.method;
+	/* mixed: noop, spin, delay, echo, lookup, collect in turn */
+	return cfg.method == M_MIXED ? (Method) (id % N_MIXED) : cfg.method;
 }
 
 /* ------------------------------------------------------------------ */
