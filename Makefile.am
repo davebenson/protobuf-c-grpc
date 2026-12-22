@@ -918,8 +918,14 @@ t_test_load_SOURCES = t/load.c t/loop-backend-poll.c
 nodist_t_test_load_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_load_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_load_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
-EXTRA_DIST += t/load.c t/orca.c
+EXTRA_DIST += t/load.c t/orca.c t/lb-orca.c
 if PBC_FEATURES
+check_PROGRAMS += t/test-lb-orca
+TESTS += t/test-lb-orca
+t_test_lb_orca_SOURCES = t/lb-orca.c t/loop-backend-poll.c
+nodist_t_test_lb_orca_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_lb_orca_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_lb_orca_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 check_PROGRAMS += t/test-orca
 TESTS += t/test-orca
 t_test_orca_SOURCES = t/orca.c t/loop-backend-poll.c

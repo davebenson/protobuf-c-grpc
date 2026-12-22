@@ -50,7 +50,8 @@ typedef ProtobufCGrpcSubchannelState SubchannelState;
 #define SUBCHANNEL_BACKOFF PROTOBUF_C_GRPC_SUBCHANNEL_BACKOFF
 #define SUBCHANNEL_GONE PROTOBUF_C_GRPC_SUBCHANNEL_GONE
 
-typedef struct Subchannel {
+typedef struct Subchannel Subchannel;
+struct Subchannel {
 	SubchannelEnv *env;
 	char *host;				/* owned */
 	char *address;				/* "host:port", for the events (owned) */
@@ -61,6 +62,12 @@ typedef struct Subchannel {
 	 * balancer asks its resolver to look again) */
 	void (*trouble)(void *arg);
 	void *trouble_arg;
+	/* optional: a call began on a connection of the subchannel, and one ended (`orca_b64`: the report of its trailers).
+	 * Calls of connections that are winding down are told too. */
+	void (*call_started)(void *arg, struct Subchannel *s, const ProtobufCSvcDescriptor *service);
+	void (*call_ended)(void *arg, struct Subchannel *s, const ProtobufCSvcDescriptor *service,
+			   ProtobufCErrorCode status, const char *orca_b64);
+	void *call_arg;
 	bool announced;				/* the observers know of it (SUBCHANNEL_STATE events are for the subchannels that are used) */
 	bool retired;				/* no more calls: it closes when its calls are done */
 	SubchannelState state;
@@ -73,7 +80,7 @@ typedef struct Subchannel {
 	ProtobufCGrpc__Failure last_failure;	/* what the last attempt died of */
 	size_t pending_closes;			/* pumps still closing */
 	ConnPump *draining;			/* connections finishing their last calls */
-} Subchannel;
+};
 
 /* `host` is the subchannel's from now on. */
 void protobuf_c_grpc__subchannel_init(Subchannel *s, SubchannelEnv *env, char *host, unsigned port);

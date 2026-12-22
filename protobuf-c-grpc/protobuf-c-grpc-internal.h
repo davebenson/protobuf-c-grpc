@@ -572,6 +572,22 @@ ProtobufCErrorCode protobuf_c_grpc__orca_rec_set_in(void *rec, int map, const ch
 /* The base64 of the report that goes with a call's trailers (malloc'd), or NULL if the server sends none. */
 char *protobuf_c_grpc__orca_call_trailer(ProtobufCGrpcServer *server, const void *call_rec);
 
+/* A client connection tells `started` when a call begins on it and `ended` when it is over (with the ORCA report
+ * of its trailers as base64, if it had one): for what counts the calls of a connection, a subchannel. */
+void protobuf_c_grpc__conn_set_call_hooks(ProtobufCGrpcConn *conn,
+					  void (*started)(void *arg, const ProtobufCSvcDescriptor *service),
+					  void (*ended)(void *arg, const ProtobufCSvcDescriptor *service,
+							ProtobufCErrorCode status, const char *orca_b64),
+					  void *arg);
+/* The ID that the next call of a connection's own service (protobuf_c_grpc_conn_client_service()) will have, taken from the
+ * client's numbers, which the connection's calls share a table with (a connection of a client counts by itself otherwise,
+ * and its IDs could be those of the client's calls). To cancel such a call with protobuf_c_grpc_conn_call_cancel(). */
+int64_t protobuf_c_grpc__conn_reserve_call_id(ProtobufCGrpcConn *conn, ProtobufCGrpcClient *client);
+/* orca.c: the report of a trailer (base64) as a message, to free with protobuf_c_message_free_unpacked(); NULL if it is none
+ * or does not parse. Without protobuf-c 1.5.3 always NULL. */
+struct Xds__Data__Orca__V3__OrcaLoadReport;
+struct Xds__Data__Orca__V3__OrcaLoadReport *protobuf_c_grpc__orca_parse_trailer(const char *b64);
+
 /* A server connection starts to wind down (GOAWAY, then wait for its calls, then close): what idleness and age do. */
 void protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why);
 

@@ -254,8 +254,10 @@ code is refined and measured again. In the order of work agreed (December 2026):
    - [x] **ORCA, the server side** ([ORCA.md](ORCA.md); `t/orca.c`, `t/load.c`): opt-in per-call report in the trailers,
      `OpenRcaService`, recorders for the server and for a call, built-in `application_utilization`/rps/eps from
      `protobuf_c_grpc_server_get_load()` (the figures that health will share). Needs protobuf-c 1.5.3.
-   - [ ] **ORCA, the client side**: the policy interface first gets a call-finished notice with the trailers and an OOB
-     subscription; then `weighted_round_robin` (A58); `least_request` (A48) is the cheap complement.
+   - [x] **ORCA, the policy interface**: `call_finished` (status and the parsed report of the trailers), the subchannel's
+     `n_calls`, and `oob_interval_ms`/`oob_report`, with the client running the out-of-band streams (`t/lb-orca.c`).
+   - [ ] **ORCA, `weighted_round_robin`** (A58) and `least_request` (A48): policies over the interface above; the
+     service config selects them.
    - [ ] **Load shedding / back-pressure** from finer stats (queue depth, wait time, per method): health is a first source,
      not the mechanism.
 5. [ ] **Channelz**, `grpc.channelz.v1`, over the statistics that the server and the client keep, for

@@ -369,6 +369,23 @@ protobuf_c_grpc__orca_call_trailer(ProtobufCGrpcServer *server, const void *call
 	return text;
 }
 
+Xds__Data__Orca__V3__OrcaLoadReport *
+protobuf_c_grpc__orca_parse_trailer(const char *b64)
+{
+	Xds__Data__Orca__V3__OrcaLoadReport *rpt;
+	size_t len;
+	uint8_t *bin;
+
+	if (b64 == NULL)
+		return NULL;
+	bin = protobuf_c_grpc_bin_header_decode(strlen(b64), b64, &len);
+	if (bin == NULL)
+		return NULL;
+	rpt = xds__data__orca__v3__orca_load_report__unpack(NULL, len, bin);
+	free(bin);
+	return rpt;
+}
+
 /* ---- the out-of-band stream ---- */
 
 /* A stream under way. It can outlive the server (a cancelled stream is finished by the producer, from the loop, when it

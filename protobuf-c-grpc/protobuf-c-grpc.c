@@ -87,6 +87,12 @@ struct ProtobufCGrpcConn {
 	/* the peer says to start no more calls here */
 	void (*goaway)(void *);
 	void *goaway_data;
+	/* client: told when a call starts on the connection and when it ends (a subchannel counts them for its load
+	 * balancer); `arg` is given back */
+	void (*call_started)(void *arg, const ProtobufCSvcDescriptor *service);
+	void (*call_ended)(void *arg, const ProtobufCSvcDescriptor *service, ProtobufCErrorCode status,
+			   const char *orca_b64);
+	void *call_hook_arg;
 	/* told when something was queued for the peer (see ng_out) */
 	void (*wake)(void *);
 	void *wake_data;
@@ -170,6 +176,12 @@ struct Stream {
 	Stream *prev, *next;
 	int refs;
 	bool is_server;
+	/* client: the connection's owner (a subchannel) counted the start of this call, and is told its end (the
+	 * hook and its data are the call's own, as the connection may be gone by then) */
+	void (*hook_end)(void *arg, const ProtobufCSvcDescriptor *service, ProtobufCErrorCode status,
+			 const char *orca_b64);
+	void *hook_arg;
+	const ProtobufCSvcDescriptor *hook_service;
 	int64_t stream_id;
 	const ProtobufCSvcMethodDescriptor *method;
 	ProtobufCGrpcValidator *vreq;	/* checks of the messages the call receives (server) or
@@ -251,6 +263,8 @@ struct CallAttempt {
 	int http_status;
 	int grpc_status;		/* -1 until seen */
 	char *grpc_message;
+	char *orca_b64;			/* client: the ORCA report in the trailers (`endpoint-load-metrics-bin`), if the connection's owner
+					 * wants it (malloc'd) */
 	void *grpc_details;		/* client: the ProtobufCGrpcStatus of `grpc-status-details-bin`, until
 					 * it is given to the error of the call (protobuf-c 1.5.3) */
 	/* client: the headers of the response */
@@ -979,11 +993,29 @@ call_note_received(size_t len, Stream *c)
 	}
 }
 
+/* A client call has started on its connection: if the connection's owner counts them, it is told (and told of the end). */
+static void
+call_hook_begin(Stream *c, const ProtobufCSvcDescriptor *d)
+{
+	if (c->is_server || c->conn == NULL || c->conn->call_started == NULL)
+		return;
+	c->hook_end = c->conn->call_ended;
+	c->hook_arg = c->conn->call_hook_arg;
+	c->hook_service = d;
+	c->conn->call_started(c->conn->call_hook_arg, d);
+}
+
 /* The call's final status is determined: say so, once. */
 static void
 call_mark_done(Stream *c, int status, const char *message)
 {
 	c->done = 1;
+	if (c->hook_end != NULL) {
+		void (*end)(void *, const ProtobufCSvcDescriptor *, ProtobufCErrorCode, const char *) = c->hook_end;
+
+		c->hook_end = NULL;
+		end(c->hook_arg, c->hook_service, (ProtobufCErrorCode) status, CLIENT_OF(c)->orca_b64);
+	}
 	if (c->is_server)
 		invocation_ended(SERVER_OF(c), status);
 	if (call_wants(c, PROTOBUF_C_GRPC_EVENT_CALL_ENDED,
@@ -1305,6 +1337,7 @@ call_unref(Stream *c)
 		CallAttempt *a = CLIENT_OF(c);
 
 		free(a->grpc_message);
+		free(a->orca_b64);
 #if PROTOBUF_C_GRPC_HAVE_REGISTRY
 		protobuf_c_grpc_status_free(a->grpc_details);
 #endif
@@ -4310,6 +4343,7 @@ client_call_start_attempt(ClientCall *cc)
 	obs = cs->client ? protobuf_c_grpc__client_obs(cs->client) : conn->obs;
 	n->s.call_id = cc->call_id;
 	call_count_start(&n->s, obs, d, cc->method_index, cc->n_req_headers, cc->req_headers);
+	call_hook_begin(&n->s, d);
 	n->s.method = cc->method;
 	n->s.method_index = cc->method_index;
 	n->s.vreq = cc->vreq;
@@ -5021,6 +5055,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	/* a call from another thread has its ID, and may have heard it */
 	c->s.call_id = t->call_id != 0 ? t->call_id : new_call_id(t);
 	call_count_start(&c->s, obs, d, index, t->n_request_headers, t->request_headers);
+	call_hook_begin(&c->s, d);
 	c->s.method = m;
 	c->s.method_index = index;
 	if (cs->validators != NULL) {
@@ -5535,6 +5570,11 @@ client_collect_header(CallAttempt *c, const nghttp2_vec *n, const nghttp2_vec *v
 {
 	char *name, *value;
 
+	if (c->s.hook_end != NULL && !c->s.done && n->len == 25 &&
+	    memcmp(n->base, "endpoint-load-metrics-bin", 25) == 0) {
+		free(c->orca_b64);		/* the last one counts */
+		c->orca_b64 = xstrndup(v->len, v->base);
+	}
 	if ((c->call->headers_func == NULL &&
 	     !call_wants(&c->s, PROTOBUF_C_GRPC_EVENT_CALL_HEADERS, PROTOBUF_C_GRPC_LOG_DEBUG)) ||
 	    c->s.done || c->call->cancelled || header_is_ours(n))
@@ -6137,6 +6177,36 @@ protobuf_c_grpc__conn_load(const ProtobufCGrpcConn *conn, size_t *open_streams, 
 	*buffered = conn->out_buffered;
 	*max_buffered = cmax == SIZE_MAX ? 0 : cmax;
 }
+
+void
+protobuf_c_grpc__conn_set_call_hooks(ProtobufCGrpcConn *conn,
+				     void (*started)(void *arg, const ProtobufCSvcDescriptor *service),
+				     void (*ended)(void *arg, const ProtobufCSvcDescriptor *service,
+						   ProtobufCErrorCode status, const char *orca_b64),
+				     void *arg)
+{
+	conn->call_started = started;
+	conn->call_ended = ended;
+	conn->call_hook_arg = arg;
+}
+
+int64_t
+protobuf_c_grpc__conn_reserve_call_id(ProtobufCGrpcConn *conn, ProtobufCGrpcClient *client)
+{
+	int64_t id = protobuf_c_grpc__client_new_call_id(client);
+
+	conn->last_call_id = id - 1;		/* the next call that the connection's service makes is this one */
+	return id;
+}
+
+#if !PROTOBUF_C_GRPC_HAVE_REGISTRY
+struct Xds__Data__Orca__V3__OrcaLoadReport *
+protobuf_c_grpc__orca_parse_trailer(const char *b64)
+{
+	(void) b64;
+	return NULL;
+}
+#endif
 
 void
 protobuf_c_grpc__conn_begin_drain(ProtobufCGrpcConn *conn, const char *why)

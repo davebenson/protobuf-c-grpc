@@ -372,6 +372,25 @@ subchannel_connected(void *arg, void *stream, int error)
 	subchannel_set_state(s, SUBCHANNEL_READY);
 }
 
+static void
+subchannel_call_started(void *arg, const ProtobufCSvcDescriptor *service)
+{
+	Subchannel *s = arg;
+
+	if (s->call_started != NULL)
+		s->call_started(s->call_arg, s, service);
+}
+
+static void
+subchannel_call_ended(void *arg, const ProtobufCSvcDescriptor *service, ProtobufCErrorCode status,
+		      const char *orca_b64)
+{
+	Subchannel *s = arg;
+
+	if (s->call_ended != NULL)
+		s->call_ended(s->call_arg, s, service, status, orca_b64);
+}
+
 static int
 subchannel_start_connect(Subchannel *s)
 {
@@ -388,6 +407,8 @@ subchannel_start_connect(Subchannel *s)
 	protobuf_c_grpc__conn_set_address(conn, s->address);
 	s->attempt_id = protobuf_c_grpc__conn_id(conn);
 	protobuf_c_grpc__conn_set_accept_state(conn, env->accept);	/* kept from one to the next */
+	if (s->call_started != NULL)	/* only for an owner that counts them (a load balancer): else no cost */
+		protobuf_c_grpc__conn_set_call_hooks(conn, subchannel_call_started, subchannel_call_ended, s);
 	if (env->io->connect(env->io, s->host, s->port, subchannel_connected, s,
 			     &s->connect_handle) != 0) {
 		protobuf_c_grpc_conn_free(conn);

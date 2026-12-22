@@ -30,6 +30,7 @@
 #define PROTOBUF_C_GRPC_LB_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <protobuf-c-grpc/protobuf-c-grpc-client.h>
 
@@ -159,7 +160,15 @@ const ProtobufCGrpcLbAddress *protobuf_c_grpc_lb_subchannel_address(const Protob
  *  picked). Nothing if it is not idle. */
 void protobuf_c_grpc_lb_subchannel_connect(ProtobufCGrpcLbSubchannel *subchannel);
 
+/** How many calls are under way on a subchannel's connections (those that a policy gave it, and, while a connection winds down
+ *  after a GOAWAY, those that are finishing on it). Not counted: the library's own calls for ORCA's out-of-band reports. */
+size_t protobuf_c_grpc_lb_subchannel_n_calls(const ProtobufCGrpcLbSubchannel *subchannel);
+
 typedef struct ProtobufCGrpcLbPolicy ProtobufCGrpcLbPolicy;
+
+/** The ORCA report of a backend (protobuf-c-grpc-orca.h, docs/ORCA.md): include
+ *  `xds/data/orca/v3/orca_load_report.pb-c.h` to read it. */
+struct Xds__Data__Orca__V3__OrcaLoadReport;
 
 /** Chooses where a call goes. */
 struct ProtobufCGrpcLbPolicy {
@@ -171,6 +180,31 @@ struct ProtobufCGrpcLbPolicy {
 	 *  idle is connected by being picked; a call given to one that is connecting waits for it. */
 	ProtobufCGrpcLbSubchannel *(*pick)(ProtobufCGrpcLbPolicy *self);
 	void (*destroy)(ProtobufCGrpcLbPolicy *self);
+
+	/*
+	 * The following are optional, and for a policy that wants to know how loaded the backends are; a policy that
+	 * leaves them NULL and 0 is as it was. (Added after `destroy`: a policy made before has zeros.)
+	 */
+
+	/**
+	 * A call that was on `subchannel` is over, with `status` (the call's final status: a call that is retried is told once
+	 * for each attempt). `report` is the ORCA report that came with its trailers (`endpoint-load-metrics-bin`),
+	 * parsed, or NULL if there was none (or protobuf-c is older than 1.5.3); it is valid during the call only.
+	 * Not called for the library's own calls (the out-of-band stream). Do not free the client from it.
+	 */
+	void (*call_finished)(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *subchannel,
+			      ProtobufCErrorCode status, const struct Xds__Data__Orca__V3__OrcaLoadReport *report);
+	/**
+	 * The interval, in milliseconds, at which the policy wants the backends to report their load out of band (0: it does not,
+	 * and no stream is opened). The client keeps one `xds.service.orca.v3.OpenRcaService/StreamCoreMetrics` call open to each
+	 * subchannel that is ready, and gives each report to `oob_report`: see docs/ORCA.md. A server raises the interval to
+	 * its own minimum. The client looks at the field once an iteration of the loop, so a policy may change it: the streams
+	 * are restarted with the new interval. Needs protobuf-c 1.5.3.
+	 */
+	uint64_t oob_interval_ms;
+	/** A report from `subchannel`'s out-of-band stream; valid during the call only. */
+	void (*oob_report)(ProtobufCGrpcLbPolicy *self, ProtobufCGrpcLbSubchannel *subchannel,
+			   const struct Xds__Data__Orca__V3__OrcaLoadReport *report);
 };
 
 /** gRPC's `pick_first`: the first address that is not backing off, kept until it fails. */

@@ -1438,6 +1438,18 @@ if(BUILD_TESTS)
         add_test(NAME lb-${backend} COMMAND test-lb-${backend})
         set_tests_properties(lb-${backend} PROPERTIES TIMEOUT 60)
 
+        if(PROTOBUF_C_HAS_FEATURES)
+          add_executable(test-lb-orca t/lb-orca.c
+            t/loop-backend-${backend}.c
+            ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+          target_include_directories(test-lb-orca PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/t
+            ${CMAKE_CURRENT_BINARY_DIR}/examples)
+          target_link_libraries(test-lb-orca protobuf-c-grpc-lb protobuf-c-grpc-${lib})
+          add_test(NAME lb-orca COMMAND test-lb-orca)
+          set_tests_properties(lb-orca PROPERTIES TIMEOUT 120)
+        endif()
+
         add_executable(test-connectivity t/connectivity.c
           t/loop-backend-${backend}.c
           ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)

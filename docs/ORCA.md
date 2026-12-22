@@ -1,8 +1,8 @@
 # ORCA: telling clients how loaded a server is
 
 **Status:** the server side is implemented (`protobuf-c-grpc-orca.h`, `t/orca.c`; needs protobuf-c 1.5.3, as
-the registry does). The client side (a call-finished notice for policies, the out-of-band subscription, and
-`weighted_round_robin`) is design, below. It is read from gRFC A51 (custom backend metrics) and A58
+the registry does), and so is what a policy is given to use it: the call-finished notice, the call count and the
+out-of-band reports (`t/lb-orca.c`). `weighted_round_robin` itself is design, below. It is read from gRFC A51 (custom backend metrics) and A58
 (weighted round robin), and from the protos
 `xds/data/orca/v3/orca_load_report.proto` and `xds/service/orca/v3/orca.proto`, which are in `orca/` (without
 their validation annotations, which do not change the wire format). See [TODO.md](TODO.md), and
@@ -177,27 +177,30 @@ every interval whether or not it has calls (the server side is `oob_service`, ab
 That call is not something a policy can run for itself, because it has to live and die with the
 subchannel. So the library runs it, for a policy that asks:
 
-* **Asking.** The policy gives the interval it wants (`protobuf_c_grpc_lb_subscribe_oob(policy, interval_ms)`, 0 to
-  stop). Nothing is opened for a policy that does not ask.
+* **Asking.** The policy sets `oob_interval_ms` (a field of the policy, which it may change at any time; 0 stops).
+  Nothing is opened for a policy that does not ask.
 * **One stream for each subchannel**, opened when the subchannel is `READY`, and ended when it is
   lost or the server sends GOAWAY (it is then opened again on the next connection).
-* **Failures.** Other errors are retried with exponential backoff, which starts again after any
+* **Failures.** Other errors are retried with exponential backoff (1 s to 2 minutes), which starts again after any
   report has arrived. `UNIMPLEMENTED` means the backend does not offer ORCA: **not asked again on that
-  connection** (it is logged once, and a policy that is waiting for reports falls back to the per-call ones).
-* **The interval.** If several policies ask for different intervals, the shortest is used. The server may raise it to its own
-  minimum (30 s unless it was set). To change an interval the library ends the call and starts another.
+  connection**.
+* **The interval.** The server may raise it to its own minimum (30 s unless it was set). To change the interval the library
+  ends the call and starts another.
 * **Delivery.** Each report is given to the policy as `oob_report(self, subchannel, report)`, which also says which
   subchannel it is from, so that the policy can keep a weight for each.
 
 A report from either source updates the same weight, so a policy does not care which one it was: a backend that is busy with
 calls is heard from through them, and an idle one through the stream.
 
+(Two policies cannot ask at once: a client has one policy. If that changes, the shortest interval is the one to use.)
+
 #### How it is tested
 
-A small policy of the test's own subscribes, against a server with the `orca` option: a stream opens when the subchannel is
-`READY` and ends when it is lost or the server says GOAWAY; the interval is the shortest asked; reports arrive for a backend that
-gets no calls; `UNIMPLEMENTED` (a server without `oob_service`) is not retried; the per-call notice carries the parsed report and
-the status.
+`t/lb-orca.c`: a small policy of the test's own, two servers with the `orca` option and one without. It is told of each
+call's end with the status and the server's figure; hears the idle backends at its interval, each in its own figures;
+counts calls under way; changes its interval (the streams start again) and stops asking (none are left, and no report comes);
+a server without ORCA is asked once on a connection (`UNIMPLEMENTED`) and not again; and the stream is made again when a
+new server takes the place of one that went. Not covered: that the backoff starts again after a report.
 
 ### Other ways to use the same information
 

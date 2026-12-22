@@ -262,9 +262,30 @@ how loaded a server is.
 ### Writing one
 
 The structure is that of `round_robin` (`lb/protobuf-c-grpc-lb.c`, about 60 lines):
-keep the array in `update`, choose in `pick`. A policy that wants to know how loaded
-a server is has to count for itself: a policy is not told when a call ends, only
-which subchannel it picked.
+keep the array in `update`, choose in `pick`.
+
+### Knowing how loaded a backend is
+
+A policy that spreads calls by load needs more than `pick`. Three optional parts of the
+policy give it that; a policy that leaves them out is as it was.
+
+* **`protobuf_c_grpc_lb_subchannel_n_calls(subchannel)`**: the calls under way on the subchannel's
+  connections. (What a `least_request` policy compares: take the one of two with fewer.)
+* **`call_finished(self, subchannel, status, report)`**: told when a call is over, once for each *attempt*
+  (a retried call is told for every attempt, with that attempt's status). `report` is the backend's
+  [ORCA](ORCA.md) report from the call's trailers (`endpoint-load-metrics-bin`), parsed, or NULL if there
+  was none; include `xds/data/orca/v3/orca_load_report.pb-c.h` to read it. It is valid during the call only.
+* **`oob_interval_ms`** and **`oob_report(self, subchannel, report)`**: a policy that sets the interval gets a
+  report from every ready subchannel that many milliseconds apart (or more: a server has its own minimum), even
+  from those that get no calls. The client keeps one
+  `OpenRcaService/StreamCoreMetrics` call to each ready subchannel: it is made when the subchannel is ready, made
+  again (after a backoff of 1 s, doubling to 2 minutes, starting again once a report has arrived) if it fails or the
+  connection is lost, and not made again on a connection whose server says `UNIMPLEMENTED`. A policy may change
+  `oob_interval_ms` at any time: the streams are started again with the new one; 0 ends them. These calls are
+  not counted by `n_calls` and not told to `call_finished`. The client works on them at the iterations of the loop.
+
+None of these needs protobuf-c 1.5.3, but the reports do: older, `report` is always NULL and no
+stream is made.
 
 ## What a call sees
 

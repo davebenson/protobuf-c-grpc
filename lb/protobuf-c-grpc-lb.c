@@ -13,9 +13,17 @@
 #include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-main.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-lb.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-features.h"
 #include "protobuf-c-grpc-subchannel.h"
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+#include "xds/data/orca/v3/orca_load_report.pb-c.h"
+#include "xds/service/orca/v3/orca.pb-c.h"
+#include "xds/service/orca/v3/orca.svc.pb-c.h"
+#endif
 
 typedef struct LbSub LbSub;
+typedef struct Lb Lb;
+typedef struct LbOob LbOob;
 
 struct LbSub {
 	Subchannel sub;			/* first */
@@ -26,6 +34,18 @@ struct LbSub {
 	bool listed;			/* in the resolver's list now (else retired) */
 	bool was_listed;		/* in the list before the update that is under way */
 	LbSub *next;			/* all of them */
+	size_t n_calls;			/* under way on its connections (not the out-of-band stream) */
+	/* the out-of-band ORCA stream (see oob_sync()) */
+	LbOob *oob;			/* under way, or NULL */
+	uint64_t oob_interval_ms;	/* what it was started with */
+	void *oob_timer;		/* the wait before the next try (made when needed) */
+	bool oob_wait;			/* waiting for it */
+	uint64_t oob_backoff_ms;	/* the last wait; 0 after a report arrived */
+	uint64_t oob_conn_id;		/* the connection it runs on, or last ran on: the id of its attempt (a new connection may be at
+					 * the address of an old one, so the address says nothing) */
+	ProtobufCAsyncSvc *oob_svc;	/* its service of that connection (the connection's) */
+	uint64_t oob_off_conn_id;	/* the connection that said UNIMPLEMENTED: not asked again on it */
+	Lb *lb;
 };
 
 /* what the library has of it: the subchannel is the first member */
@@ -33,7 +53,7 @@ struct ProtobufCGrpcLbSubchannel {
 	LbSub s;
 };
 
-typedef struct Lb {
+struct Lb {
 	SubchannelEnv *env;
 	ProtobufCGrpcClient *client;
 	ProtobufCGrpcLbResolver *resolver;	/* NULL once stopped */
@@ -46,7 +66,7 @@ typedef struct Lb {
 	char *error_message;			/* the resolver's last failure, until a list comes */
 	bool have_list;				/* the resolver has given a list (it may be empty) */
 	char reason[512];			/* what lb_unavailable_reason() returns */
-} Lb;
+};
 
 /* the watcher is the balancer itself */
 struct ProtobufCGrpcLbWatcher {
@@ -97,6 +117,216 @@ lb_trouble(void *arg)
 		lb->resolver->resolve_now(lb->resolver);
 }
 
+/* ---- the calls of the subchannels, and the policy's notice of them ---- */
+
+static bool
+is_oob_service(const ProtobufCSvcDescriptor *service)
+{
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+	return service == &xds__service__orca__v3__open_rca_service__svc_descriptor;
+#else
+	(void) service;
+	return false;
+#endif
+}
+
+static void
+lb_call_started(void *arg, Subchannel *sub, const ProtobufCSvcDescriptor *service)
+{
+	(void) arg;
+	if (!is_oob_service(service))
+		((LbSub *) sub)->n_calls++;
+}
+
+static void
+lb_call_ended(void *arg, Subchannel *sub, const ProtobufCSvcDescriptor *service, ProtobufCErrorCode status,
+	      const char *orca_b64)
+{
+	Lb *lb = arg;
+	LbSub *s = (LbSub *) sub;
+
+	if (is_oob_service(service))
+		return;
+	if (s->n_calls > 0)
+		s->n_calls--;
+	if (lb->policy != NULL && lb->policy->call_finished != NULL) {
+		struct Xds__Data__Orca__V3__OrcaLoadReport *report = protobuf_c_grpc__orca_parse_trailer(orca_b64);
+
+		lb->policy->call_finished(lb->policy, (ProtobufCGrpcLbSubchannel *) s, status, report);
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+		if (report != NULL)
+			protobuf_c_message_free_unpacked(&report->base, NULL);
+#endif
+	}
+}
+
+size_t
+protobuf_c_grpc_lb_subchannel_n_calls(const ProtobufCGrpcLbSubchannel *subchannel)
+{
+	return subchannel->s.n_calls;
+}
+
+/* ---- the out-of-band stream of ORCA reports ---- */
+
+#if PROTOBUF_C_GRPC_HAVE_REGISTRY
+
+#define OOB_BACKOFF_FIRST_MS 1000
+#define OOB_BACKOFF_MAX_MS 120000
+
+/* One stream's consumer: lives as long as the stream (`sub` is NULL once the subchannel is gone). */
+struct LbOob {
+	LbSub *sub;
+	int64_t call_id;
+	bool cancelled_by_us;
+};
+
+static void
+oob_message(ProtobufCPushStream *st, const ProtobufCMessage *m)
+{
+	LbOob *o = st->consumer_data;
+	LbSub *s = o->sub;
+
+	if (s == NULL)
+		return;
+	s->oob_backoff_ms = 0;		/* heard from: a failure later starts the waits again */
+	if (s->lb->policy != NULL && s->lb->policy->oob_report != NULL)
+		s->lb->policy->oob_report(s->lb->policy, (ProtobufCGrpcLbSubchannel *) s,
+					  (const struct Xds__Data__Orca__V3__OrcaLoadReport *) m);
+}
+
+static void
+oob_retry_fire(void *arg)
+{
+	LbSub *s = arg;
+
+	s->oob_wait = false;		/* the next iteration of the loop starts it (oob_sync) */
+}
+
+/* The stream is over: ended by the server, failed, or cancelled by us. */
+static void
+oob_over(ProtobufCPushStream *st, const ProtobufCError *error)
+{
+	LbOob *o = st->consumer_data;
+	LbSub *s = o->sub;
+	ProtobufCGrpcIoSystem *io;
+
+	if (s == NULL)
+		return;
+	s->oob = NULL;
+	if (s->lb->shut_down || o->cancelled_by_us)
+		return;			/* (a stream that we ended starts again at once, with the new interval) */
+	if (error != NULL && error->code == PROTOBUF_C_ERROR_UNIMPLEMENTED) {
+		s->oob_off_conn_id = s->oob_conn_id;	/* the backend does not offer it: not on this connection again */
+		return;
+	}
+	s->oob_backoff_ms = s->oob_backoff_ms == 0 ? OOB_BACKOFF_FIRST_MS
+		: s->oob_backoff_ms * 2 > OOB_BACKOFF_MAX_MS ? OOB_BACKOFF_MAX_MS : s->oob_backoff_ms * 2;
+	io = s->lb->env->io;
+	if (s->oob_timer == NULL)
+		s->oob_timer = io->timer_new(io, oob_retry_fire, s);
+	if (s->oob_timer != NULL) {
+		s->oob_wait = true;
+		io->timer_start(io, s->oob_timer, s->oob_backoff_ms);
+	}
+}
+
+static void
+oob_end(ProtobufCPushStream *st)
+{
+	oob_over(st, NULL);
+}
+
+static void
+oob_error(ProtobufCPushStream *st, const ProtobufCError *error)
+{
+	oob_over(st, error);
+}
+
+static void
+oob_destroy(ProtobufCPushStream *st)
+{
+	free(st->consumer_data);
+}
+
+/* Start the stream on the subchannel's connection. */
+static void
+oob_start(LbSub *s, uint64_t interval_ms)
+{
+	ProtobufCGrpcConn *conn = s->sub.conn;
+	Xds__Service__Orca__V3__OrcaLoadReportRequest req = XDS__SERVICE__ORCA__V3__ORCA_LOAD_REPORT_REQUEST__INIT;
+	Google__Protobuf__Duration dur = GOOGLE__PROTOBUF__DURATION__INIT;
+	ProtobufCPushStream *st;
+	LbOob *o;
+
+	if (s->oob_conn_id != s->sub.attempt_id || s->oob_svc == NULL) {
+		s->oob_svc = protobuf_c_grpc_conn_client_service(conn, &xds__service__orca__v3__open_rca_service__svc_descriptor);
+		s->oob_conn_id = s->sub.attempt_id;
+		if (s->oob_svc == NULL)
+			return;
+		protobuf_c_grpc_client_service_set_timeout_ms(s->oob_svc, 0);	/* a stream with no end */
+	}
+	st = protobuf_c_push_stream_alloc(&xds__data__orca__v3__orca_load_report__descriptor, NULL);
+	o = calloc(1, sizeof *o);
+	if (st == NULL || o == NULL) {
+		free(o);
+		if (st != NULL)
+			protobuf_c_push_stream_cancel(st);
+		return;
+	}
+	o->sub = s;
+	o->call_id = protobuf_c_grpc__conn_reserve_call_id(conn, s->lb->client);
+	st->message = oob_message;
+	st->end = oob_end;
+	st->error = oob_error;
+	st->consumer_destroy = oob_destroy;
+	st->consumer_data = o;
+	dur.seconds = (int64_t) (interval_ms / 1000);
+	dur.nanos = (int32_t) (interval_ms % 1000) * 1000000;
+	req.report_interval = &dur;
+	s->oob = o;			/* before the call: it may fail at once */
+	s->oob_interval_ms = interval_ms;
+	xds__service__orca__v3__open_rca_service__async_svc__stream_core_metrics(s->oob_svc, &req, st);
+}
+
+/* Make the stream of a subchannel what the policy wants: one while the subchannel is ready and the policy asks for
+ * reports, none otherwise. Once an iteration of the loop. */
+static void
+oob_sync(Lb *lb, LbSub *s)
+{
+	uint64_t want = lb->policy != NULL ? lb->policy->oob_interval_ms : 0;
+	bool ready = !lb->shut_down && s->listed && s->sub.state == SUBCHANNEL_READY && s->sub.conn != NULL;
+
+	if (s->oob != NULL) {
+		if (!ready || want == 0 || want != s->oob_interval_ms) {
+			s->oob->cancelled_by_us = true;		/* it ends, and a new one starts if it is wanted */
+			if (s->oob_conn_id == s->sub.attempt_id)	/* (else the connection is gone, and the stream with it) */
+				protobuf_c_grpc_conn_call_cancel(s->sub.conn, s->oob->call_id);
+		}
+		return;
+	}
+	if (!ready || want == 0 || s->oob_wait ||
+	    (s->oob_off_conn_id != 0 && s->oob_off_conn_id == s->sub.attempt_id))
+		return;
+	oob_start(s, want);
+}
+
+/* The subchannel is going: the streams' consumers forget it. */
+static void
+oob_forget(LbSub *s, ProtobufCGrpcIoSystem *io)
+{
+	if (s->oob != NULL)
+		s->oob->sub = NULL;
+	s->oob = NULL;
+	if (s->oob_timer != NULL)
+		io->timer_free(io, s->oob_timer);
+	s->oob_timer = NULL;
+}
+
+#else
+static void oob_sync(Lb *lb, LbSub *s) { (void) lb; (void) s; }
+static void oob_forget(LbSub *s, ProtobufCGrpcIoSystem *io) { (void) s; (void) io; }
+#endif
+
 static LbSub *
 sub_new(Lb *lb, const ProtobufCGrpcLbAddress *a, char *key)
 {
@@ -117,6 +347,10 @@ sub_new(Lb *lb, const ProtobufCGrpcLbAddress *a, char *key)
 	protobuf_c_grpc__subchannel_announce(&s->sub);
 	s->sub.trouble = lb_trouble;
 	s->sub.trouble_arg = lb;
+	s->sub.call_started = lb_call_started;
+	s->sub.call_ended = lb_call_ended;
+	s->sub.call_arg = lb;
+	s->lb = lb;
 	s->addr.host = s->sub.host;
 	s->addr.port = a->port;
 	s->addr.server_name = s->server_name_copy;
@@ -128,6 +362,7 @@ sub_new(Lb *lb, const ProtobufCGrpcLbAddress *a, char *key)
 static void
 sub_free(LbSub *s)
 {
+	oob_forget(s, s->lb->env->io);
 	protobuf_c_grpc__subchannel_release(&s->sub);	/* the timers and the host */
 	free(s->key);
 	free(s->server_name_copy);
@@ -299,8 +534,10 @@ lb_flush(void *self)
 	Lb *lb = self;
 	LbSub *s;
 
-	for (s = lb->all; s != NULL; s = s->next)
+	for (s = lb->all; s != NULL; s = s->next) {
 		protobuf_c_grpc__subchannel_flush(&s->sub);
+		oob_sync(lb, s);
+	}
 	sweep(lb);
 }
 
