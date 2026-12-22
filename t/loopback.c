@@ -804,7 +804,7 @@ main(void)
 	{
 		/* paths: what a service's methods are under */
 		ProtobufCGrpcServer *reg = protobuf_c_grpc_server_new(NULL);
-		ProtobufCGrpcServiceOptions so = PROTOBUF_C_GRPC_SERVICE_OPTIONS_INIT;
+		ProtobufCGrpcAddServiceOptions so = PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT;
 		static const char *const bad[] = { "", "/", "x", "/a/", "/a//b", "/a b", "/a?b", "/a#b", "/a%2f", "/a\n" };
 		size_t k;
 

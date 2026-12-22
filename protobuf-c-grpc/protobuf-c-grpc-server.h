@@ -87,8 +87,8 @@ void protobuf_c_grpc_server_free(ProtobufCGrpcServer *server);
  * Options for protobuf_c_grpc_server_add_service(); see the note about options
  * structs above.
  */
-typedef struct ProtobufCGrpcServiceOptions {
-	/** sizeof(ProtobufCGrpcServiceOptions). */
+typedef struct ProtobufCGrpcAddServiceOptions {
+	/** sizeof(ProtobufCGrpcAddServiceOptions). */
 	size_t struct_size;
 	/**
 	 * The URL prefix that the service's methods are under: a method is at
@@ -100,10 +100,10 @@ typedef struct ProtobufCGrpcServiceOptions {
 	 * and may have several segments ("/api/v1/greeter"). Copied.
 	 */
 	const char *path;
-} ProtobufCGrpcServiceOptions;
+} ProtobufCGrpcAddServiceOptions;
 
-#define PROTOBUF_C_GRPC_SERVICE_OPTIONS_INIT \
-	{ sizeof(ProtobufCGrpcServiceOptions) }
+#define PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcAddServiceOptions) }
 
 /**
  * Register a service, which is looked up by its descriptor's full name, and
@@ -135,11 +135,11 @@ typedef struct ProtobufCGrpcServiceOptions {
  * path is already registered, or the path is not one.
  */
 void protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
-					const ProtobufCGrpcServiceOptions *options);
+					const ProtobufCGrpcAddServiceOptions *options);
 /** protobuf_c_grpc_server_add_service(), but a failure is returned: 0, or -1
  *  with the reason in `error` (which may be NULL). */
 int protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
-					   const ProtobufCGrpcServiceOptions *options,
+					   const ProtobufCGrpcAddServiceOptions *options,
 					   ProtobufCError *error);
 
 /**
@@ -335,7 +335,7 @@ struct ProtobufCGrpcServerOptions {
 	 * same handlers, with its own parser.
 	 *
 	 * A request is `POST <path>/<Method>`, where `path` is the service's
-	 * (ProtobufCGrpcServiceOptions::path; "/example.Greeter" by default), with a
+	 * (ProtobufCGrpcAddServiceOptions::path; "/example.Greeter" by default), with a
 	 * `Content-Type` that says how the body is written: `application/json`
 	 * (the canonical JSON mapping), or `application/x-protobuf` (also
 	 * `application/protobuf`, `application/proto` and `application/vnd.google.protobuf`:

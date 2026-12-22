@@ -394,7 +394,7 @@ test_service_path(void)
 		EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcServiceOptions under = PROTOBUF_C_GRPC_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcAddServiceOptions under = PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT;
 	ProtobufCGrpcClientServiceOptions cu =
 		PROTOBUF_C_GRPC_CLIENT_SERVICE_OPTIONS_INIT;
 	const ProtobufCSvcDescriptor *d = &example__greeter__svc_descriptor;

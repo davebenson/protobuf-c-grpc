@@ -560,7 +560,7 @@ main(void)
 	ProtobufCAsyncSvc *services[1];
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCGrpcServiceOptions svo = PROTOBUF_C_GRPC_SERVICE_OPTIONS_INIT;
+	ProtobufCGrpcAddServiceOptions svo = PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT;
 	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
 	pthread_t th;
 

@@ -247,7 +247,7 @@ a script or a browser:
          http://localhost:50051/example.Greeter/SayHello
 
 It is `POST <path>/<Method>`, where the path is the service's (`/example.Greeter`, or what
-`ProtobufCGrpcServiceOptions::path` gave to `protobuf_c_grpc_server_add_service()`). The body
+`ProtobufCGrpcAddServiceOptions::path` gave to `protobuf_c_grpc_server_add_service()`). The body
 is JSON (the canonical mapping) or protobuf (`application/x-protobuf`), by `Content-Type`; the
 answer is in the same, unless `Accept` asks for the other. Errors are
 `{"code": "not_found", "message": "..."}`, with the HTTP statuses and code names of

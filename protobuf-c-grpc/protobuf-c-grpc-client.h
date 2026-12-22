@@ -217,7 +217,7 @@ typedef struct ProtobufCGrpcClientServiceOptions {
 	 * The path that the service's methods are under on the server: a method is
 	 * called at `path` + "/" + its name. Default: "/" and the descriptor's full
 	 * name, which is what gRPC servers serve; give the server's
-	 * ProtobufCGrpcServiceOptions::path if it has another. Copied.
+	 * ProtobufCGrpcAddServiceOptions::path if it has another. Copied.
 	 */
 	const char *path;
 	/**

@@ -5986,7 +5986,7 @@ protobuf_c_grpc__service_path_ok(const char *p)
 
 int
 protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
-				   const ProtobufCGrpcServiceOptions *options,
+				   const ProtobufCGrpcAddServiceOptions *options,
 				ProtobufCError *error)
 {
 	const char *name = service->descriptor->name;
@@ -6000,7 +6000,7 @@ protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsy
 			"the descriptor of the service has no name");
 		return -1;
 	}
-	if (options != NULL && options->struct_size < offsetof(ProtobufCGrpcServiceOptions, path) +
+	if (options != NULL && options->struct_size < offsetof(ProtobufCGrpcAddServiceOptions, path) +
 						      sizeof options->path)
 		options = NULL;
 	if (options != NULL && options->path != NULL) {
@@ -6078,7 +6078,7 @@ protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsy
 
 void
 protobuf_c_grpc_server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
-				   const ProtobufCGrpcServiceOptions *options)
+				   const ProtobufCGrpcAddServiceOptions *options)
 {
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 
