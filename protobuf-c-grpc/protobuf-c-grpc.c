@@ -3369,6 +3369,8 @@ client_on_message(Stream *s_, size_t len, const uint8_t *data)
 
 	if (c->s.done || c->call->cancelled)
 		return 0;
+	if (c->aborted || (c->call->winner != NULL && c->call->winner != c))
+		return 0;	/* a loser's: another attempt has the call, and this one is being ended */
 	if (!(c->s.stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING) &&
 	    c->call->delivered) {
 		c->s.err_why = "a second response to a call that has one";

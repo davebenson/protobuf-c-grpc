@@ -503,6 +503,27 @@ test_hedging(void)
 		    find_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED, 2) != NULL);
 	puts("hedging: a second attempt that answers first wins ok");
 
+	/* all at once, and all answer: the first wins, and the others' answers are not the
+	 * call's: they end however they end (CANCELLED, or OK if theirs came first), but not as
+	 * a second response to a call that has one (INTERNAL) */
+	{
+		const Step all_quick[] = { { 0, PROTOBUF_C_ERROR_OK }, { 0, PROTOBUF_C_ERROR_OK }, { 0, PROTOBUF_C_ERROR_OK } };
+		int attempt;
+
+		c.hedge_delay_ms = 0;
+		c.script = all_quick;
+		c.script_n = 3;
+		run_case(&c, &r);
+		test_assert(r.code == PROTOBUF_C_ERROR_OK && strcmp(r.reply, "Hello, x!") == 0);
+		test_assert(count_seen(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) == 1);
+		for (attempt = 1; attempt <= 3; attempt++) {
+			const Seen *e = find_seen(PROTOBUF_C_GRPC_EVENT_CALL_ENDED, attempt);
+
+			test_assert(e == NULL || e->status == PROTOBUF_C_ERROR_OK || e->status == PROTOBUF_C_ERROR_CANCELLED);
+		}
+		puts("hedging: attempts that lose do not end INTERNAL ok");
+	}
+
 	/* a status that the policy lists makes the next attempt at once, not after the delay */
 	c.script = fails_then_ok;
 	c.hedge_delay_ms = 5000;
