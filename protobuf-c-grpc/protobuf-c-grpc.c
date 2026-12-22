@@ -342,14 +342,14 @@ struct ClientCall {
 
 
 /* ------------------------------------------------------------------ */
-/* the handler's view of a call (see ProtobufCGrpcServerCall) */
+/* the handler's view of a call (see ProtobufCGrpcInvocation) */
 
 /* Shared by the call (which holds one reference) and whoever the handler
  * gave references to, so it may outlive the call. Its fields are guarded by
  * `mu`; the call itself only changes on the loop thread.  The public members do
  * not change once the handler has it. */
 typedef struct ServerCall_ {
-	ProtobufCGrpcServerCall base;	/* what the program sees; first */
+	ProtobufCGrpcInvocation base;	/* what the program sees; first */
 	char *peer_identity;		/* base.peer_identity, owned */
 	pthread_mutex_t mu;
 	int refs;			/* the call's, and the users' */
@@ -2232,11 +2232,11 @@ protobuf_c_grpc__server_stream_done_details(CallAttempt *c, const ProtobufCError
 /* ---- the handler's view of the call ---- */
 
 /* the call whose handler this thread is running, for
- * protobuf_c_grpc_current_call() */
+ * protobuf_c_grpc_current_invocation() */
 static _Thread_local ServerCall *current_call;
 
-ProtobufCGrpcServerCall *
-protobuf_c_grpc_current_call(void)
+ProtobufCGrpcInvocation *
+protobuf_c_grpc_current_invocation(void)
 {
 	return current_call != NULL ? &current_call->base : NULL;
 }
@@ -2249,8 +2249,8 @@ server_call_usable(const ServerCall *m)
 	return m != NULL && (m->in_handler || m->user_refs > 0);
 }
 
-ProtobufCGrpcServerCall *
-protobuf_c_grpc_server_call_ref(ProtobufCGrpcServerCall *call)
+ProtobufCGrpcInvocation *
+protobuf_c_grpc_invocation_ref(ProtobufCGrpcInvocation *call)
 {
 	ServerCall *m = (ServerCall *) call;
 
@@ -2268,7 +2268,7 @@ protobuf_c_grpc_server_call_ref(ProtobufCGrpcServerCall *call)
 }
 
 void
-protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *call)
+protobuf_c_grpc_invocation_unref(ProtobufCGrpcInvocation *call)
 {
 	ServerCall *m = (ServerCall *) call;
 
@@ -2285,7 +2285,7 @@ protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *call)
 }
 
 bool
-protobuf_c_grpc_server_call_peer_address(const ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_peer_address(const ProtobufCGrpcInvocation *call,
 					 struct sockaddr_storage *addr, socklen_t *len)
 {
 	ServerCall *m = (ServerCall *) call;
@@ -2304,7 +2304,7 @@ protobuf_c_grpc_server_call_peer_address(const ProtobufCGrpcServerCall *call,
 }
 
 const char *
-protobuf_c_grpc_server_call_peer_address_string(const ProtobufCGrpcServerCall *call)
+protobuf_c_grpc_invocation_peer_address_string(const ProtobufCGrpcInvocation *call)
 {
 	ServerCall *m = (ServerCall *) call;
 	const char *p = NULL;
@@ -2319,7 +2319,7 @@ protobuf_c_grpc_server_call_peer_address_string(const ProtobufCGrpcServerCall *c
 }
 
 const char *
-protobuf_c_grpc_server_call_principal(const ProtobufCGrpcServerCall *call)
+protobuf_c_grpc_invocation_principal(const ProtobufCGrpcInvocation *call)
 {
 	ServerCall *m = (ServerCall *) call;
 	const char *p = NULL;
@@ -2334,7 +2334,7 @@ protobuf_c_grpc_server_call_principal(const ProtobufCGrpcServerCall *call)
 }
 
 const ProtobufCGrpcHeader *
-protobuf_c_grpc_server_call_request_headers(const ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_request_headers(const ProtobufCGrpcInvocation *call,
 					     size_t *n)
 {
 	ServerCall *m = (ServerCall *) call;
@@ -2372,7 +2372,7 @@ server_call_copy_headers(size_t n, const ProtobufCGrpcHeader *h,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_set_headers(ProtobufCGrpcInvocation *call,
 					 size_t n_headers,
 					 const ProtobufCGrpcHeader *headers)
 {
@@ -2399,7 +2399,7 @@ protobuf_c_grpc_server_call_set_headers(ProtobufCGrpcServerCall *call,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_set_trailers(ProtobufCGrpcInvocation *call,
 					  size_t n_headers,
 					  const ProtobufCGrpcHeader *headers)
 {
@@ -2426,7 +2426,7 @@ protobuf_c_grpc_server_call_set_trailers(ProtobufCGrpcServerCall *call,
 }
 
 int
-protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_remaining_ms(const ProtobufCGrpcInvocation *call,
 					  uint64_t *ms)
 {
 	ServerCall *m = (ServerCall *) call;
@@ -2454,7 +2454,7 @@ protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
 }
 
 bool
-protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call)
+protobuf_c_grpc_invocation_is_cancelled(const ProtobufCGrpcInvocation *call)
 {
 	ServerCall *m = (ServerCall *) call;
 	bool rv = false;
@@ -2469,7 +2469,7 @@ protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call)
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_on_end(ProtobufCGrpcInvocation *call,
 				    ProtobufCGrpcStatusFunc func, void *data)
 {
 	ServerCall *m = (ServerCall *) call;
@@ -2504,7 +2504,7 @@ protobuf_c_grpc_server_call_on_end(ProtobufCGrpcServerCall *call,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_set_compression(ProtobufCGrpcServerCall *call,
+protobuf_c_grpc_invocation_set_compression(ProtobufCGrpcInvocation *call,
 					     ProtobufCGrpcCompressionMode mode)
 {
 	ServerCall *m = (ServerCall *) call;
@@ -2528,7 +2528,7 @@ protobuf_c_grpc_server_call_set_compression(ProtobufCGrpcServerCall *call,
 }
 
 ProtobufCErrorCode
-protobuf_c_grpc_server_call_send_headers(ProtobufCGrpcServerCall *call)
+protobuf_c_grpc_invocation_send_headers(ProtobufCGrpcInvocation *call)
 {
 	ServerCall *m = (ServerCall *) call;
 	CallAttempt *c;

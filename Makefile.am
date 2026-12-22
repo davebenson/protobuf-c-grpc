@@ -156,7 +156,7 @@ grpcinclude_HEADERS += \
 	protobuf-c-grpc/protobuf-c-grpc.h \
 	protobuf-c-grpc/protobuf-c-grpc-common.h \
 	protobuf-c-grpc/protobuf-c-grpc-server.h \
-	protobuf-c-grpc/protobuf-c-grpc-server-call.h \
+	protobuf-c-grpc/protobuf-c-grpc-invocation.h \
 	protobuf-c-grpc/protobuf-c-grpc-client.h \
 	protobuf-c-grpc/protobuf-c-grpc-client-call.h \
 	protobuf-c-grpc/protobuf-c-grpc-retry.h \

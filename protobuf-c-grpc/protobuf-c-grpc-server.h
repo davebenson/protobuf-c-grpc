@@ -9,8 +9,8 @@
  * **The call object.** Most servers do not need it: a handler is given the
  * request, and answers, or fails the call, through its closure or its stream of
  * responses. A handler that needs to know more about the call, or to do more
- * with it, asks for its ProtobufCGrpcServerCall with
- * protobuf_c_grpc_current_call() (see protobuf-c-grpc-server-call.h). With it,
+ * with it, asks for its ProtobufCGrpcInvocation with
+ * protobuf_c_grpc_current_invocation() (see protobuf-c-grpc-invocation.h). With it,
  * a handler can:
  *
  *  - see what was called, and get an ID for its logs that the call's events
@@ -25,14 +25,14 @@
  *  - turn compression of the responses on or off.
  *
  * A handler that answers after it has returned, and still wants the call then,
- * must take a reference with protobuf_c_grpc_server_call_ref() while it is in
+ * must take a reference with protobuf_c_grpc_invocation_ref() while it is in
  * the handler.
  */
 #ifndef PROTOBUF_C_GRPC_SERVER_H
 #define PROTOBUF_C_GRPC_SERVER_H
 
 #include <protobuf-c-grpc/protobuf-c-grpc-common.h>
-#include <protobuf-c-grpc/protobuf-c-grpc-server-call.h>
+#include <protobuf-c-grpc/protobuf-c-grpc-invocation.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -289,7 +289,7 @@ struct ProtobufCGrpcServerOptions {
 
 	/**
 	 * Server: the most that is kept of the request headers of a call, for
-	 * protobuf_c_grpc_server_call_request_headers(), in bytes of names and
+	 * protobuf_c_grpc_invocation_request_headers(), in bytes of names and
 	 * values; the rest are dropped. 0: 64 KiB.
 	 */
 	size_t max_request_header_bytes;

@@ -13,7 +13,7 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-retry.h"
-#include "protobuf-c-grpc/protobuf-c-grpc-server-call.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-invocation.h"
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -121,7 +121,7 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	size_t n, i;
 	const ProtobufCGrpcHeader *h =
-		protobuf_c_grpc_server_call_request_headers(protobuf_c_grpc_current_call(), &n);
+		protobuf_c_grpc_invocation_request_headers(protobuf_c_grpc_current_invocation(), &n);
 	char text[128];
 	int seen = -1;
 

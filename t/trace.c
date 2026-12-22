@@ -25,11 +25,11 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 	static const ProtobufCGrpcHeader hello = { "x-hello", "1" }, bye = { "x-bye", "2" };
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+	ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
 
 	(void) s;
-	test_assert(protobuf_c_grpc_server_call_set_headers(call, 1, &hello) == PROTOBUF_C_ERROR_OK);
-	test_assert(protobuf_c_grpc_server_call_set_trailers(call, 1, &bye) == PROTOBUF_C_ERROR_OK);
+	test_assert(protobuf_c_grpc_invocation_set_headers(call, 1, &hello) == PROTOBUF_C_ERROR_OK);
+	test_assert(protobuf_c_grpc_invocation_set_trailers(call, 1, &bye) == PROTOBUF_C_ERROR_OK);
 	reply.message = (char *) req->name;
 	cl(&reply, NULL, d);
 }

@@ -82,8 +82,8 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 
 	(void) s;
 	if (handler_set_none)
-		handler_set_rv = protobuf_c_grpc_server_call_set_compression(
-			protobuf_c_grpc_current_call(),
+		handler_set_rv = protobuf_c_grpc_invocation_set_compression(
+			protobuf_c_grpc_current_invocation(),
 			PROTOBUF_C_GRPC_COMPRESSION_NONE);
 	sprintf(text, "Hello, %s!", req->name);
 	reply.message = text;

@@ -61,17 +61,17 @@ static int hello_calls, peer_ok;	/* say_hello calls, and those that knew a 127.0
 
 /* the call's peer address: the loopback client, as text and as a sockaddr */
 static void
-check_peer(ProtobufCGrpcServerCall *call)
+check_peer(ProtobufCGrpcInvocation *call)
 {
 	struct sockaddr_storage addr;
 	socklen_t len = 0;
-	const char *text = protobuf_c_grpc_server_call_peer_address_string(call);
+	const char *text = protobuf_c_grpc_invocation_peer_address_string(call);
 	const struct sockaddr_in *in = (const struct sockaddr_in *) &addr;
 
 	hello_calls++;
 	if (text == NULL || strncmp(text, "127.0.0.1:", 10) != 0)
 		return;
-	if (!protobuf_c_grpc_server_call_peer_address(call, &addr, &len) ||
+	if (!protobuf_c_grpc_invocation_peer_address(call, &addr, &len) ||
 	    addr.ss_family != AF_INET || len != sizeof *in || in->sin_port == 0 ||
 	    in->sin_addr.s_addr != htonl(INADDR_LOOPBACK))
 		return;
@@ -79,9 +79,9 @@ check_peer(ProtobufCGrpcServerCall *call)
 }
 
 static const char *
-principal_or_dash(ProtobufCGrpcServerCall *call)
+principal_or_dash(ProtobufCGrpcInvocation *call)
 {
-	const char *p = protobuf_c_grpc_server_call_principal(call);
+	const char *p = protobuf_c_grpc_invocation_principal(call);
 
 	return p != NULL ? p : "-";
 }
@@ -94,9 +94,9 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 	char text[128];
 	(void) s;
 	handler_calls++;
-	check_peer(protobuf_c_grpc_current_call());
+	check_peer(protobuf_c_grpc_current_invocation());
 	snprintf(text, sizeof text, "Hello, %s as %s", req->name,
-		 principal_or_dash(protobuf_c_grpc_current_call()));
+		 principal_or_dash(protobuf_c_grpc_current_invocation()));
 	reply.message = text;
 	cl(&reply, NULL, d);
 }
@@ -160,7 +160,7 @@ greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *requests,
 	test_assert(ss != NULL);
 	handler_calls++;
 	snprintf(ss->who, sizeof ss->who, "%s",
-		 principal_or_dash(protobuf_c_grpc_current_call()));
+		 principal_or_dash(protobuf_c_grpc_current_invocation()));
 	ss->cl = cl;
 	ss->d = d;
 	requests->message = sum_message;
@@ -464,7 +464,7 @@ main(void)
 	size_t i;
 
 	/* no handler is running */
-	test_assert(protobuf_c_grpc_current_call() == NULL);
+	test_assert(protobuf_c_grpc_current_invocation() == NULL);
 
 	services[0] = &greeter.base;
 	loop = test_loop_new();

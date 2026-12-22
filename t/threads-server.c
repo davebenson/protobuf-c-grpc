@@ -35,7 +35,7 @@ struct Job {
 	Example__HelloReply__AsyncSvcClosure cl;
 	void *d;
 	ProtobufCPushStream *responses;	/* of kind 1 */
-	ProtobufCGrpcServerCall *call;	/* of kind 0: referenced by the handler */
+	ProtobufCGrpcInvocation *call;	/* of kind 0: referenced by the handler */
 	char who[48];			/* the request's `x-who` header */
 };
 
@@ -91,31 +91,31 @@ worker(void *arg)
 				uint64_t left;
 
 				/* the deadline the client gave, and the call not cancelled */
-				if (protobuf_c_grpc_server_call_remaining_ms(j->call, &left) == 1 &&
+				if (protobuf_c_grpc_invocation_remaining_ms(j->call, &left) == 1 &&
 				    left > 0 && left <= 30000)
 					atomic_fetch_add(&n_deadline_ok, 1);
 				else
 					atomic_fetch_add(&n_deadline_bad, 1);
-				if (protobuf_c_grpc_server_call_is_cancelled(j->call))
+				if (protobuf_c_grpc_invocation_is_cancelled(j->call))
 					atomic_fetch_add(&n_cancel_bad, 1);
 
 				snprintf(echo, sizeof echo, "%s!", j->who);
 				t[0].name = "x-echo";
 				t[0].value = echo;
-				if (protobuf_c_grpc_server_call_set_trailers(j->call, 1, t) == 0)
+				if (protobuf_c_grpc_invocation_set_trailers(j->call, 1, t) == 0)
 					atomic_fetch_add(&n_trailers_ok, 1);
 				else
 					atomic_fetch_add(&n_trailers_bad, 1);
 				/* once for a call */
-				if (protobuf_c_grpc_server_call_set_trailers(j->call, 1, t) == 0)
+				if (protobuf_c_grpc_invocation_set_trailers(j->call, 1, t) == 0)
 					atomic_fetch_add(&n_trailers_bad, 1);
 			}
 			j->cl(&reply, NULL, j->d);
 			if (j->call != NULL) {
 				/* answered: the status is decided, no more trailers */
-				if (protobuf_c_grpc_server_call_set_trailers(j->call, 0, NULL) == 0)
+				if (protobuf_c_grpc_invocation_set_trailers(j->call, 0, NULL) == 0)
 					atomic_fetch_add(&n_trailers_bad, 1);
-				protobuf_c_grpc_server_call_unref(j->call);
+				protobuf_c_grpc_invocation_unref(j->call);
 			}
 		} else if (j->kind == 1) {
 			for (i = 1; i <= j->count; i++) {
@@ -191,19 +191,19 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 	}
 	{
 		Job *j = new_job(0, req->name, 0, cl, d);
-		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+		ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
 		const ProtobufCGrpcHeader *h;
 		size_t n, i;
 
 		test_assert(call != NULL);
 		/* the headers of the request, read here; the call kept for the worker */
-		h = protobuf_c_grpc_server_call_request_headers(call, &n);
+		h = protobuf_c_grpc_invocation_request_headers(call, &n);
 		for (i = 0; i < n; i++)
 			if (strcmp(h[i].name, "x-who") == 0)
 				snprintf(j->who, sizeof j->who, "%s", h[i].value);
-		j->call = protobuf_c_grpc_server_call_ref(call);
+		j->call = protobuf_c_grpc_invocation_ref(call);
 		test_assert(j->call == call);
-		test_assert(protobuf_c_grpc_server_call_on_end(call, on_server_end, NULL) == 0);
+		test_assert(protobuf_c_grpc_invocation_on_end(call, on_server_end, NULL) == 0);
 		enqueue(j);
 	}
 }

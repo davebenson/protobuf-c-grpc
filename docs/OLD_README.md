@@ -430,7 +430,7 @@ does for each, and what it still lacks.
 
 Message compression is a plugin interface (`protobuf-c-grpc-compress.h`) with a zlib
 implementation; a call that a server refuses for its encoding is not retried with another. Clients and servers can send and read headers and trailers (see
-the caller and `protobuf_c_grpc_current_call()` in `protobuf-c-grpc.h`), and
+the caller and `protobuf_c_grpc_current_invocation()` in `protobuf-c-grpc.h`), and
 handlers are told of cancellation and can read their deadline
 (through that call). The client has no retries, load
 balancing or name-resolution policies, and uses a single connection. Apart

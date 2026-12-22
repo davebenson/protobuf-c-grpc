@@ -19,9 +19,9 @@ with the call's `info` (whose `peer` carries the identity of a TLS client that
 presented a verified certificate: see [Mutual TLS and peer identity](TRANSPORTS.md#mutual-tls-and-peer-identity)). A
 verdict of `PROTOBUF_C_ERROR_OK` lets the call through, with an optional
 *principal* (a user name, say) that the handler reads with
-`protobuf_c_grpc_server_call_principal()` on the call that
-`protobuf_c_grpc_current_call()` gives it, inside its `invoke` (or
-afterwards, if it took a reference with `protobuf_c_grpc_server_call_ref()`). Any other status (`UNAUTHENTICATED`, `PERMISSION_DENIED`...) ends the
+`protobuf_c_grpc_invocation_principal()` on the call that
+`protobuf_c_grpc_current_invocation()` gives it, inside its `invoke` (or
+afterwards, if it took a reference with `protobuf_c_grpc_invocation_ref()`). Any other status (`UNAUTHENTICATED`, `PERMISSION_DENIED`...) ends the
 call with it and the handler is never invoked.
 
 Both hooks are asynchronous. They answer by calling the `done` function they

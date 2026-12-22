@@ -218,7 +218,7 @@ typedef struct ProtobufCGrpcEvent {
 	/** LB_ADDRESSES: the addresses now, and how many of them are new and how many were dropped. */
 	uint64_t n_addresses, n_added, n_removed;
 	/** The events of a call: its ID, a client's as `begin_call` is told it, a
-	 *  server's as ProtobufCGrpcServerCall has it. 0 for other events. */
+	 *  server's as ProtobufCGrpcInvocation has it. 0 for other events. */
 	int64_t call_id;
 	/** A client's call events (CALL_STARTED, MESSAGE_*, CALL_HEADERS, STREAM_RESET, CALL_ENDED
 	 *  and VALIDATION_FAILED): which attempt of its call it is of, from 1 (a call without a retry

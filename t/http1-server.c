@@ -77,17 +77,17 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 	reply.message = (char *) req->name;
 	if (strcmp(req->name, "who") == 0) {
 		/* the handler sees the headers as metadata, and the peer of the connection */
-		ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+		ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
 		size_t n = 0, i;
 		const ProtobufCGrpcHeader *h;
 		const char *who = "-", *peer;
 
 		test_assert(call != NULL);
-		h = protobuf_c_grpc_server_call_request_headers(call, &n);
+		h = protobuf_c_grpc_invocation_request_headers(call, &n);
 		for (i = 0; i < n; i++)
 			if (strcmp(h[i].name, "x-who") == 0)
 				who = h[i].value;
-		peer = protobuf_c_grpc_server_call_peer_address_string(call);
+		peer = protobuf_c_grpc_invocation_peer_address_string(call);
 		snprintf(reply_text, sizeof reply_text, "%s|%s", who,
 			 peer != NULL && strncmp(peer, "127.0.0.1", 9) == 0 ? "peer" : "nopeer");
 		reply.message = reply_text;

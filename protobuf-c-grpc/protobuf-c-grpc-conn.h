@@ -101,7 +101,7 @@ typedef struct ProtobufCGrpcConnOptions {
 
 	/**
 	 * Server: the most that is kept of the request headers of a call, for
-	 * protobuf_c_grpc_server_call_request_headers(), in bytes of names and
+	 * protobuf_c_grpc_invocation_request_headers(), in bytes of names and
 	 * values; the rest are dropped. 0: 64 KiB.
 	 */
 	size_t max_request_header_bytes;

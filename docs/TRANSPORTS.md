@@ -86,8 +86,8 @@ certificate that did not verify gives no identity. On the server it reaches
 the authenticator as `ProtobufCGrpcAuthCallInfo::peer` (NULL for cleartext
 connections and anonymous clients), which can accept or refuse the call and
 return it as the principal that handlers read with
-`protobuf_c_grpc_server_call_principal()` (of the call that
-`protobuf_c_grpc_current_call()` finds); a client's secure transport
+`protobuf_c_grpc_invocation_principal()` (of the call that
+`protobuf_c_grpc_current_invocation()` finds); a client's secure transport
 reports its server's identity the same way (through the transport's
 `peer_identity`, which the core does not otherwise use). A custom TLS
 transport supports this with the optional `peer_identity` member of its

@@ -40,8 +40,8 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 		  Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
-	const char *p = protobuf_c_grpc_server_call_principal(call);
+	ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
+	const char *p = protobuf_c_grpc_invocation_principal(call);
 	char text[160];
 
 	test_assert(call->struct_size == sizeof *call);

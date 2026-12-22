@@ -783,7 +783,7 @@ static int smode;
 /* what the handler saw and what its calls answered */
 static char s_req_headers[400];
 static int s_rv[16], s_n_rv;
-static ProtobufCGrpcServerCall *s_kept, *s_unreffed;
+static ProtobufCGrpcInvocation *s_kept, *s_unreffed;
 static Loopback__Rsp__AsyncSvcClosure s_cl;
 static void *s_cl_data;
 
@@ -813,14 +813,14 @@ s_impl_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 {
 	static const ProtobufCGrpcHeader init[] = { { "x-init", "i1" }, { "x-init", "i2" } };
 	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t1" } };
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+	ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	const ProtobufCGrpcHeader *h;
 	size_t n, i;
 	(void) s;
 
 	test_assert(call != NULL);
-	h = protobuf_c_grpc_server_call_request_headers(call, &n);
+	h = protobuf_c_grpc_invocation_request_headers(call, &n);
 	s_req_headers[0] = 0;
 	for (i = 0; i < n; i++)
 		snprintf(s_req_headers + strlen(s_req_headers),
@@ -830,27 +830,27 @@ s_impl_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 	rsp.n = 7;
 	switch (smode) {
 	case S_BASIC:
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));
 		cl(&rsp, NULL, d);
 		break;
 	case S_ERROR: {
 		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "nope");
 
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));
 		cl(NULL, &e, d);
 		break;
 	}
 	case S_FLUSH: {
 		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_NOT_FOUND, "nope");
 
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
-		s_note(protobuf_c_grpc_server_call_send_headers(call));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_invocation_send_headers(call));
 		/* gone: too late to set them, and once is all */
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
-		s_note(protobuf_c_grpc_server_call_send_headers(call));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_invocation_send_headers(call));
+		s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));
 		cl(NULL, &e, d);
 		break;
 	}
@@ -859,47 +859,47 @@ s_impl_unary(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 		static const ProtobufCGrpcHeader bad2[] = { { "grpc-x", "x" } };
 
 		/* the same call, wherever in the handler it is asked */
-		s_note(protobuf_c_grpc_current_call() == call);
-		s_note(protobuf_c_grpc_current_call() != NULL);
+		s_note(protobuf_c_grpc_current_invocation() == call);
+		s_note(protobuf_c_grpc_current_invocation() != NULL);
 		/* invalid headers change nothing, and do not use up the one call */
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 1, bad));
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 1, bad2));
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));
-		s_note(protobuf_c_grpc_server_call_set_headers(call, 2, init));	/* twice */
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));	/* twice */
-		s_note(protobuf_c_grpc_server_call_principal(call) == NULL);
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 1, bad));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 1, bad2));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 2, init));
+		s_note(protobuf_c_grpc_invocation_set_headers(call, 2, init));	/* twice */
+		s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));
+		s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));	/* twice */
+		s_note(protobuf_c_grpc_invocation_principal(call) == NULL);
 		cl(&rsp, NULL, d);
 		/* answered: the status is decided */
-		s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
+		s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));
 		break;
 	}
 	case S_END_OK:
-		s_has_deadline = protobuf_c_grpc_server_call_remaining_ms(call, &s_remaining);
-		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));
-		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));	/* once */
-		s_note(protobuf_c_grpc_server_call_is_cancelled(call));
+		s_has_deadline = protobuf_c_grpc_invocation_remaining_ms(call, &s_remaining);
+		s_note(protobuf_c_grpc_invocation_on_end(call, s_on_end, NULL));
+		s_note(protobuf_c_grpc_invocation_on_end(call, s_on_end, NULL));	/* once */
+		s_note(protobuf_c_grpc_invocation_is_cancelled(call));
 		cl(&rsp, NULL, d);
 		break;
 	case S_LATE_END:
 		/* answered first: told at once, before the call returns */
 		cl(&rsp, NULL, d);
 		s_note(s_end_n);
-		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));
+		s_note(protobuf_c_grpc_invocation_on_end(call, s_on_end, NULL));
 		s_note(s_end_n);
 		break;
 	case S_HOLD:
 		/* waits for the end: with a deadline, a reset, the connection going */
-		s_has_deadline = protobuf_c_grpc_server_call_remaining_ms(call, &s_remaining);
-		s_kept = protobuf_c_grpc_server_call_ref(call);
-		s_note(protobuf_c_grpc_server_call_on_end(call, s_on_end, NULL));
-		s_note(protobuf_c_grpc_server_call_is_cancelled(call));
+		s_has_deadline = protobuf_c_grpc_invocation_remaining_ms(call, &s_remaining);
+		s_kept = protobuf_c_grpc_invocation_ref(call);
+		s_note(protobuf_c_grpc_invocation_on_end(call, s_on_end, NULL));
+		s_note(protobuf_c_grpc_invocation_is_cancelled(call));
 		s_cl = cl;
 		s_cl_data = d;
 		break;
 	case S_ASYNC:
 		/* answered later: one reference kept, one handle not */
-		s_kept = protobuf_c_grpc_server_call_ref(call);
+		s_kept = protobuf_c_grpc_invocation_ref(call);
 		s_unreffed = call;
 		s_cl = cl;
 		s_cl_data = d;
@@ -913,18 +913,18 @@ s_impl_down(Loopback__Counter__AsyncSvc *s, const Loopback__Req *in,
 {
 	static const ProtobufCGrpcHeader init[] = { { "x-init", "i" } };
 	static const ProtobufCGrpcHeader trl[] = { { "x-trail", "t" } };
-	ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+	ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
 	Loopback__Rsp rsp = LOOPBACK__RSP__INIT;
 	(void) s;
 
 	test_assert(call != NULL);
 	s_n_rv = 0;
-	s_note(protobuf_c_grpc_server_call_set_headers(call, 1, init));
-	s_note(protobuf_c_grpc_server_call_set_trailers(call, 1, trl));
+	s_note(protobuf_c_grpc_invocation_set_headers(call, 1, init));
+	s_note(protobuf_c_grpc_invocation_set_trailers(call, 1, trl));
 	rsp.n = 1;
 	protobuf_c_push_stream_message(responses, &rsp.base);
 	/* the headers went with the first message */
-	s_note(protobuf_c_grpc_server_call_set_headers(call, 1, init));
+	s_note(protobuf_c_grpc_invocation_set_headers(call, 1, init));
 	rsp.n = 2;
 	protobuf_c_push_stream_message(responses, &rsp.base);
 	protobuf_c_push_stream_end(responses);
@@ -1042,18 +1042,18 @@ test_server_headers(void)
 		test_assert(s_kept != NULL && s_cl != NULL);
 		/* the reference keeps the call, and its request headers, usable
 		 * though the handler has returned and the connection is gone */
-		test_assert(protobuf_c_grpc_server_call_request_headers(s_kept, &pn) != NULL && pn >= 3);
-		test_assert(protobuf_c_grpc_server_call_principal(s_kept) == NULL);
-		protobuf_c_grpc_server_call_unref(s_kept);
+		test_assert(protobuf_c_grpc_invocation_request_headers(s_kept, &pn) != NULL && pn >= 3);
+		test_assert(protobuf_c_grpc_invocation_principal(s_kept) == NULL);
+		protobuf_c_grpc_invocation_unref(s_kept);
 		/* nothing is held now: it is no one's to use (the pointer is only kept
 		 * to see that it says so, as the answer has not been given, so the
 		 * call is still there) */
-		test_assert(protobuf_c_grpc_server_call_set_headers(s_unreffed, 1, trl) ==
+		test_assert(protobuf_c_grpc_invocation_set_headers(s_unreffed, 1, trl) ==
 			    PROTOBUF_C_ERROR_FAILED_PRECONDITION);
-		test_assert(protobuf_c_grpc_server_call_set_trailers(s_unreffed, 1, trl) ==
+		test_assert(protobuf_c_grpc_invocation_set_trailers(s_unreffed, 1, trl) ==
 			    PROTOBUF_C_ERROR_FAILED_PRECONDITION);
-		test_assert(protobuf_c_grpc_server_call_request_headers(s_unreffed, &pn) == NULL && pn == 0);
-		test_assert(protobuf_c_grpc_server_call_ref(s_unreffed) == NULL);
+		test_assert(protobuf_c_grpc_invocation_request_headers(s_unreffed, &pn) == NULL && pn == 0);
+		test_assert(protobuf_c_grpc_invocation_ref(s_unreffed) == NULL);
 		rsp.n = 1;
 		s_cl(&rsp, NULL, s_cl_data);	/* releases the call */
 	}
@@ -1083,13 +1083,13 @@ test_server_headers(void)
 	test_assert(s_has_deadline && s_remaining > 0 && s_remaining <= 200);
 	test_assert(s_rv[0] == 0 && s_rv[1] == 0);			/* not cancelled yet */
 	test_assert(s_end_n == 1 && s_end_status == PROTOBUF_C_ERROR_DEADLINE_EXCEEDED);
-	test_assert(protobuf_c_grpc_server_call_is_cancelled(s_kept));
+	test_assert(protobuf_c_grpc_invocation_is_cancelled(s_kept));
 	{
 		uint64_t ms;
 
-		test_assert(protobuf_c_grpc_server_call_remaining_ms(s_kept, &ms) == 1 && ms == 0);
+		test_assert(protobuf_c_grpc_invocation_remaining_ms(s_kept, &ms) == 1 && ms == 0);
 	}
-	protobuf_c_grpc_server_call_unref(s_kept);
+	protobuf_c_grpc_invocation_unref(s_kept);
 	s_cl(&rsp, NULL, s_cl_data);			/* ignored: and releases the call */
 
 	/* ...when the client cancels it */
@@ -1098,8 +1098,8 @@ test_server_headers(void)
 	raw_request(server, &r);
 	r.after = NULL;
 	test_assert(s_end_n == 1 && s_end_status == PROTOBUF_C_ERROR_CANCELLED);
-	test_assert(protobuf_c_grpc_server_call_is_cancelled(s_kept) && !s_has_deadline);
-	protobuf_c_grpc_server_call_unref(s_kept);
+	test_assert(protobuf_c_grpc_invocation_is_cancelled(s_kept) && !s_has_deadline);
+	protobuf_c_grpc_invocation_unref(s_kept);
 	s_cl(&rsp, NULL, s_cl_data);
 
 	/* ...when the connection goes */
@@ -1108,8 +1108,8 @@ test_server_headers(void)
 	raw_request(server, &r);
 	r.expect_open = 0;
 	test_assert(s_end_n == 1 && s_end_status == PROTOBUF_C_ERROR_CANCELLED);
-	test_assert(protobuf_c_grpc_server_call_is_cancelled(s_kept));
-	protobuf_c_grpc_server_call_unref(s_kept);
+	test_assert(protobuf_c_grpc_invocation_is_cancelled(s_kept));
+	protobuf_c_grpc_invocation_unref(s_kept);
 	s_cl(&rsp, NULL, s_cl_data);
 	puts("protocol: server deadline and cancellation ok");
 

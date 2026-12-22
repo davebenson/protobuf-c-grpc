@@ -1,13 +1,13 @@
 /**
  * @file
- * A call as its handler sees it: who is calling, the headers and trailers of
- * the response, deadlines and cancellation.
+ * An invocation: a call as the server's handler sees it. Who is calling, the
+ * headers and trailers of the response, deadlines and cancellation.
  *
  * Most handlers need none of this: see protobuf-c-grpc-server.h, which
  * includes this header.
  */
-#ifndef PROTOBUF_C_GRPC_SERVER_CALL_H
-#define PROTOBUF_C_GRPC_SERVER_CALL_H
+#ifndef PROTOBUF_C_GRPC_INVOCATION_H
+#define PROTOBUF_C_GRPC_INVOCATION_H
 
 #include <protobuf-c-grpc/protobuf-c-grpc-common.h>
 
@@ -15,36 +15,36 @@
 extern "C" {
 #endif
 
-typedef struct ProtobufCGrpcServerCall ProtobufCGrpcServerCall;
+typedef struct ProtobufCGrpcInvocation ProtobufCGrpcInvocation;
 
 /**
- * A call that a server is handling, as the handler sees it: the request's
- * headers, who the authenticator said the caller is, and the headers and
- * trailers of the response. Handlers get no such argument (their signatures
+ * An invocation: a call that a server is handling, as the handler sees it. It has
+ * the request's headers, who the authenticator said the caller is, and the headers
+ * and trailers of the response. Handlers get no such argument (their signatures
  * are the generated ones), so they ask for it with
- * protobuf_c_grpc_current_call().
+ * protobuf_c_grpc_current_invocation().
  *
  * The members say what the call is. They are set before the handler runs and do
  * not change, so any thread that may use the call reads them directly; they are
  * the library's to write. The method is
- * `call->svc->descriptor->methods[call->method_index]`.
+ * `invocation->svc->descriptor->methods[invocation->method_index]`.
  *
  * The call is reference counted. A handler that is done before the call is
  * (it answers later, from another thread, say) takes a reference with
- * protobuf_c_grpc_server_call_ref() while it is still inside the handler, and
- * drops it with protobuf_c_grpc_server_call_unref(). Every function here
+ * protobuf_c_grpc_invocation_ref() while it is still inside the handler, and
+ * drops it with protobuf_c_grpc_invocation_unref(). Every function here
  * checks that its caller is inside the handler or holds a reference, and does
  * nothing, and says so, if not.
  *
  * Servers send the response's headers lazily: with the first response message,
- * or at once with protobuf_c_grpc_server_call_send_headers(), or, for a call
+ * or at once with protobuf_c_grpc_invocation_send_headers(), or, for a call
  * that ends with no message, together with the trailers, in one HEADERS frame
  * (gRPC's "Trailers-Only"). The trailers are sent with the status that ends the
  * call, whether it is OK or an error. So initial headers can only be given
  * before the first response message goes out (or send_headers() is called), and
  * trailers before the closure is called or the stream of responses is ended.
  */
-struct ProtobufCGrpcServerCall {
+struct ProtobufCGrpcInvocation {
 	/** The size in the library that made it: it may add members at the end. */
 	size_t struct_size;
 	/** The service that was called, as it was added to the server. */
@@ -57,7 +57,7 @@ struct ProtobufCGrpcServerCall {
 	int64_t call_id;
 	/** The TLS identity of the client, a name from its certificate, or NULL if
 	 *  it proved none. (What an authenticator made of the caller is
-	 *  protobuf_c_grpc_server_call_principal().) */
+	 *  protobuf_c_grpc_invocation_principal().) */
 	const char *peer_identity;
 };
 
@@ -68,22 +68,22 @@ struct ProtobufCGrpcServerCall {
  * stream of requests: get the pointer in the handler, and keep it, with a
  * reference. No reference is taken here.
  */
-ProtobufCGrpcServerCall *protobuf_c_grpc_current_call(void);
+ProtobufCGrpcInvocation *protobuf_c_grpc_current_invocation(void);
 
 /** Take a reference to the call: to be used after the handler has returned.
- *  Any thread. Returns `call`. */
-ProtobufCGrpcServerCall *protobuf_c_grpc_server_call_ref(
-	ProtobufCGrpcServerCall *call);
-/** Drop a reference taken with protobuf_c_grpc_server_call_ref(). Any thread. */
-void protobuf_c_grpc_server_call_unref(ProtobufCGrpcServerCall *call);
+ *  Any thread. Returns `invocation`. */
+ProtobufCGrpcInvocation *protobuf_c_grpc_invocation_ref(
+	ProtobufCGrpcInvocation *invocation);
+/** Drop a reference taken with protobuf_c_grpc_invocation_ref(). Any thread. */
+void protobuf_c_grpc_invocation_unref(ProtobufCGrpcInvocation *invocation);
 
 /**
  * The identity that the authenticator gave the call, or NULL (there is no
  * authenticator, or it gave none, or the caller is neither in the handler nor
  * holds a reference). Valid as long as the call is.
  */
-const char *protobuf_c_grpc_server_call_principal(
-	const ProtobufCGrpcServerCall *call);
+const char *protobuf_c_grpc_invocation_principal(
+	const ProtobufCGrpcInvocation *invocation);
 
 /**
  * The address the call's connection came from: stores it in `*addr` and its
@@ -94,8 +94,8 @@ const char *protobuf_c_grpc_server_call_principal(
  * server accepted: behind a proxy or load balancer that is the proxy's, not the
  * client's. Valid for the call's life, copied into `*addr`.
  */
-bool protobuf_c_grpc_server_call_peer_address(
-	const ProtobufCGrpcServerCall *call, struct sockaddr_storage *addr,
+bool protobuf_c_grpc_invocation_peer_address(
+	const ProtobufCGrpcInvocation *invocation, struct sockaddr_storage *addr,
 	socklen_t *len);
 
 /**
@@ -103,8 +103,8 @@ bool protobuf_c_grpc_server_call_peer_address(
  * a server that listens on "::" shows as IPv4), "unix:/path" or "unix". NULL
  * if it is not known. Valid as long as the call is.
  */
-const char *protobuf_c_grpc_server_call_peer_address_string(
-	const ProtobufCGrpcServerCall *call);
+const char *protobuf_c_grpc_invocation_peer_address_string(
+	const ProtobufCGrpcInvocation *invocation);
 
 /**
  * The headers of the request, in the order they came, duplicates and all, with
@@ -115,8 +115,8 @@ const char *protobuf_c_grpc_server_call_peer_address_string(
  * array is valid as long as the call is. At most
  * ProtobufCGrpcServerOptions::max_request_header_bytes of them are kept.
  */
-const ProtobufCGrpcHeader *protobuf_c_grpc_server_call_request_headers(
-	const ProtobufCGrpcServerCall *call, size_t *n);
+const ProtobufCGrpcHeader *protobuf_c_grpc_invocation_request_headers(
+	const ProtobufCGrpcInvocation *invocation, size_t *n);
 
 /**
  * Set the initial headers of the response (copied). It may be called once for
@@ -127,8 +127,8 @@ const ProtobufCGrpcHeader *protobuf_c_grpc_server_call_request_headers(
  * call is over, or the caller is neither in the handler nor holds a reference),
  * INVALID_ARGUMENT (a header is not allowed), RESOURCE_EXHAUSTED.
  */
-ProtobufCErrorCode protobuf_c_grpc_server_call_set_headers(
-	ProtobufCGrpcServerCall *call, size_t n_headers,
+ProtobufCErrorCode protobuf_c_grpc_invocation_set_headers(
+	ProtobufCGrpcInvocation *invocation, size_t n_headers,
 	const ProtobufCGrpcHeader *headers);
 
 /**
@@ -137,19 +137,19 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_set_headers(
  * wait for it. Once for a call; on the loop thread (also for a thread_safe
  * server: there is no way yet to do it from another thread, which gets
  * FAILED_PRECONDITION); and before anything has been sent. Returns as
- * protobuf_c_grpc_server_call_set_headers() does.
+ * protobuf_c_grpc_invocation_set_headers() does.
  */
-ProtobufCErrorCode protobuf_c_grpc_server_call_send_headers(
-	ProtobufCGrpcServerCall *call);
+ProtobufCErrorCode protobuf_c_grpc_invocation_send_headers(
+	ProtobufCGrpcInvocation *invocation);
 
 /**
  * Set the trailers of the response (copied): sent after the last message, with
  * the status of the call. Once for a call, until the status has been decided,
  * that is, before the handler's closure is called, or its stream of responses
- * ended. Any thread. Returns as protobuf_c_grpc_server_call_set_headers() does.
+ * ended. Any thread. Returns as protobuf_c_grpc_invocation_set_headers() does.
  */
-ProtobufCErrorCode protobuf_c_grpc_server_call_set_trailers(
-	ProtobufCGrpcServerCall *call, size_t n_headers,
+ProtobufCErrorCode protobuf_c_grpc_invocation_set_trailers(
+	ProtobufCGrpcInvocation *invocation, size_t n_headers,
 	const ProtobufCGrpcHeader *headers);
 
 /**
@@ -161,9 +161,9 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_set_trailers(
  * of its own, a call to another service, say: give that the time that is left.
  *
  * When the deadline passes, the library ends the call with DEADLINE_EXCEEDED;
- * the handler's answer after that is ignored (see protobuf_c_grpc_server_call_on_end()).
+ * the handler's answer after that is ignored (see protobuf_c_grpc_invocation_on_end()).
  */
-int protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call,
+int protobuf_c_grpc_invocation_remaining_ms(const ProtobufCGrpcInvocation *invocation,
 					      uint64_t *ms);
 
 /**
@@ -173,7 +173,7 @@ int protobuf_c_grpc_server_call_remaining_ms(const ProtobufCGrpcServerCall *call
  * call goes on, and once the handler has answered. Any thread; false too if the
  * caller may not use the call.
  */
-bool protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *call);
+bool protobuf_c_grpc_invocation_is_cancelled(const ProtobufCGrpcInvocation *invocation);
 
 /**
  * Compress the responses of this call, or not, as asked, instead of what the
@@ -181,11 +181,11 @@ bool protobuf_c_grpc_server_call_is_cancelled(const ProtobufCGrpcServerCall *cal
  * a response that is compressed already, or must not be (see
  * ProtobufCGrpcCompressionMode). The algorithm is the first, of the server's
  * `compressors`, that the client accepts. Once for a call; before the response's
- * headers have gone out (see protobuf_c_grpc_server_call_set_headers()); from
+ * headers have gone out (see protobuf_c_grpc_invocation_set_headers()); from
  * inside the handler or with a reference. Returns OK or FAILED_PRECONDITION.
  */
-ProtobufCErrorCode protobuf_c_grpc_server_call_set_compression(
-	ProtobufCGrpcServerCall *call, ProtobufCGrpcCompressionMode mode);
+ProtobufCErrorCode protobuf_c_grpc_invocation_set_compression(
+	ProtobufCGrpcInvocation *invocation, ProtobufCGrpcCompressionMode mode);
 
 /**
  * Be told when the call is over, however it ends: `func(status, data)` is called
@@ -204,11 +204,11 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_set_compression(
  * through that (its error()).
  *
  * Once for a call; on the loop thread (a thread_safe server's other threads get
- * FAILED_PRECONDITION, as for protobuf_c_grpc_server_call_send_headers()); and
+ * FAILED_PRECONDITION, as for protobuf_c_grpc_invocation_send_headers()); and
  * from inside the handler or with a reference. Returns OK, or FAILED_PRECONDITION.
  */
-ProtobufCErrorCode protobuf_c_grpc_server_call_on_end(
-	ProtobufCGrpcServerCall *call, ProtobufCGrpcStatusFunc func, void *data);
+ProtobufCErrorCode protobuf_c_grpc_invocation_on_end(
+	ProtobufCGrpcInvocation *invocation, ProtobufCGrpcStatusFunc func, void *data);
 
 /* ------------------------------------------------------------------ */
 /* Statistics (see protobuf-c-grpc-stats.h) */
@@ -217,4 +217,4 @@ ProtobufCErrorCode protobuf_c_grpc_server_call_on_end(
 }
 #endif
 
-#endif /* PROTOBUF_C_GRPC_SERVER_CALL_H */
+#endif /* PROTOBUF_C_GRPC_INVOCATION_H */

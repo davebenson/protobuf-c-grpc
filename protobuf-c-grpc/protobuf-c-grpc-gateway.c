@@ -7,7 +7,7 @@
  * server connection that the pump made for it; each request becomes a call made on the
  * client end, and what comes back is written as the HTTP response. So the call, as the
  * server sees it, is a gRPC one: authentication, validators, observers, deadlines, the
- * peer, protobuf_c_grpc_current_call() all work as they do for gRPC.
+ * peer, protobuf_c_grpc_current_invocation() all work as they do for gRPC.
  *
  * The parser is strict, because it faces the network: CRLF line ends only, no folded
  * headers, one framing for the body, sizes that are limited, and it answers one request at a

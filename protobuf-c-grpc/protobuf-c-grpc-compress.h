@@ -116,7 +116,7 @@ struct ProtobufCGrpcCompressor {
  * Whether, and when, to send compressed. In the options of a client, a sync
  * client, a server and a connection it is the default for their calls; in a
  * caller (`compression`), or set for a handler's call
- * (protobuf_c_grpc_server_call_set_compression()), it is for that call alone.
+ * (protobuf_c_grpc_invocation_set_compression()), it is for that call alone.
  * Messages shorter than `compression_min_size`, and those that compression
  * would not make smaller, are sent as they are in every mode but NONE (which
  * sends all as they are). Every mode reads any encoding it has a compressor for.

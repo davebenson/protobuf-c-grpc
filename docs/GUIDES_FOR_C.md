@@ -43,7 +43,7 @@ was found by reading it and has not been tested.
 1. A producer that ignores `pause()`, and a server's streams of requests, are
    not held back ([Flow Control](#flow-control)).
 2. A handler is told that its caller has given up only if it asks
-   ([Cancellation](#cancellation)): `protobuf_c_grpc_server_call_on_end()`.
+   ([Cancellation](#cancellation)): `protobuf_c_grpc_invocation_on_end()`.
 3. Set a timeout on every call, and turn on [keepalive](#keepalive): without it
    nothing notices a dead connection.
 
@@ -64,7 +64,7 @@ credentials are supported; [AUTH.md](AUTH.md) and
 * **Servers** check them with an *authenticator*, which is told the service,
   method and TLS peer identity, may answer later, and chooses the status of a
   refusal. A handler reads the identity with
-  `protobuf_c_grpc_server_call_principal()`.
+  `protobuf_c_grpc_invocation_principal()`.
 
 Without `secure_transport`, connections are cleartext. A client refuses to send
 credentials over them unless `allow_insecure_credentials` is set.
@@ -114,10 +114,10 @@ Clients can cancel a call, and handlers are told.
   connection.
 * **Streams of responses:** the handler's `cancel` is called when the call is
   over before it has finished the stream, so a "watch" can be stopped.
-* **Any handler**, through its call (`protobuf_c_grpc_current_call()`):
-  `protobuf_c_grpc_server_call_is_cancelled(call)` is true, from any thread, once
+* **Any handler**, through its call (`protobuf_c_grpc_current_invocation()`):
+  `protobuf_c_grpc_invocation_is_cancelled(call)` is true, from any thread, once
   the client has cancelled the call, its deadline has passed or the connection
-  has gone; and `protobuf_c_grpc_server_call_on_end(call, func, data)` calls
+  has gone; and `protobuf_c_grpc_invocation_on_end(call, func, data)` calls
   `func(status, data)` once, on the loop thread, when the call is over however it
   ends. A unary handler that works after it has returned (it holds a reference
   to the call, see [Metadata](#metadata)) stops when `status->code` is
@@ -193,7 +193,7 @@ default level, have nothing to free and may be given to any number of servers an
 * **One call:** `caller.compression = PROTOBUF_C_GRPC_COMPRESSION_NONE` for
   data that is compressed already, or that must not be (compression leaks a
   secret that sits next to data that someone else chooses);
-  `protobuf_c_grpc_server_call_set_compression(call, NONE)` does it for a
+  `protobuf_c_grpc_invocation_set_compression(call, NONE)` does it for a
   handler's responses, once, before they begin. Messages under
   `compression_min_size` (64 bytes), and those that do not get smaller, go as
   they are.
@@ -312,8 +312,8 @@ time remaining is sent as `grpc-timeout`. Servers enforce it, and have
   with the full timeout *(from the code)*.
 * The loop enforces timeouts: a loop that is not running enforces nothing.
 
-**In a handler:** `protobuf_c_grpc_server_call_remaining_ms(call, &ms)`, with the
-call from `protobuf_c_grpc_current_call()`, returns 1 and the time left in
+**In a handler:** `protobuf_c_grpc_invocation_remaining_ms(call, &ms)`, with the
+call from `protobuf_c_grpc_current_invocation()`, returns 1 and the time left in
 milliseconds if the call has a deadline (the client's `grpc-timeout`, cut to
 `max_timeout_ms`, or `default_timeout_ms`), else 0. Give a call the handler
 makes what is left:
@@ -322,7 +322,7 @@ makes what is left:
     ProtobufCGrpcClientCaller caller;
 
     protobuf_c_grpc_client_caller_init(&caller, svc);
-    if (protobuf_c_grpc_server_call_remaining_ms(call, &left))
+    if (protobuf_c_grpc_invocation_remaining_ms(call, &left))
             caller.timeout_ms = left > 0 ? left : 1;
     example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
 
@@ -706,10 +706,10 @@ from it:
     say_hello(Greeter__AsyncSvc *s, const HelloRequest *req,
               HelloReply__AsyncSvcClosure closure, void *data)
     {
-            ProtobufCGrpcServerCall *call = protobuf_c_grpc_current_call();
+            ProtobufCGrpcInvocation *call = protobuf_c_grpc_current_invocation();
             size_t n;
             const ProtobufCGrpcHeader *h =
-                    protobuf_c_grpc_server_call_request_headers(call, &n);
+                    protobuf_c_grpc_invocation_request_headers(call, &n);
 
             for (size_t i = 0; i < n; i++)
                     printf("%s: %s\n", h[i].name, h[i].value);
@@ -729,10 +729,10 @@ from it:
   names the few headers it wants (`header_names`, `authorization` by default),
   and gets them before the handler is invoked; it can turn the call away. The
   handler sees all of them, and the identity the authenticator gave the call with
-  `protobuf_c_grpc_server_call_principal(call)`.
-* **Where it came from:** `protobuf_c_grpc_server_call_peer_address(call, &addr, &len)`
+  `protobuf_c_grpc_invocation_principal(call)`.
+* **Where it came from:** `protobuf_c_grpc_invocation_peer_address(call, &addr, &len)`
   gives the `sockaddr` of the connection the call arrived on, and
-  `protobuf_c_grpc_server_call_peer_address_string(call)` the same as text
+  `protobuf_c_grpc_invocation_peer_address_string(call)` the same as text
   (`192.0.2.1:5555`, `[2001:db8::1]:5555`, `unix`). Behind a proxy it is the
   proxy's address. An I/O system made by someone else reports none until it
   implements `stream_peer_address`; all the bundled ones do.
@@ -748,8 +748,8 @@ The same call sets what the response carries:
     static const ProtobufCGrpcHeader initial[] = { { "x-server", "greeter-3" } };
     ProtobufCGrpcHeader trailer[1] = { { "x-served-for", req->name } };
 
-    protobuf_c_grpc_server_call_set_headers(call, 1, initial);
-    protobuf_c_grpc_server_call_set_trailers(call, 1, trailer);
+    protobuf_c_grpc_invocation_set_headers(call, 1, initial);
+    protobuf_c_grpc_invocation_set_trailers(call, 1, trailer);
     closure(&reply, NULL, data);        /* ends the call: the trailers go with it */
 
 * **`set_headers(call, n, headers)`** sets the initial headers, all at once.
@@ -770,13 +770,13 @@ The same call sets what the response carries:
 * **Answering later.** A handler that answers after it has returned (from a
   worker thread, say) takes a reference first, and drops it when done:
 
-        ProtobufCGrpcServerCall *call = protobuf_c_grpc_server_call_ref(
-                protobuf_c_grpc_current_call());
+        ProtobufCGrpcInvocation *call = protobuf_c_grpc_invocation_ref(
+                protobuf_c_grpc_current_invocation());
         ... hand `call` and the closure to the worker ...
         /* on the worker: */
-        protobuf_c_grpc_server_call_set_trailers(call, 1, trailers);
+        protobuf_c_grpc_invocation_set_trailers(call, 1, trailers);
         closure(&reply, NULL, data);
-        protobuf_c_grpc_server_call_unref(call);
+        protobuf_c_grpc_invocation_unref(call);
 
   Every function checks that its caller is in the handler or holds a reference,
   and refuses if not. `ref`, `unref`, `set_headers`, `set_trailers` and the readers
