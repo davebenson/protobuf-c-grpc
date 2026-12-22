@@ -867,6 +867,13 @@ t_test_lb_poll_SOURCES = t/lb.c t/loop-backend-poll.c
 nodist_t_test_lb_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_lb_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_lb_poll_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += t/test-connectivity
+TESTS += t/test-connectivity
+t_test_connectivity_SOURCES = t/connectivity.c t/loop-backend-poll.c
+nodist_t_test_connectivity_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_connectivity_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_connectivity_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/connectivity.c
 if PBC_FEATURES
 check_PROGRAMS += t/test-service-config
 TESTS += t/test-service-config

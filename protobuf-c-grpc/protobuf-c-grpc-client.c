@@ -93,6 +93,11 @@ struct ProtobufCGrpcClient {
 	pthread_mutex_t mu;
 	size_t pending_posts;		/* posted, not yet run */
 	bool accepting;			/* 0 once client_free() has begun */
+	/* ready_connections_changed */
+	void (*on_ready)(ProtobufCGrpcClient *, size_t, size_t, void *);
+	void *on_ready_data;
+	size_t told_ready, told_total;	/* what it was last told */
+	bool notify_posted;		/* a notification is posted, or running: the client is not freed under it */
 };
 
 ProtobufCGrpcObservers *
@@ -168,6 +173,7 @@ default_last_failure(const void *self)
 
 static int client_setup(void *arg);
 static void client_subchannel_changed(void *arg);
+static void client_state_changed(void *arg);
 
 static ProtobufCGrpcClient *
 client_create(const ProtobufCGrpcClientOptions *options, const char *target, const ClientProvider *provider,
@@ -361,6 +367,10 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 	c->env.shutting_down = &c->shutting_down;
 	c->env.setup = client_setup;
 	c->env.changed = client_subchannel_changed;
+	c->env.state_changed = client_state_changed;
+	c->env.keep_connected = o.keep_connected;
+	c->on_ready = o.ready_connections_changed;
+	c->on_ready_data = o.ready_connections_data;
 	c->env.owner = c;
 	protobuf_c_grpc__subchannel_init(&c->sub, &c->env, host, o.port);
 	if (provider == NULL)
@@ -447,7 +457,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 {
 	size_t i;
 
-	if (!c->shutting_down || c->prov.busy(c->prov.self))
+	if (!c->shutting_down || c->prov.busy(c->prov.self) || c->notify_posted)
 		return;
 	if (c->thread_safe) {
 		size_t pending;
@@ -493,6 +503,65 @@ static void
 client_subchannel_changed(void *arg)
 {
 	client_finalize_if_done(arg);
+}
+
+static bool
+client_counts_are_news(const ProtobufCGrpcClient *c)
+{
+	return c->env.n_ready != c->told_ready || c->env.n_connections != c->told_total;
+}
+
+static void client_notify_schedule(ProtobufCGrpcClient *c);
+
+/* on the loop: tell the program what the counts are now, if they are not what it knows */
+static void
+client_notify_run(void *arg)
+{
+	ProtobufCGrpcClient *c = arg;
+
+	if (!c->shutting_down && client_counts_are_news(c)) {
+		c->told_ready = c->env.n_ready;
+		c->told_total = c->env.n_connections;
+		/* `notify_posted` stays set, so that the program can free the client in here */
+		c->on_ready(c, c->told_ready, c->told_total, c->on_ready_data);
+	}
+	c->notify_posted = false;
+	if (!c->shutting_down && client_counts_are_news(c))
+		client_notify_schedule(c);	/* it changed again while the program was told */
+	else
+		client_finalize_if_done(c);
+}
+
+static void
+client_notify_schedule(ProtobufCGrpcClient *c)
+{
+	if (c->notify_posted)
+		return;
+	c->notify_posted = true;
+	if (c->io->post == NULL || c->io->post(c->io, client_notify_run, c) != 0)
+		client_notify_run(c);		/* no way to defer: from where the change is made */
+}
+
+/* a subchannel was added or retired or changed state */
+static void
+client_state_changed(void *arg)
+{
+	ProtobufCGrpcClient *c = arg;
+
+	if (c->on_ready != NULL && !c->shutting_down && client_counts_are_news(c))
+		client_notify_schedule(c);
+}
+
+size_t
+protobuf_c_grpc_client_n_connections(const ProtobufCGrpcClient *client)
+{
+	return client->env.n_connections;
+}
+
+size_t
+protobuf_c_grpc_client_n_ready_connections(const ProtobufCGrpcClient *client)
+{
+	return client->env.n_ready;
 }
 
 const char *

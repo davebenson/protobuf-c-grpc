@@ -38,6 +38,18 @@ protobuf_c_grpc__subchannel_announce(Subchannel *s)
 }
 
 /* The state changes, and the observers are told. */
+/* keep_connected: IDLE is not to last. The connect is made from a timer, not from here, which is in the middle of
+ * whatever changed the state. */
+static void
+subchannel_want_connect(Subchannel *s)
+{
+	ProtobufCGrpcIoSystem *io = s->env->io;
+
+	if (s->env->keep_connected && s->announced && !s->retired && !SHUTTING_DOWN(s) &&
+	    protobuf_c_grpc__subchannel_setup(s) == 0)
+		io->timer_start(io, s->backoff_timer, 1);
+}
+
 static void
 subchannel_set_state(Subchannel *s, SubchannelState state)
 {
@@ -46,6 +58,20 @@ subchannel_set_state(Subchannel *s, SubchannelState state)
 	if (old == state)
 		return;
 	s->state = state;
+	if (s->announced && !s->retired) {	/* the counts of the clients that ask */
+		SubchannelEnv *env = s->env;
+
+		if (old == SUBCHANNEL_GONE)
+			env->n_connections++;
+		else if (state == SUBCHANNEL_GONE)
+			env->n_connections--;
+		if (old == SUBCHANNEL_READY)
+			env->n_ready--;
+		if (state == SUBCHANNEL_READY)
+			env->n_ready++;
+	}
+	if (state == SUBCHANNEL_IDLE)
+		subchannel_want_connect(s);
 	if (s->announced && OBS_WANTS(s->env->obs, PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE)) {
 		ProtobufCGrpcEvent ev = EVENT_INIT(PROTOBUF_C_GRPC_EVENT_SUBCHANNEL_STATE,
 						   state == SUBCHANNEL_BACKOFF ? PROTOBUF_C_GRPC_LOG_WARN
@@ -60,6 +86,8 @@ subchannel_set_state(Subchannel *s, SubchannelState state)
 			ev.message = s->last_failure.text;
 		protobuf_c_grpc__obs_emit(s->env->obs, &ev, NULL);
 	}
+	if (s->env->state_changed != NULL)
+		s->env->state_changed(s->env->owner);
 }
 
 int
@@ -168,8 +196,12 @@ subchannel_backoff_done(void *arg)
 {
 	Subchannel *s = arg;
 
-	if (s->state == SUBCHANNEL_BACKOFF)
-		subchannel_set_state(s, SUBCHANNEL_IDLE);
+	if (s->state == SUBCHANNEL_BACKOFF) {
+		subchannel_set_state(s, SUBCHANNEL_IDLE);	/* keep_connected: a timer for the connect */
+	} else if (s->state == SUBCHANNEL_IDLE && s->env->keep_connected && s->announced && !s->retired &&
+		   !SHUTTING_DOWN(s)) {
+		(void) protobuf_c_grpc__subchannel_acquire(s);	/* connects (or backs off) */
+	}
 }
 
 const ProtobufCGrpc__Failure *
@@ -423,7 +455,14 @@ protobuf_c_grpc__subchannel_retire(Subchannel *s)
 
 	if (s->retired)
 		return;
+	if (s->announced) {		/* not counted any more, though it is not gone yet */
+		s->env->n_connections--;
+		if (s->state == SUBCHANNEL_READY)
+			s->env->n_ready--;
+	}
 	s->retired = true;
+	if (s->env->state_changed != NULL)
+		s->env->state_changed(s->env->owner);
 	if (s->backoff_timer != NULL)
 		io->timer_stop(io, s->backoff_timer);
 	if (s->pump == NULL && s->conn != NULL && s->connect_handle != NULL) {

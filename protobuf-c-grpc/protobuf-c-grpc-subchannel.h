@@ -33,6 +33,13 @@ typedef struct SubchannelEnv {
 	int (*setup)(void *owner);
 	/* a connection or an attempt is over: the client may have been waiting for that to finish */
 	void (*changed)(void *owner);
+	/* a subchannel was added or retired, or changed state: the counts below are up to date (may be NULL) */
+	void (*state_changed)(void *owner);
+	/* the subchannels that are announced and not retired, and those of them that are READY */
+	size_t n_connections, n_ready;
+	/* connect at once, and again whenever a subchannel is IDLE (after a backoff, a lost connection or a GOAWAY),
+	 * whether or not there are calls: the client's `keep_connected` */
+	bool keep_connected;
 	void *owner;
 } SubchannelEnv;
 

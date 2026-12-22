@@ -70,6 +70,33 @@ call reconnects. While backing off after a failed attempt, calls fail at once.
 There is one connection per client; `ProtobufCGrpcClientOptions` has the
 backoff and connection timeouts.
 
+### Knowing when the connections are ready
+
+A client connects when a call needs it, and so a client that has made no call is not
+connected. To have connections ready before the first call, set `keep_connected`: the client
+connects at once, and again whenever a connection is idle (after a backoff, a lost connection
+or a GOAWAY; for a balancer, when it adds an address), whether or not there are calls.
+
+`protobuf_c_grpc_client_n_connections()` and `protobuf_c_grpc_client_n_ready_connections()` say
+how many connections the client has (a plain client has one; a balancer one for each address of its
+resolver, none until the first answer) and how many are ready, in constant time. To be told when they
+change, give `ready_connections_changed` (and its `ready_connections_data`):
+
+    static void connected(ProtobufCGrpcClient *client, size_t n_ready, size_t n_connections, void *data)
+    {
+            if (n_connections > 0 && n_ready == n_connections)
+                    start_work(data);       /* every connection is ready */
+    }
+    ...
+    co.keep_connected = true;
+    co.ready_connections_changed = connected;
+    co.ready_connections_data = state;
+
+It is called on the loop (never from inside the library's callbacks, so it may call the client or
+free it), changes that follow each other may be one call, and it is not called if the counts are
+what it was last told or after the client is freed. A program that runs the loop itself can instead
+loop until `n_connections() > 0 && n_ready_connections() == n_connections()`.
+
 ## Timeouts
 
 A client sets a timeout per service handle. Handles are cheap, and each call of

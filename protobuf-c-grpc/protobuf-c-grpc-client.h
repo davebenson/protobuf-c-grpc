@@ -187,6 +187,26 @@ typedef struct ProtobufCGrpcClientOptions {
 	unsigned retry_max_tokens;
 	/** Positive, when `retry_max_tokens` is above 0. */
 	double retry_token_ratio;
+	/**
+	 * Told when the number of connections, or the number that are ready, changes: `n_connections` is
+	 * protobuf_c_grpc_client_n_connections() and `n_ready` protobuf_c_grpc_client_n_ready_connections(), as
+	 * they are when this runs. Compare them to tell "one is ready" from "all are". It runs on the loop, never
+	 * from inside the library's own callbacks, so it may call the client (even free it); changes that
+	 * follow each other may be one call. It is first called when the client's first connection exists (an
+	 * unconnected address counts: 0 of 1), never if the counts are what it was last told, and never after
+	 * protobuf_c_grpc_client_free() was called. An I/O system without `post` calls it from where the change
+	 * is made instead. NULL: not told.
+	 */
+	void (*ready_connections_changed)(ProtobufCGrpcClient *client, size_t n_ready, size_t n_connections,
+					  void *data);
+	void *ready_connections_data;
+	/**
+	 * Connect at once, and stay connected: whenever a connection is idle (after a failed attempt's backoff, a
+	 * lost connection, a GOAWAY, or when a balancer adds an address), connect again, whether or not there are calls.
+	 * The attempts are spaced by the backoff, as for calls. Without it a connection is made when a call needs one,
+	 * and a client that makes no calls never connects. Default: false.
+	 */
+	bool keep_connected;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \
@@ -320,6 +340,17 @@ ProtobufCAsyncSvc *protobuf_c_grpc_client_get_service(
  */
 int protobuf_c_grpc_client_service_set_timeout_ms(ProtobufCAsyncSvc *service,
 						   uint64_t timeout_ms);
+
+/**
+ * The number of connections of the client, and how many of them are ready: for a client that connects to
+ * one address, 1 and 0 or 1; for a balancer, an address each (its resolver's list: 0 until the first
+ * answer). A connection that is not ready may be connecting, backing off, or idle (see
+ * ProtobufCGrpcClientOptions::keep_connected). O(1); on the loop's thread only. A program that wants
+ * to wait for its servers can run the loop until
+ * `n_connections() > 0 && n_ready_connections() == n_connections()`.
+ */
+size_t protobuf_c_grpc_client_n_connections(const ProtobufCGrpcClient *client);
+size_t protobuf_c_grpc_client_n_ready_connections(const ProtobufCGrpcClient *client);
 
 /**
  * Close the connection and free the client. Calls in flight complete with
