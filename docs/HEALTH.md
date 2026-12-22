@@ -1,0 +1,169 @@
+# Health
+
+**Status: design.** Nothing here is implemented yet. It is the contract the
+module `protobuf-c-grpc-health` (a separate library, like the service-config
+one) will keep. See [TODO.md](TODO.md), item 4.
+
+A server answers `grpc.health.v1.Health` (`Check`, and `Watch` for a stream of
+changes) so that a load balancer, Kubernetes, or `grpc_health_probe` can decide
+whether to send it traffic. This page is about making that answer *mean*
+something: a health check that always says `SERVING` is worse than none, and one
+that says `NOT_SERVING` too eagerly takes a working server out of rotation.
+
+Health only **reports**. It never refuses calls or stops the server; what to do
+about an unhealthy server is the balancer's decision.
+
+## What the answer is
+
+Health is kept for each *service name*. `""` is the server as a whole; the others
+are full service names (`example.Greeter`). `Check` of a name that was never
+registered answers `NOT_FOUND`, as the protocol says; `Watch` of it says
+`SERVICE_UNKNOWN` and then waits.
+
+A service is `SERVING` only when **every source** below agrees. Any one of them
+can make it `NOT_SERVING`. The first one to disagree is remembered, and it is
+what the `health` event and the log say (`"probe timed out"`, `"error rate 42%"`,
+`"shutting down"`), so an unhealthy answer can be explained.
+
+| Source | What it knows | Configured how |
+|--------|---------------|----------------|
+| Shutdown | the server is going away (`protobuf_c_grpc_server_shutdown()`) | nothing: always on |
+| Manual | your program said so (`set_status`) | by the program, any time |
+| Probe | your own check says it works (the database answers) | `probe`, `probe_interval_ms`, `probe_timeout_ms` |
+| Recent calls | the calls it served lately failed, or did not finish | `stats` (off by default) |
+
+**Shutdown wins at once.** `NOT_SERVING` is sent to every `Watch` as soon as a
+graceful shutdown starts, *before* the first GOAWAY, so the balancer takes the
+server out of rotation while it can still finish what it has.
+
+## Making it meaningful
+
+Good health checks are about **the things that this server needs to do its
+job**, tested the way the job uses them.
+
+* **Check what you depend on, not that the process runs.** A server whose
+  database connection is gone is up and useless. Probe the dependency (a cheap
+  query), through the same pool or client that real calls use.
+* **Keep the probe cheap and bounded.** It runs forever, on every instance.
+  It should take a few milliseconds and must not load a dependency that is
+  already struggling. Do not run the real work.
+* **Do not make an outage of a dependency into an outage of everything.** If
+  every instance probes the same database and the database is slow, every
+  instance goes `NOT_SERVING` and the balancer has nowhere to send anything.
+  Probe what only this instance can break (its connection, its disk, its
+  queue). Count a shared dependency as a *degraded* signal for your own
+  metrics, not as unhealthy, unless the server is really useless without it.
+* **Use per-service names** when parts fail independently: a server that has
+  `Greeter` and `Admin` should not drop `Greeter` because `Admin`'s cache is cold.
+  Clients and balancers that name a service get that service's answer.
+* **Start unhealthy, become healthy.** Until the first probe has succeeded
+  the answer is `NOT_SERVING` (the default; `initial_serving` changes it). A
+  server that has not shown it works should not be given traffic.
+* **Prefer a probe over a flag.** A flag that your program sets when it
+  starts and clears when it fails says what the program *believes*. A probe
+  says what is *true now*.
+
+## The probe
+
+The program supplies an **asynchronous** function:
+
+    void probe(ProtobufCGrpcHealth *health, const char *service,
+               ProtobufCGrpcHealthProbeDone done, void *probe_data);
+
+and calls `done(health, service, ok, reason)` when it knows (on the loop's
+thread, from anywhere on the loop). It does not return a value, because a check
+that waits on a socket must not block the loop, and a check that hangs must not
+hang the server.
+
+* **At most one probe is outstanding for a service.** The next one is
+  scheduled `probe_interval_ms` after the last one *finished* (or timed out), so
+  probes never pile up behind a slow dependency.
+* **A probe that does not finish is a failure.** After `probe_timeout_ms`
+  the probe counts as failed ("probe timed out") and the next is scheduled. If
+  `done` arrives later, it is ignored (it is not a success, and not a second
+  failure). The probe's `probe_data` is yours to free in that case: the library
+  tells you with the `abandoned` callback, if you set one.
+* **Flap control.** It takes `failures_to_unhealthy` failures in a row to go
+  `NOT_SERVING` (default 2) and `successes_to_healthy` in a row to go back
+  (default 2), so one dropped packet changes nothing, and a server that is
+  half-working does not alternate for every probe.
+* **A slow success is a success.** Latency is yours to judge: make the probe
+  say `ok = false` when the answer took too long to be useful.
+
+Defaults: interval 5 s, timeout 2 s (it should be well under the interval).
+Choose a timeout below the balancer's own health check timeout, or the balancer
+will give up first and mark the server down without the reason.
+
+## Recent calls
+
+Off unless `stats` is set. A probe tells you the dependencies work *now*; the
+recent calls tell you what the callers are *experiencing*. It catches what no
+probe thinks of: a bug in one method, a full thread pool, a deadlock.
+
+It looks at a sliding window of the calls this server finished (by default 10
+seconds, in one-second buckets) and trips on either:
+
+* **Errors.** The share of calls that ended with a **server-side** status:
+  `INTERNAL`, `UNKNOWN`, `UNAVAILABLE`, `DATA_LOSS`, `DEADLINE_EXCEEDED`.
+  Codes that say the *caller* was wrong or gave up (`INVALID_ARGUMENT`,
+  `NOT_FOUND`, `PERMISSION_DENIED`, `CANCELLED`, ...) are not counted:
+  a client that sends bad requests does not make the server sick.
+  `max_error_percent` (default 50).
+* **Not finishing.** Calls come in but do not come out: the oldest call that
+  is still running is older than `max_call_age_ms`, or none finished in the
+  window while `min_pending` or more are running. This is the failure that an
+  error rate cannot see, because a stuck call never reports an error.
+  A call that is *allowed* to run long (a stream, a long poll) should not count:
+  `ignore_methods` lists them, and streams that the client has paused are
+  not counted either.
+
+Two guards keep it from tripping on noise:
+
+* **`min_calls`** (default 20): with fewer calls in the window, the error
+  rate says nothing, and is not judged. An idle server is not an unhealthy one.
+* **Hysteresis.** It goes unhealthy at `max_error_percent` and comes back only
+  when the rate is under half of that for the whole of `recover_ms` (default 10
+  s). Without it `Watch` would flap with every window.
+
+A server that has been marked `NOT_SERVING` gets less traffic, which makes the
+window empty, which makes it healthy again, which brings the traffic back. If
+this oscillation is a risk (it is, for a server that is slow rather than broken),
+use the **probe** to confirm recovery: `recover_needs_probe` requires the
+probe to have passed since the trip, in addition to the quiet window.
+
+## Manual status
+
+`protobuf_c_grpc_health_set_status(health, service, status)` sets what your
+program knows that nothing else can: "warming up", "draining for a
+deploy", "disk 95% full". It lasts until you change it. It joins the other
+sources by the same rule (`SERVING` only if all agree), so setting `SERVING`
+does not override a failing probe.
+
+## Observing it
+
+* `health` events (see [EVENTS.md](EVENTS.md)): each change of a service's
+  status, with the source and the reason. Log these; they are how you find out
+  *why* the balancer stopped sending you traffic.
+* Gauges in [METRICS.md](METRICS.md) for each service: the current status, and
+  the probe's last result and duration, and the window's error rate.
+
+## What it is not
+
+* **It is not back-pressure.** A server that is overloaded needs to *shed* load
+  (refuse some calls with `RESOURCE_EXHAUSTED`) before it reports unhealthy;
+  by then the balancer's reaction (all traffic to the others) can overload
+  them too. The recent-calls figures here are a first source for that, and a
+  finer one (queue depth, time spent waiting, per method) is wanted: see
+  [TODO.md](TODO.md), "Load shedding". Health will not refuse calls.
+* **It is not liveness.** A restart is a decision for the supervisor,
+  and a hung process cannot answer a health check at all (which is itself the
+  signal). Do not wire this into a "kill me if unhealthy" probe: an
+  unreachable *dependency* would restart every instance. Use it for *readiness*
+  (whether to route traffic), not *liveness*.
+
+## The client side
+
+A client can run `Watch` against each backend and take the unhealthy ones out of
+its pick list (gRFC A17), instead of finding out by failed calls. That is a
+separate improvement of the load balancing; see
+[LOAD_BALANCING.md](LOAD_BALANCING.md) and [TODO.md](TODO.md).

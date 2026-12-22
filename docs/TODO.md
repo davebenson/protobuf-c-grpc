@@ -247,7 +247,12 @@ code is refined and measured again. In the order of work agreed (December 2026):
    Left: a health service answering `NOT_SERVING` by itself meanwhile (`protobuf_c_grpc_server_is_shutting_down()` is there for
    it); a shorter notice than 500 ms as an option; an HTTP/1.1 connection (`http1`) is only closed at the end of the grace period.
 4. [ ] **Health**, `grpc.health.v1` (`Check` and `Watch`), a ready-made service with a status for each service
-   name, `NOT_SERVING` set by graceful shutdown; and the client side that the balancer wants.
+   name, in a separate module. Designed in [HEALTH.md](HEALTH.md): the status is the AND of shutdown, a manual
+   status, an asynchronous probe (one outstanding, timeout counts as failure, flap control) and, only when configured,
+   the recent calls (server-fault error rate, calls that do not finish). It only reports. The client side that the
+   balancer wants is a separate point (load balancing).
+   - [ ] **Load shedding / back-pressure** from finer stats (queue depth, wait time, per method): health is a first source,
+     not the mechanism.
 5. [ ] **Channelz**, `grpc.channelz.v1`, over the statistics that the server and the client keep, for
    `grpcdebug`. (4 and 5 are separate: health first.)
 6. [ ] **Interceptors**: low priority. A chain would do; so would helper service-wrappers (logging, a deadline,
