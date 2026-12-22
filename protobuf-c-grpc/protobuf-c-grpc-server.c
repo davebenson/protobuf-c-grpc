@@ -84,7 +84,7 @@ protobuf_c_grpc__server_shared_unref(ServerShared *shared)
  * any closure.) */
 typedef struct {
 	ServerShared *shared;
-	struct CallAttempt *call;
+	struct Invocation *call;
 	const ProtobufCMessageDescriptor *output;	/* of the response */
 } SafeClosure;
 
@@ -145,7 +145,7 @@ safe_closure_free(SafeClosure *sc)
 }
 
 void *
-protobuf_c_grpc__safe_closure_new(ServerShared *shared, struct CallAttempt *call,
+protobuf_c_grpc__safe_closure_new(ServerShared *shared, struct Invocation *call,
 				   const ProtobufCMessageDescriptor *output)
 {
 	SafeClosure *sc = calloc(1, sizeof(*sc));
@@ -215,7 +215,7 @@ protobuf_c_grpc__safe_closure(const ProtobufCMessage *msg,
  * stream meanwhile. */
 struct ResponseStream {
 	ServerShared *shared;		/* NULL unless thread_safe */
-	struct CallAttempt *call;
+	struct Invocation *call;
 	const ProtobufCMessageDescriptor *output;
 	pthread_mutex_t mu;
 	ProtobufCPushStream *stream;	/* NULL once finished */
@@ -339,7 +339,7 @@ responses_error(ProtobufCPushStream *stream, const ProtobufCError *error)
 }
 
 ResponseStream *
-protobuf_c_grpc__responses_new(ServerShared *shared, struct CallAttempt *call,
+protobuf_c_grpc__responses_new(ServerShared *shared, struct Invocation *call,
 				const ProtobufCMessageDescriptor *output,
 				ProtobufCPushStream **stream)
 {

@@ -204,8 +204,9 @@ algorithms, so what is kept is uncompressed.
 ## The layer and the call
 
 The layer owns the program's callbacks, the public call ID, the deadline, the
-timers and the kept bytes. An attempt is a `Call` with the layer's own
-callbacks. `Call` needed two things, which it now has:
+timers and the kept bytes (it is the `ClientCall`). An attempt is a
+`CallAttempt`, the client's stream, with the layer's own callbacks. The stream
+needed two things, which it now has:
 
 1. To send bytes that are already packed, and shared.
 2. To say that no server processed it.
