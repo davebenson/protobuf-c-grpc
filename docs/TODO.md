@@ -231,10 +231,11 @@ code is refined and measured again. In the order of work agreed (December 2026):
 2. [ ] **A limit on buffered data, and the call is cancelled if it is passed** (`RESOURCE_EXHAUSTED`), where now a
    producer that ignores `pause()` grows the queue without limit, and a server's streams of requests are not held
    back at all.
-   - [ ] What a call has queued to send (a handler's responses, a client's requests, a unary response).
+   - [x] What a call has queued to send (a handler's responses, a client's requests, a unary response): `max_buffered_bytes`
+     (16 MiB by default) in the options of a server and of a client, and the call ends `RESOURCE_EXHAUSTED` (`t/buffer-limit.c`).
    - [ ] What a call has received and not yet given to the program (a server's requests; a client's responses
      to a consumer that paused).
-   - [ ] A limit for a connection as a whole, besides the one for each call.
+   - [x] A limit for a connection as a whole, besides the one for each call: `max_connection_buffered_bytes` (64 MiB).
    - [ ] Backpressure on a server's requests: the handler can `pause()` them.
 3. [ ] **Graceful shutdown**, by the protocol: stop accepting, send GOAWAY (twice, as RFC 9113 has it: first with
    the highest stream ID, so that streams in flight are not refused, then with the last one that was accepted),

@@ -674,6 +674,8 @@ protobuf_c_grpc_server_try_new(const ProtobufCGrpcServerOptions *options,
 	server->conn_options.on_call_done = o.on_call_done;
 	server->conn_options.user_data = o.user_data;
 	server->conn_options.max_concurrent_streams = o.max_concurrent_streams;
+	server->conn_options.max_buffered_bytes = o.max_buffered_bytes;
+	server->conn_options.max_connection_buffered_bytes = o.max_connection_buffered_bytes;
 	server->conn_options.glitch_ratelim_burst = o.glitch_ratelim_burst;
 	server->conn_options.glitch_ratelim_rate = o.glitch_ratelim_rate;
 	server->conn_options.keepalive_time_ms = o.keepalive_time_ms;

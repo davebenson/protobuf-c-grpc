@@ -302,6 +302,8 @@ protobuf_c_grpc_sync_client_try_new(const ProtobufCGrpcSyncClientOptions *option
 	o.allow_insecure_credentials = so.allow_insecure_credentials;
 	o.observers = so.observers;
 	o.n_observers = so.n_observers;
+	o.max_buffered_bytes = so.max_buffered_bytes;
+	o.max_connection_buffered_bytes = so.max_connection_buffered_bytes;
 	o.keepalive_time_ms = so.keepalive_time_ms;
 	o.keepalive_timeout_ms = so.keepalive_timeout_ms;
 	o.keepalive_without_calls = so.keepalive_without_calls;

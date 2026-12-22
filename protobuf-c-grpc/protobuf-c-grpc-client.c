@@ -337,6 +337,8 @@ client_create(const ProtobufCGrpcClientOptions *options, const char *target, con
 	c->options.max_message_size = o.max_message_size;
 	c->options.default_timeout_ms = o.default_timeout_ms;
 	c->options.on_call_done = o.on_call_done;
+	c->options.max_buffered_bytes = o.max_buffered_bytes;
+	c->options.max_connection_buffered_bytes = o.max_connection_buffered_bytes;
 	c->options.keepalive_time_ms = o.keepalive_time_ms;
 	c->options.keepalive_timeout_ms = o.keepalive_timeout_ms;
 	c->options.keepalive_without_calls = o.keepalive_without_calls;

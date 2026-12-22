@@ -81,6 +81,7 @@ struct ProtobufCGrpcConn {
 	/* a client's attempts that wait for the server to allow another stream, oldest first */
 	struct CallAttempt *sq_head, *sq_tail;
 	size_t n_open;			/* a client's streams that are open (submitted, and not closed) */
+	size_t out_buffered;		/* what its calls have queued to send and not yet written, all together */
 	/* the peer says to start no more calls here */
 	void (*goaway)(void *);
 	void *goaway_data;
@@ -1237,11 +1238,27 @@ protobuf_c_grpc_header_is_binary(const char *name)
 	return n > 4 && strcmp(name + n - 4, "-bin") == 0;
 }
 
+/* What a call has queued to send, and nghttp2 has not yet written. */
+static size_t
+stream_buffered(const Stream *c)
+{
+	return c->pend_len + (c->infl_len - c->infl_written);
+}
+
+/* The connection carries `n` bytes less (never below none: a count that is wrong must not wrap). */
+static void
+conn_buffered_sub(ProtobufCGrpcConn *conn, size_t n)
+{
+	conn->out_buffered = n > conn->out_buffered ? 0 : conn->out_buffered - n;
+}
+
 static void
 call_unref(Stream *c)
 {
 	if (--c->refs > 0)
 		return;
+	if (c->conn != NULL)		/* what it never sent is no longer the connection's to carry */
+		conn_buffered_sub(c->conn, stream_buffered(c));
 	call_unlink(c);
 	if (c->tracer != NULL && c->tracer_release != NULL)
 		c->tracer_release(c->tracer_data, c->tracer);
@@ -1537,6 +1554,9 @@ protobuf_c_grpc_stream_write(ProtobufCPushStream *stream, const ProtobufCMessage
 
 /* Frame `msg` (gRPC length-prefixed) and queue it; `write_flags` are those of
  * ProtobufCGrpcWriteFlags. */
+/* What call_queue_frame() returns when the call, or its connection, has too much queued already (else -1). */
+#define QUEUE_BUFFER_LIMIT (-2)
+
 /* Queue one message, framed (and compressed, if the call does): either `msg`,
  * or, if `bytes` is not NULL, the `size` bytes that are its packed form. */
 static int
@@ -1579,6 +1599,23 @@ call_queue_frame(Stream *c, const ProtobufCMessage *msg, size_t size,
 			}
 		}
 	}
+	{
+		/* the call's queue is bounded, and the connection's: a producer that does not stop when told to is
+		 * ended, not obeyed for ever */
+		size_t need = FRAME_HEADER_LEN + (zipped ? zsize : size);
+		size_t call_max = c->conn->options.max_buffered_bytes ? c->conn->options.max_buffered_bytes
+								      : PROTOBUF_C_GRPC_DEFAULT_MAX_BUFFERED_BYTES;
+		size_t conn_max = c->conn->options.max_connection_buffered_bytes
+				  ? c->conn->options.max_connection_buffered_bytes
+				  : PROTOBUF_C_GRPC_DEFAULT_MAX_CONNECTION_BUFFERED_BYTES;
+
+		if ((call_max != SIZE_MAX && stream_buffered(c) + need > call_max) ||
+		    (conn_max != SIZE_MAX && c->conn->out_buffered + need > conn_max)) {
+			free(packed);
+			free(zipped);
+			return QUEUE_BUFFER_LIMIT;
+		}
+	}
 	if (call_pend_reserve(c, FRAME_HEADER_LEN + (zipped ? zsize : size)) != 0) {
 		free(packed);
 		free(zipped);
@@ -1609,6 +1646,7 @@ call_queue_frame(Stream *c, const ProtobufCMessage *msg, size_t size,
 			protobuf_c_message_pack(msg, p + FRAME_HEADER_LEN);
 		c->pend_len += FRAME_HEADER_LEN + size;
 	}
+	c->conn->out_buffered += FRAME_HEADER_LEN + (zipped != NULL ? zsize : size);
 	wire_size = zipped != NULL ? zsize : size;
 	free(packed);
 	free(zipped);
@@ -1734,6 +1772,8 @@ write_stream_data_offset_cb(nghttp2_conn *ng, int64_t stream_id,
 	if (c == NULL || c->infl == NULL)
 		return 0;
 	c->infl_written += len;
+	if (c->conn != NULL)
+		conn_buffered_sub(c->conn, len);
 	if (c->infl_written >= c->infl_len) {
 		free(c->infl);
 		c->infl = NULL;
@@ -2233,6 +2273,8 @@ void
 protobuf_c_grpc__server_stream_message(Invocation *c, const ProtobufCMessage *msg,
 					unsigned write_flags)
 {
+	int rc;
+
 	if (c->s.done || c->s.stream_gone || c->s.conn == NULL)
 		return;			/* nobody is listening */
 	if (c->s.vresp != NULL) {
@@ -2246,10 +2288,15 @@ protobuf_c_grpc__server_stream_message(Invocation *c, const ProtobufCMessage *ms
 		if (refused)
 			return;
 	}
-	if (call_queue_message_flags(&c->s, msg, write_flags) != 0) {
+	rc = call_queue_message_flags(&c->s, msg, write_flags);
+	if (rc != 0) {
 		c->s.refs++;
-		server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
-			      "cannot send response");
+		if (rc == QUEUE_BUFFER_LIMIT)
+			server_finish(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+				      "too much queued to send: the responses are not being held back");
+		else
+			server_finish(c, PROTOBUF_C_ERROR_INTERNAL,
+				      "cannot send response");
 		server_tell_producer(c);
 		call_unref(&c->s);
 		return;
@@ -3110,6 +3157,7 @@ server_page(Invocation *c)
 	if (c->page_method == 'G' && page.body_len > 0) {
 		c->s.pend = (uint8_t *) page.body;	/* read_data_cb sends it */
 		c->s.pend_len = c->s.pend_cap = page.body_len;
+		c->s.conn->out_buffered += page.body_len;
 		page.body = NULL;
 	}
 	dr.read_data = read_data_cb;
@@ -3511,6 +3559,7 @@ client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 {
 	CallAttempt *c = s->consumer_data;
 	unsigned write_flags = protobuf_c_grpc__take_write_flags();
+	int rc;
 
 	if (c->s.conn == NULL || c->s.stream_gone || c->s.out_finished || c->s.done ||
 	    c->call->cancelled)
@@ -3530,7 +3579,11 @@ client_requests_message(ProtobufCPushStream *s, const ProtobufCMessage *msg)
 		}
 	}
 	/* a message left out in silence would look like a complete upload */
-	if (call_queue_message_flags(&c->s, msg, write_flags) != 0)
+	rc = call_queue_message_flags(&c->s, msg, write_flags);
+	if (rc == QUEUE_BUFFER_LIMIT)
+		call_cancel_with(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+				 "too much queued to send: the requests are not being held back");
+	else if (rc != 0)
 		call_cancel_with(c, PROTOBUF_C_ERROR_INTERNAL,
 				 "cannot send request");
 	else

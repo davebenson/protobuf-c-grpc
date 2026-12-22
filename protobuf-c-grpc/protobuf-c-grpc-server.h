@@ -378,6 +378,17 @@ struct ProtobufCGrpcServerOptions {
 	 * what a connection can ask of the server. (Added after the members above: 0 for a program built before.)
 	 */
 	size_t max_concurrent_streams;
+	/**
+	 * The most that a call may have queued to send (a handler's responses, a client's requests) and not yet written to
+	 * the connection. A producer should stop when told to (`pause()`); one that does not, or is too fast to be
+	 * stopped in time, would grow the queue without limit, so the call that passes this is ended with
+	 * RESOURCE_EXHAUSTED instead: a handler's with that status, a client's cancelled. 0 means
+	 * PROTOBUF_C_GRPC_DEFAULT_MAX_BUFFERED_BYTES (16 MiB); SIZE_MAX, no limit. A message larger than this cannot be sent.
+	 */
+	size_t max_buffered_bytes;
+	/** The same for all the calls of a connection together. 0 means
+	 *  PROTOBUF_C_GRPC_DEFAULT_MAX_CONNECTION_BUFFERED_BYTES (64 MiB); SIZE_MAX, no limit. */
+	size_t max_connection_buffered_bytes;
 };
 
 #define PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT \

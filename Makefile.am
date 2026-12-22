@@ -888,6 +888,13 @@ nodist_t_test_stream_limit_SOURCES = examples/greeter.pb-c.c examples/greeter.sv
 t_test_stream_limit_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_stream_limit_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 EXTRA_DIST += t/stream-limit.c
+check_PROGRAMS += t/test-buffer-limit
+TESTS += t/test-buffer-limit
+t_test_buffer_limit_SOURCES = t/buffer-limit.c t/loop-backend-poll.c
+nodist_t_test_buffer_limit_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_buffer_limit_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_buffer_limit_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/buffer-limit.c
 if PBC_FEATURES
 check_PROGRAMS += t/test-service-config
 TESTS += t/test-service-config

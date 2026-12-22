@@ -207,6 +207,17 @@ typedef struct ProtobufCGrpcClientOptions {
 	 * and a client that makes no calls never connects. Default: false.
 	 */
 	bool keep_connected;
+	/**
+	 * The most that a call may have queued to send (a handler's responses, a client's requests) and not yet written to
+	 * the connection. A producer should stop when told to (`pause()`); one that does not, or is too fast to be
+	 * stopped in time, would grow the queue without limit, so the call that passes this is ended with
+	 * RESOURCE_EXHAUSTED instead: a handler's with that status, a client's cancelled. 0 means
+	 * PROTOBUF_C_GRPC_DEFAULT_MAX_BUFFERED_BYTES (16 MiB); SIZE_MAX, no limit. A message larger than this cannot be sent.
+	 */
+	size_t max_buffered_bytes;
+	/** The same for all the calls of a connection together. 0 means
+	 *  PROTOBUF_C_GRPC_DEFAULT_MAX_CONNECTION_BUFFERED_BYTES (64 MiB); SIZE_MAX, no limit. */
+	size_t max_connection_buffered_bytes;
 } ProtobufCGrpcClientOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT \

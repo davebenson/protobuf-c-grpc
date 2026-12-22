@@ -119,7 +119,14 @@ typedef struct ProtobufCGrpcConnOptions {
 	const struct ProtobufCRegistry *status_registry;
 	/** Server: as ProtobufCGrpcServerOptions::max_concurrent_streams. */
 	size_t max_concurrent_streams;
+	/** As ProtobufCGrpcServerOptions::max_buffered_bytes and ::max_connection_buffered_bytes. */
+	size_t max_buffered_bytes;
+	size_t max_connection_buffered_bytes;
 } ProtobufCGrpcConnOptions;
+
+/** What a call may have queued to send, and what a connection may have in all its calls, unless told otherwise. */
+#define PROTOBUF_C_GRPC_DEFAULT_MAX_BUFFERED_BYTES ((size_t) 16 * 1024 * 1024)
+#define PROTOBUF_C_GRPC_DEFAULT_MAX_CONNECTION_BUFFERED_BYTES ((size_t) 64 * 1024 * 1024)
 
 /** What a server allows a client at one time on a connection, unless told otherwise. */
 #define PROTOBUF_C_GRPC_DEFAULT_MAX_CONCURRENT_STREAMS 1000

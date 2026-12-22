@@ -434,9 +434,12 @@ connection failures, are left out).
 
 * **Sending:** a producer that sets `pause()` on its stream is told to stop once
   64 KiB wait to be sent for the call, and to go on at 32 KiB: a server's
-  responses and a client's requests alike. It is advice: one that writes on, or
-  sets no `pause()`, grows the queue without limit, as does the response of a
-  unary call. A client's calls that wait take requests only as fast as they go.
+  responses and a client's requests alike. That is advice, but the queue is **bounded**: a call may have
+  `max_buffered_bytes` (16 MiB) queued to send, and a connection `max_connection_buffered_bytes` (64 MiB)
+  for all its calls, in the options of a server or a client. A call that passes either is ended with
+  `RESOURCE_EXHAUSTED` (a handler's with that status; a client's is cancelled), so a producer that
+  writes on, or sets no `pause()`, cannot grow it without limit. (A message larger than the limit cannot be sent.) A
+  client's calls that wait take requests only as fast as they go.
 * **Receiving:** a client can `pause()` a stream of responses, and the server
   is then made to wait. A server cannot pause a stream of requests.
 * The window is HTTP/2's default 64 KiB and cannot be changed, which limits
