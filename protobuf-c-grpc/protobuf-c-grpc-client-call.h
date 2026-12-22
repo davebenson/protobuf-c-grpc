@@ -212,6 +212,9 @@ typedef struct ProtobufCGrpcClientCaller {
 	 * at once. Only a call with one request is retried.
 	 */
 	ProtobufCGrpcRetryPolicy *retry;
+	/** Wait for a connection, or not, for the calls made through this caller: DEFAULT is what
+	 *  the method's or service's setting says. See ProtobufCGrpcWaitForReady. */
+	ProtobufCGrpcWaitForReady wait_for_ready;
 } ProtobufCGrpcClientCaller;
 
 /**

@@ -105,6 +105,8 @@ struct ClientService {
 	ProtobufCGrpcRetryPolicy *retry;		/* for every method, or NULL */
 	ProtobufCGrpcRetryPolicy **method_retries;	/* or by method, or NULL */
 	uint64_t *method_timeouts_ms;		/* by method (0: none), or NULL */
+	ProtobufCGrpcWaitForReady wait_for_ready;	/* of the service */
+	ProtobufCGrpcWaitForReady *method_wait_for_ready;	/* by method, or NULL */
 };
 
 /* ProtobufCGrpcConn::drain: winding a connection down */
@@ -325,6 +327,12 @@ struct ClientCall {
 	void *timer;			/* of the I/O system: the wait; NULL: none made */
 	bool waiting;			/* the timer is running, with a reference of the call's */
 	bool hedge_running;		/* the timer is running for the next hedged attempt, likewise */
+	/* wait for ready: a call that has no connection to go on waits in the client's list, with `waiting` set
+	 * and the timer being its deadline (not running if it has none) */
+	bool wait_for_ready;		/* it is to wait for a connection, when it has none */
+	bool parked;			/* it is in the list now */
+	bool paused;			/* the program asked for a pause of its responses */
+	ClientCall *park_next, *park_prev;
 	int last_code;			/* how the last attempt ended, which is how the call */
 	char *last_message;		/* ends if no other is made */
 	int last_unprocessed;
@@ -3992,6 +4000,8 @@ client_call_start_attempt(ClientCall *cc)
 		return true;
 	}
 	n->s.out_finished = true;		/* one request: no more is queued */
+	if (cc->paused)
+		attempt_set_paused(n, true);
 	client_attempt_send(n, cs, left_ms);
 	return true;
 }
@@ -4004,7 +4014,8 @@ client_call_throttle_note(ClientCall *cc, const CallAttempt *a, int status)
 	const ProtobufCGrpcRetryPolicyOptions *o;
 
 	if (cc->policy == NULL || cc->service->client == NULL || cc->cancelled || a->aborted ||
-	    a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED)
+	    a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_REFUSED ||
+	    (cc->wait_for_ready && a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT))
 		return;
 	o = protobuf_c_grpc_retry_policy_get_options(cc->policy);
 	if (status == PROTOBUF_C_ERROR_OK)
@@ -4149,6 +4160,139 @@ client_call_end(ClientCall *cc, int status, const char *message, int unprocessed
 	client_call_finish(cc, NULL, status, message, &error);
 }
 
+/* ---- wait for ready ---- */
+
+static void
+client_call_park_link(ClientCall *cc)
+{
+	ClientCall **l = protobuf_c_grpc__client_parked(cc->service->client);
+
+	cc->park_prev = l[1];
+	cc->park_next = NULL;
+	if (l[1] != NULL)
+		l[1]->park_next = cc;
+	else
+		l[0] = cc;
+	l[1] = cc;
+}
+
+static void
+client_call_park_unlink(ClientCall *cc)
+{
+	ClientCall **l = protobuf_c_grpc__client_parked(cc->service->client);
+
+	if (cc->park_prev != NULL)
+		cc->park_prev->park_next = cc->park_next;
+	else
+		l[0] = cc->park_next;
+	if (cc->park_next != NULL)
+		cc->park_next->park_prev = cc->park_prev;
+	else
+		l[1] = cc->park_prev;
+	cc->park_next = cc->park_prev = NULL;
+}
+
+/* Hold a call that has no connection to make an attempt on, until there is one, or its time is up, or it is
+ * cancelled, or the client is freed (`code`, `why` and `unprocessed` are how it ends then). False, and nothing
+ * is changed, if it cannot (no timer). The call needs a reference of its own for this. */
+static bool
+client_call_park(ClientCall *cc, int code, const char *why, int unprocessed)
+{
+	ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+	uint64_t left_ms;
+	char *copy;
+
+	if (cc->parked)
+		return true;
+	if (cc->timer == NULL)
+		cc->timer = io->timer_new(io, client_call_wait_over, cc);
+	if (cc->timer == NULL)
+		return false;
+	copy = why != NULL ? xstrdup(why) : NULL;
+	free(cc->last_message);
+	cc->last_message = copy;
+	cc->last_code = code;
+	cc->last_unprocessed = unprocessed;
+	cc->waiting = true;
+	cc->parked = true;
+	cc->refs++;			/* the park's, until it makes an attempt or ends */
+	client_call_park_link(cc);
+	protobuf_c_grpc__client_schedule_wake(cc->service->client);
+	if (!client_call_time_left_ms(cc, now_ns(), &left_ms))
+		io->timer_start(io, cc->timer, 0);	/* its time is up already (or it was cancelled): from the loop */
+	else if (cc->deadline_ns != 0)
+		io->timer_start(io, cc->timer, left_ms);
+	return true;
+}
+
+/* It leaves the list, to make an attempt or to end; the park's reference is the caller's to drop. */
+static void
+client_call_unpark(ClientCall *cc)
+{
+	ProtobufCGrpcIoSystem *io = protobuf_c_grpc__client_io(cc->service->client);
+
+	client_call_park_unlink(cc);
+	cc->parked = false;
+	cc->waiting = false;
+	io->timer_stop(io, cc->timer);
+}
+
+/* The deadline of a parked call has come, or it was cancelled. */
+static void
+client_call_park_fire(ClientCall *cc)
+{
+	client_call_unpark(cc);
+	if (cc->cancelled) {
+		client_call_end(cc, cc->cancel_code, cc->cancel_message, PROTOBUF_C_GRPC_PROCESSED);
+	} else {
+		char text[600];
+
+		snprintf(text, sizeof text, "deadline exceeded while waiting for a connection%s%s",
+			 cc->last_message != NULL ? ": " : "", cc->last_message != NULL ? cc->last_message : "");
+		client_call_end(cc, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED, text, PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT);
+	}
+	client_call_unref(cc);		/* the park's */
+}
+
+/* The connections changed, and calls are waiting for one: make the first attempt of each, oldest first, while
+ * there is a connection to make it on. */
+void
+protobuf_c_grpc__client_wake_parked(ProtobufCGrpcClient *client)
+{
+	ClientCall **l = protobuf_c_grpc__client_parked(client);
+	ClientCall *cc;
+	size_t n = 0;
+
+	for (cc = l[0]; cc != NULL; cc = cc->park_next)
+		n++;
+	/* (a call that ends at once with nothing sent parks again, at the end: there are at most `n` turns) */
+	while (n-- > 0 && (cc = l[0]) != NULL) {
+		ProtobufCGrpcConn *conn = protobuf_c_grpc__client_acquire_conn(client);
+		uint64_t left_ms;
+
+		if (!cc->cancelled && (conn == NULL || conn->ng == NULL || conn->drain != DRAIN_NONE))
+			break;			/* nowhere yet: the next change tells */
+		cc->refs++;		/* the attempt may end the call, and the program may free the client */
+		client_call_unpark(cc);
+		if (cc->cancelled) {
+			client_call_end(cc, cc->cancel_code, cc->cancel_message, PROTOBUF_C_GRPC_PROCESSED);
+		} else if (client_call_start_attempt(cc)) {
+			if (cc->policy != NULL)
+				cc->attempts_made++;
+			if (!cc->finished)
+				client_call_hedge_begin(cc);
+		} else if (!client_call_time_left_ms(cc, now_ns(), &left_ms)) {
+			client_call_end(cc, PROTOBUF_C_ERROR_DEADLINE_EXCEEDED,
+					"deadline exceeded while waiting for a connection",
+					PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT);
+		} else if (!client_call_park(cc, cc->last_code, cc->last_message, cc->last_unprocessed)) {
+			client_call_end(cc, cc->last_code, cc->last_message, cc->last_unprocessed);
+		}
+		client_call_unref(cc);	/* the park's */
+		client_call_unref(cc);	/* ours */
+	}
+}
+
 /* The wait is over: make the next attempt, or end the call as it ended (or as
  * the program cancelled it, meanwhile). */
 static void
@@ -4156,6 +4300,10 @@ client_call_wait_over(void *data)
 {
 	ClientCall *cc = data;
 
+	if (cc->parked) {
+		client_call_park_fire(cc);
+		return;
+	}
 	if (cc->hedge_running) {
 		client_call_hedge_fire(cc);
 		return;
@@ -4189,6 +4337,10 @@ protobuf_c_grpc__call_abandon_wait(ClientCall *cc)
 	io = protobuf_c_grpc__client_io(cc->service->client);
 	io->timer_stop(io, cc->timer);
 	cc->waiting = false;
+	if (cc->parked) {
+		client_call_park_unlink(cc);
+		cc->parked = false;
+	}
 	cc->refs++;			/* the callbacks may drop the program's */
 	client_call_end(cc, cc->last_code, cc->last_message, cc->last_unprocessed);
 	client_call_unref(cc);		/* the timer's */
@@ -4208,6 +4360,19 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 	ProtobufCGrpcIoSystem *io;
 	uint64_t left_ms, delay;
 
+	if (cc->wait_for_ready && a->unprocessed == PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT && !cc->parked &&
+	    cc->request != NULL && !cc->cancelled && !cc->finished && cc->winner == NULL &&
+	    client_call_live_attempts(cc) == 0 &&
+	    client_call_time_left_ms(cc, now_ns(), &left_ms) &&
+	    client_call_park(cc, status, message, PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT)) {
+		/* it never left the client: it waits for a connection, and this was not an attempt: not
+		 * for the policy, and not for the number of the next one (which the server is told of) */
+		if (cc->policy != NULL && cc->attempts_made > 0)
+			cc->attempts_made--;
+		if (cc->n_started > 0)
+			cc->n_started--;
+		return true;
+	}
 	if (cc->policy == NULL || cc->request == NULL || cc->cancelled || cc->finished ||
 	    cc->winner != NULL)
 		return false;
@@ -4262,6 +4427,134 @@ client_call_retry(ClientCall *cc, CallAttempt *a, int status, const char *messag
 	return true;
 }
 
+/* the responses of a call that has no attempt yet (or has more than one): its cancel and pause are the call's */
+static void
+client_call_responses_pause(ProtobufCPushStream *st, protobuf_c_boolean paused)
+{
+	ClientCall *cc = st->producer_data;
+	CallAttempt *a;
+
+	cc->paused = paused != 0;
+	for (a = cc->attempts; a != NULL; a = a->next_attempt)
+		if (!a->s.done)
+			attempt_set_paused(a, paused != 0);
+}
+
+static void
+client_call_responses_cancel(ProtobufCPushStream *st)
+{
+	client_call_cancel(st->producer_data, PROTOBUF_C_ERROR_CANCELLED, "cancelled");
+}
+
+/* Is the call to wait for a connection? The caller's say counts first, then the method's, then the service's. */
+static bool
+client_wait_for_ready(const ProtobufCGrpc__Target *t, const ClientService *cs, unsigned index)
+{
+	ProtobufCGrpcWaitForReady w = t->wait_for_ready;
+
+	if (w == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT && cs->method_wait_for_ready != NULL &&
+	    index < cs->base.descriptor->n_methods)
+		w = cs->method_wait_for_ready[index];
+	if (w == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT)
+		w = cs->wait_for_ready;
+	return w == PROTOBUF_C_GRPC_WAIT_FOR_READY_YES;
+}
+
+/* A call that waits for a connection, and has none: made as a call is, but with no attempt, which the first
+ * connection to come will make. False (nothing is changed) if it cannot be: the call then fails as it does
+ * without wait for ready. */
+static bool
+client_invoke_park(const ProtobufCGrpc__Target *t, const ProtobufCAsyncInvokeData *data, ClientService *cs,
+		   unsigned index, uint64_t timeout_ms, const char *why, ProtobufCGrpcObservers *obs, bool foreign)
+{
+	const ProtobufCSvcDescriptor *d = cs->base.descriptor;
+	const ProtobufCSvcMethodDescriptor *m = &d->methods[index];
+	const char *prefix = cs->path;
+	size_t plen = (prefix != NULL ? strlen(prefix) : strlen(d->name) + 1) + strlen(m->name) + 2;
+	size_t len = protobuf_c_message_get_packed_size(data->input);
+	ProtobufCGrpcRetryPolicy *policy = t->retry != NULL ? t->retry
+		: protobuf_c_grpc_client_service_retry_policy(&cs->base, index);
+	ClientCall *cc = calloc(1, sizeof *cc);
+	uint8_t *bytes = malloc(len ? len : 1);
+	char *path = malloc(plen);
+
+	if (cc == NULL || bytes == NULL || path == NULL) {
+		free(cc);
+		free(bytes);
+		free(path);
+		return false;
+	}
+	if (prefix != NULL)
+		snprintf(path, plen, "%s/%s", prefix, m->name);
+	else
+		snprintf(path, plen, "/%s/%s", d->name, m->name);
+	protobuf_c_message_pack(data->input, bytes);
+	cc->request = bytes;
+	cc->request_len = len;
+	cc->path = path;
+	cc->service = cs;
+	cc->compression = t->compression;
+	cc->policy = protobuf_c_grpc_retry_policy_ref(policy);
+	cc->obs = obs;
+	if (obs != NULL && obs->wants_duration)
+		cc->start_ns = now_ns();
+	cc->call_id = t->call_id != 0 ? t->call_id : new_call_id(t);
+	cc->method = m;
+	cc->method_index = index;
+	cc->stream_flags = m->flags;
+	if (cs->validators != NULL) {
+		cc->vreq = cs->validators[index].req;
+		cc->vresp = cs->validators[index].resp;
+	}
+	cc->status_func = t->status_func;
+	cc->status_data = t->status_data;
+	cc->headers_func = t->headers_func;
+	cc->headers_data = t->headers_data;
+	cc->wait_for_ready = true;
+	cc->ids = protobuf_c_grpc__client_ids(cs->client);
+	if (t->n_request_headers > 0) {
+		bool nomem;
+
+		cc->req_headers = protobuf_c_grpc__headers_copy(t->n_request_headers, t->request_headers, &nomem);
+		if (nomem)
+			goto fail;
+		cc->n_req_headers = t->n_request_headers;
+	}
+	if (timeout_ms > 0)
+		cc->deadline_ns = add_sat(now_ns(), timeout_ms > UINT64_MAX / 1000000u ? UINT64_MAX
+										   : timeout_ms * 1000000u);
+	if (protobuf_c_grpc__idmap_insert(cc->ids, cc->call_id, cc) != 0)
+		goto fail;
+	if (!client_call_park(cc, PROTOBUF_C_ERROR_UNAVAILABLE, why, PROTOBUF_C_GRPC_UNPROCESSED_NOT_SENT)) {
+		protobuf_c_grpc__idmap_remove(cc->ids, cc->call_id);
+		goto fail;
+	}
+	/* from here on the call sees to the outcome, which is the program's to be told once */
+	if (data->responses != NULL) {
+		cc->responses = data->responses;
+		if (!foreign) {		/* else wired on the calling thread */
+			cc->responses->cancel = client_call_responses_cancel;
+			cc->responses->pause = client_call_responses_pause;
+			cc->responses->producer_data = cc;
+		}
+	} else {
+		cc->closure = data->closure;
+		cc->closure_data = data->closure_data;
+	}
+	cc->refs++;				/* the program may free the client from what follows */
+	if (t->call_id == 0 && t->begin_call != NULL)
+		protobuf_c_grpc__tell_begin(t, cc->call_id, m);
+	if (t->cancelled && !cc->finished)
+		client_call_cancel(cc, PROTOBUF_C_ERROR_CANCELLED, "cancelled");
+	client_call_unref(cc);
+	return true;
+fail:
+	/* (not yet in the table or the list, and no reference: refs is 0, which unref takes as the last) */
+	cc->refs = 1;
+	client_call_unref(cc);
+	return false;
+}
+
 void
 protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 				      const ProtobufCAsyncInvokeData *data,
@@ -4276,6 +4569,9 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 	const ProtobufCSvcDescriptor *d = service->descriptor;
 	const ProtobufCSvcMethodDescriptor *m = &d->methods[index];
 	const ProtobufCMessage *input = data->input;
+	/* waits for a connection, if it has none: a call with one request, of a client (not a connection) */
+	bool wfr = cs->client != NULL && input != NULL && !(m->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING) &&
+		   client_wait_for_ready(t, cs, index);
 
 	/* the method's own timeout counts where it is sooner than the handle's or caller's */
 	if (cs->method_timeouts_ms != NULL && index < d->n_methods) {
@@ -4338,6 +4634,8 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 			snprintf(text, sizeof text, "%s (backing off)", why->text);
 		else
 			snprintf(text, sizeof text, "connection failed; backing off");
+		if (wfr && client_invoke_park(t, data, cs, index, timeout_ms, text, obs, foreign))
+			return;
 		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE, text, false);
 		protobuf_c_grpc__refuse_requests(data->requests);
 		protobuf_c_grpc__fail_unstarted_why(
@@ -4346,6 +4644,9 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		return;
 	}
 	if (conn == NULL || conn->ng == NULL || m->name == NULL || d->name == NULL) {
+		if (wfr && m->name != NULL && d->name != NULL &&
+		    client_invoke_park(t, data, cs, index, timeout_ms, "no connection", obs, foreign))
+			return;
 		count_instant_failure(obs, d, index, PROTOBUF_C_ERROR_UNAVAILABLE,
 				      "no connection", false);
 		protobuf_c_grpc__refuse_requests(data->requests);
@@ -4493,7 +4794,7 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 		ProtobufCGrpcRetryPolicy *policy = t->retry != NULL ? t->retry :
 			protobuf_c_grpc_client_service_retry_policy(service, index);
 
-		if (policy != NULL) {
+		if (policy != NULL || wfr) {
 			size_t len = protobuf_c_message_get_packed_size(input);
 			uint8_t *bytes = malloc(len ? len : 1);
 
@@ -4502,8 +4803,11 @@ protobuf_c_grpc__client_invoke_local(const ProtobufCGrpc__Target *t,
 				protobuf_c_message_pack(input, bytes);
 				c->call->request = bytes;
 				c->call->request_len = len;
-				c->call->policy = protobuf_c_grpc_retry_policy_ref(policy);
-				c->call->attempts_made = 1;
+				c->call->wait_for_ready = wfr;
+				if (policy != NULL) {
+					c->call->policy = protobuf_c_grpc_retry_policy_ref(policy);
+					c->call->attempts_made = 1;
+				}
 			} else {
 				free(bytes);
 				free(c->call->path);
@@ -4570,6 +4874,7 @@ protobuf_c_grpc__resolve(ProtobufCAsyncSvc *service, ProtobufCGrpc__Target *t)
 		t->headers_data = caller.data;
 		t->compression = caller.compression;
 		t->retry = caller.retry;
+		t->wait_for_ready = caller.wait_for_ready;
 	} else if (service->invoke == client_invoke) {
 		t->handle = service;
 		t->timeout_ms = ((ClientService *) service)->timeout_ms;
@@ -4712,6 +5017,7 @@ protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service)
 		protobuf_c_grpc_retry_policy_unref(cs->method_retries[i]);
 	free(cs->method_retries);
 	free(cs->method_timeouts_ms);
+	free(cs->method_wait_for_ready);
 	free(cs->path);
 	free(service);
 }
@@ -4754,6 +5060,38 @@ protobuf_c_grpc__client_service_set_method_timeouts(ProtobufCAsyncSvc *service, 
 		return -1;
 	memcpy(cs->method_timeouts_ms, timeouts_ms, n * sizeof *cs->method_timeouts_ms);
 	return 0;
+}
+
+int
+protobuf_c_grpc__client_service_set_wait_for_ready(ProtobufCAsyncSvc *service, ProtobufCGrpcWaitForReady all,
+						   size_t n, const ProtobufCGrpcWaitForReady *methods)
+{
+	ClientService *cs = (ClientService *) service;
+	size_t i;
+
+	cs->wait_for_ready = all;
+	if (methods == NULL)
+		return 0;
+	for (i = 0; i < n && methods[i] == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT; i++)
+		;
+	if (i == n)
+		return 0;		/* none says: nothing to keep */
+	cs->method_wait_for_ready = malloc(n * sizeof *cs->method_wait_for_ready);
+	if (cs->method_wait_for_ready == NULL)
+		return -1;
+	memcpy(cs->method_wait_for_ready, methods, n * sizeof *cs->method_wait_for_ready);
+	return 0;
+}
+
+ProtobufCGrpcWaitForReady
+protobuf_c_grpc_client_service_wait_for_ready(const ProtobufCAsyncSvc *service, unsigned method_index)
+{
+	const ClientService *cs = (const ClientService *) service;
+
+	if (cs->method_wait_for_ready != NULL && method_index < service->descriptor->n_methods &&
+	    cs->method_wait_for_ready[method_index] != PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT)
+		return cs->method_wait_for_ready[method_index];
+	return cs->wait_for_ready;
 }
 
 uint64_t

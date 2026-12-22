@@ -1435,6 +1435,17 @@ if(BUILD_TESTS)
           protobuf-c-grpc-lb protobuf-c-grpc-${lib})
         add_test(NAME connectivity COMMAND test-connectivity)
         set_tests_properties(connectivity PROPERTIES TIMEOUT 120)
+
+        add_executable(test-wait-for-ready t/wait-for-ready.c
+          t/loop-backend-${backend}.c
+          ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+        target_include_directories(test-wait-for-ready PRIVATE
+          ${CMAKE_CURRENT_SOURCE_DIR}/t
+          ${CMAKE_CURRENT_BINARY_DIR}/examples)
+        target_link_libraries(test-wait-for-ready
+          protobuf-c-grpc-lb protobuf-c-grpc-${lib})
+        add_test(NAME wait-for-ready COMMAND test-wait-for-ready)
+        set_tests_properties(wait-for-ready PROPERTIES TIMEOUT 120)
       endif()
 
       add_executable(test-keepalive-${backend} t/keepalive.c

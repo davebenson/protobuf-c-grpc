@@ -98,7 +98,22 @@ struct ProtobufCGrpcClient {
 	void *on_ready_data;
 	size_t told_ready, told_total;	/* what it was last told */
 	bool notify_posted;		/* a notification is posted, or running: the client is not freed under it */
+	/* calls that wait for a connection (wait for ready): the first and the last, oldest first */
+	struct ClientCall *parked[2];
+	bool wake_posted;		/* a wake of them is posted, or running: likewise */
 };
+
+struct ClientCall **
+protobuf_c_grpc__client_parked(ProtobufCGrpcClient *client)
+{
+	return client->parked;
+}
+
+ProtobufCGrpc__IdMap *
+protobuf_c_grpc__client_ids(ProtobufCGrpcClient *client)
+{
+	return &client->calls;
+}
 
 ProtobufCGrpcObservers *
 protobuf_c_grpc__client_obs(ProtobufCGrpcClient *client)
@@ -457,7 +472,7 @@ client_finalize_if_done(ProtobufCGrpcClient *c)
 {
 	size_t i;
 
-	if (!c->shutting_down || c->prov.busy(c->prov.self) || c->notify_posted)
+	if (!c->shutting_down || c->prov.busy(c->prov.self) || c->notify_posted || c->wake_posted)
 		return;
 	if (c->thread_safe) {
 		size_t pending;
@@ -542,14 +557,48 @@ client_notify_schedule(ProtobufCGrpcClient *c)
 		client_notify_run(c);		/* no way to defer: from where the change is made */
 }
 
+/* on the loop: the connections changed, and calls are waiting for one */
+static void
+client_wake_run(void *arg)
+{
+	ProtobufCGrpcClient *c = arg;
+
+	/* `wake_posted` stays set, so that a call's callback can free the client in here */
+	if (!c->shutting_down && c->parked[0] != NULL)
+		protobuf_c_grpc__client_wake_parked(c);
+	c->wake_posted = false;
+	if (!c->shutting_down && c->parked[0] != NULL && c->env.n_ready > 0 &&
+	    c->io->post != NULL) {
+		/* a connection is ready and some are still held: one that was made for them
+		 * was lost, or they were parked as it came up: look again */
+		c->wake_posted = true;
+		if (c->io->post(c->io, client_wake_run, c) != 0)
+			c->wake_posted = false;
+	}
+	client_finalize_if_done(c);
+}
+
+void
+protobuf_c_grpc__client_schedule_wake(ProtobufCGrpcClient *c)
+{
+	if (c->shutting_down || c->parked[0] == NULL || c->wake_posted)
+		return;
+	c->wake_posted = true;
+	if (c->io->post == NULL || c->io->post(c->io, client_wake_run, c) != 0)
+		client_wake_run(c);	/* no way to defer: from where the change is made */
+}
+
 /* a subchannel was added or retired or changed state */
 static void
 client_state_changed(void *arg)
 {
 	ProtobufCGrpcClient *c = arg;
 
-	if (c->on_ready != NULL && !c->shutting_down && client_counts_are_news(c))
+	if (c->shutting_down)
+		return;
+	if (c->on_ready != NULL && client_counts_are_news(c))
 		client_notify_schedule(c);
+	protobuf_c_grpc__client_schedule_wake(c);
 }
 
 size_t
@@ -599,6 +648,9 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 	ProtobufCGrpcRetryPolicy *const *method_retries = NULL;
 	size_t n_method_timeouts = 0;
 	const uint64_t *method_timeouts = NULL;
+	ProtobufCGrpcWaitForReady wfr_all = PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT;
+	size_t n_wfr = 0;
+	const ProtobufCGrpcWaitForReady *wfr = NULL;
 
 	if (c->shutting_down) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_FAILED_PRECONDITION,
@@ -632,6 +684,31 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 			n_method_timeouts, (unsigned) descriptor->n_methods);
 		return NULL;
 	}
+	if (options != NULL && options->struct_size >=
+	    offsetof(ProtobufCGrpcClientAddServiceOptions, method_wait_for_ready) +
+	    sizeof options->method_wait_for_ready) {
+		wfr_all = options->wait_for_ready;
+		n_wfr = options->n_method_wait_for_ready;
+		wfr = options->method_wait_for_ready;
+	}
+	if (wfr != NULL && n_wfr != descriptor->n_methods) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"%s: %zu wait-for-ready settings for %u methods", descriptor->name,
+			n_wfr, (unsigned) descriptor->n_methods);
+		return NULL;
+	}
+	if ((unsigned) wfr_all > PROTOBUF_C_GRPC_WAIT_FOR_READY_NO) {
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+			"%s: wait_for_ready is not a ProtobufCGrpcWaitForReady", descriptor->name);
+		return NULL;
+	}
+	for (i = 0; wfr != NULL && i < n_wfr; i++)
+		if ((unsigned) wfr[i] > PROTOBUF_C_GRPC_WAIT_FOR_READY_NO) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"%s: wait-for-ready setting %zu is not a ProtobufCGrpcWaitForReady",
+				descriptor->name, i);
+			return NULL;
+		}
 	if (retry != NULL && method_retries != NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
 			"%s: give a retry policy for every method or for each, not both",
@@ -693,6 +770,12 @@ protobuf_c_grpc_client_try_add_service(ProtobufCGrpcClient *c,
 	}
 	if (protobuf_c_grpc__client_service_set_method_timeouts(svc, n_method_timeouts,
 								method_timeouts) != 0) {
+		protobuf_c_grpc__client_service_free(svc);
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory");
+		return NULL;
+	}
+	if (protobuf_c_grpc__client_service_set_wait_for_ready(svc, wfr_all, n_wfr, wfr) != 0) {
 		protobuf_c_grpc__client_service_free(svc);
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
 			"out of memory");

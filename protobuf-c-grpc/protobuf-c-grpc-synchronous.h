@@ -204,6 +204,8 @@ typedef struct ProtobufCGrpcSyncCaller {
 	ProtobufCGrpcCompressionMode compression;
 	/** As ProtobufCGrpcClientCaller::retry. */
 	ProtobufCGrpcRetryPolicy *retry;
+	/** As ProtobufCGrpcClientCaller::wait_for_ready. */
+	ProtobufCGrpcWaitForReady wait_for_ready;
 } ProtobufCGrpcSyncCaller;
 
 /** Returns -1, leaving `caller` unusable, if `handle` is not a sync client's

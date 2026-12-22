@@ -263,6 +263,15 @@ typedef struct ProtobufCGrpcClientAddServiceOptions {
 	 */
 	size_t n_method_timeouts_ms;
 	const uint64_t *method_timeouts_ms;
+	/**
+	 * Whether the calls of the service wait for a connection (see ProtobufCGrpcWaitForReady), unless the
+	 * caller says, or the method's entry of `method_wait_for_ready` does. DEFAULT: no.
+	 */
+	ProtobufCGrpcWaitForReady wait_for_ready;
+	/** One for each method of the descriptor (so `n_method_wait_for_ready` is its `n_methods`),
+	 *  or NULL: the setting of each method. The array is copied. */
+	size_t n_method_wait_for_ready;
+	const ProtobufCGrpcWaitForReady *method_wait_for_ready;
 } ProtobufCGrpcClientAddServiceOptions;
 
 #define PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT \
@@ -321,6 +330,11 @@ ProtobufCGrpcRetryPolicy *protobuf_c_grpc_client_service_retry_policy(
  *  made, as it was given (`method_timeouts_ms`), or 0 if it has none.
  *  `method_index` is the index in the descriptor. */
 uint64_t protobuf_c_grpc_client_service_method_timeout_ms(
+	const ProtobufCAsyncSvc *service, unsigned method_index);
+
+/** The wait-for-ready setting of a method of a service that protobuf_c_grpc_client_add_service() made:
+ *  its own, else the service's (DEFAULT if neither says). `method_index` is the index in the descriptor. */
+ProtobufCGrpcWaitForReady protobuf_c_grpc_client_service_wait_for_ready(
 	const ProtobufCAsyncSvc *service, unsigned method_index);
 
 /** The handle that protobuf_c_grpc_client_add_service() made for the

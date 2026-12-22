@@ -414,6 +414,7 @@ typedef struct {
 	/* the caller's retry policy: borrowed (a call from another thread has a reference,
 	 * held by its Op); NULL: the handle's */
 	ProtobufCGrpcRetryPolicy *retry;
+	ProtobufCGrpcWaitForReady wait_for_ready;	/* the caller's */
 	/* set for a call handed from another thread to the loop */
 	int64_t call_id;		/* nonzero: begin_call has run */
 	bool cancelled;			/* before the loop took it up */
@@ -533,6 +534,18 @@ void protobuf_c_grpc__client_service_free(ProtobufCAsyncSvc *service);
 /* Give a handle its retry policies (references are taken): `retry` for every
  * method, or `method_retries` (`n` of them, or NULL). 0, or -1 if out of memory. */
 /* Keep a copy of the timeouts of the methods (n of them: the descriptor's n_methods). */
+/* The wait-for-ready settings of a service (`n` of them for the methods, or none: `methods` NULL). */
+int protobuf_c_grpc__client_service_set_wait_for_ready(ProtobufCAsyncSvc *service, ProtobufCGrpcWaitForReady all,
+						       size_t n, const ProtobufCGrpcWaitForReady *methods);
+/* The client's calls that wait for a connection (wait for ready), as two pointers: the first and the last, in
+ * the order they were parked. And the table that the client's calls are in. */
+struct ClientCall **protobuf_c_grpc__client_parked(ProtobufCGrpcClient *client);
+ProtobufCGrpc__IdMap *protobuf_c_grpc__client_ids(ProtobufCGrpcClient *client);
+/* Have the parked calls looked at on the loop soon (a call was just parked: the connections may have changed
+ * before it was, and nothing else will say so). */
+void protobuf_c_grpc__client_schedule_wake(ProtobufCGrpcClient *client);
+/* Make the first attempt of each parked call that there is a connection for (on the loop). */
+void protobuf_c_grpc__client_wake_parked(ProtobufCGrpcClient *client);
 int protobuf_c_grpc__client_service_set_method_timeouts(ProtobufCAsyncSvc *service, size_t n,
 							const uint64_t *timeouts_ms);
 int protobuf_c_grpc__client_service_set_retry(ProtobufCAsyncSvc *service,

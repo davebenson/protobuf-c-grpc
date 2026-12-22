@@ -18,6 +18,21 @@
 /** A client's retry policy; see protobuf-c-grpc-retry.h. */
 typedef struct ProtobufCGrpcRetryPolicy ProtobufCGrpcRetryPolicy;
 
+/**
+ * Whether a call waits for a connection (gRPC's "wait for ready"): a call that finds none, or whose
+ * request was queued on a connection that then failed before the request was sent, is held, and made
+ * when a connection is ready, until its deadline (for ever, if it has none), instead of failing UNAVAILABLE
+ * at once. It ends DEADLINE_EXCEEDED if its deadline passes first. For a call with one request (the
+ * calls that can be retried), on a client (not a connection). It is not an attempt: it counts for no
+ * retry policy. Set where a call is made (a caller), for a method or for a service
+ * (ProtobufCGrpcClientAddServiceOptions); the first of those that is not DEFAULT counts, else no.
+ */
+typedef enum {
+	PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT = 0,
+	PROTOBUF_C_GRPC_WAIT_FOR_READY_YES,
+	PROTOBUF_C_GRPC_WAIT_FOR_READY_NO
+} ProtobufCGrpcWaitForReady;
+
 #include <protobuf-c-grpc/protobuf-c-grpc-svc.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-streams.h>
 

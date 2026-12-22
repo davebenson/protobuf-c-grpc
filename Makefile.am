@@ -874,6 +874,13 @@ nodist_t_test_connectivity_SOURCES = examples/greeter.pb-c.c examples/greeter.sv
 t_test_connectivity_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_connectivity_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 EXTRA_DIST += t/connectivity.c
+check_PROGRAMS += t/test-wait-for-ready
+TESTS += t/test-wait-for-ready
+t_test_wait_for_ready_SOURCES = t/wait-for-ready.c t/loop-backend-poll.c
+nodist_t_test_wait_for_ready_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_wait_for_ready_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_wait_for_ready_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/wait-for-ready.c
 if PBC_FEATURES
 check_PROGRAMS += t/test-service-config
 TESTS += t/test-service-config
