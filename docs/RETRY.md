@@ -1,12 +1,14 @@
 # Retries and hedging: design note
 
-Status: proposed, and stage 1 begun: the policy object
-(`protobuf-c-grpc-retry.h`), the policies in the options of `add_service()`,
-transparent retry of a refused stream, and retry after a listed status, with the
-wait between attempts (both for a call that has one request), exist, with throttling (off by default).
-Hedging (for a call that has one request) exists too. The events `call_started` and `call_ended`, and the
-attempt metrics, are those of attempts (with an `attempt` number), and
-`call_finished` and `grpc.client.call.duration` those of the call. It follows gRPC's retry design,
+Status: built, for a call that has one request: the policy object
+(`protobuf-c-grpc-retry.h`) and the policies in the options of `add_service()` and
+in a caller, transparent retry of a refused stream, retry after a listed status with
+the wait between attempts, throttling (off by default), hedging, and the events and
+metrics of attempts and of the call. Not built: server pushback, retry of streams of
+requests, and the load balancer's outlier detection. The events `call_started` and
+`call_ended`, and the attempt metrics, are those of attempts (with an `attempt`
+number), and `call_finished` and `grpc.client.call.duration` those of the call. It
+follows gRPC's retry design,
 [gRFC A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md),
 where it can.
 

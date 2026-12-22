@@ -32,8 +32,8 @@ was found by reading it and has not been tested.
 | [OpenTelemetry Metrics](#opentelemetry-metrics) | Supported (optional libraries): gRPC's names, pushed over OTLP |
 | [Performance Best Practices](#performance-best-practices) | See below |
 | [Reflection](#reflection) | Supported |
-| [Request Hedging](#request-hedging) | By hand (designed, not built) |
-| [Retry](#retry) | By hand (designed, not built) |
+| [Request Hedging](#request-hedging) | Supported: `allow_hedging` in a retry policy |
+| [Retry](#retry) | Supported: retry policies, throttling, transparent retry; off unless given |
 | [Service Config](#service-config) | Missing |
 | [Status Codes](#status-codes) | Supported |
 | [Wait-for-Ready](#wait-for-ready) | Missing |
@@ -930,45 +930,86 @@ leaving it off on public servers.
 
 [Guide](https://grpc.io/docs/guides/request-hedging/)
 
-Not built in. To hedge a unary call yourself:
+Supported, as part of the [retry policy](#retry) (`allow_hedging`), for a call with one request: a unary
+call or a stream of responses. The client starts an attempt, then another every `hedging_delay_ms` while none has answered
+(all at once if that is 0), up to `max_attempts`. The first to receive response headers wins and the
+others are cancelled; to the program there is one call, with one outcome.
+
+    ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
+
+    po.allow_hedging = true;
+    po.max_attempts = 3;
+    po.hedging_delay_ms = 50;
+    /* the statuses that are not the end: the next attempt starts at once. Any other is the call's. */
+    po.retryable_codes = PROTOBUF_C_GRPC_RETRY_CODE(PROTOBUF_C_ERROR_UNAVAILABLE);
+
+    ProtobufCGrpcRetryPolicy *hedge = protobuf_c_grpc_retry_policy_new(&po);
+    ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+
+    so.retry = hedge;
+    ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, &so);
+    protobuf_c_grpc_retry_policy_unref(hedge);	/* the client keeps its own reference */
 
 * Hedge only operations that are safe to run twice: the server may run every copy, even when nothing
   fails, and cancelling does not undo what it has done.
-* Make the call, and start a timer. If it has not answered when the timer fires, make the same call
-  again. For two at once, make both without a timer.
-* Get each call's ID before making it (`protobuf_c_grpc_client_call_next_id()`, or `begin_call` on a
-  [caller](USING.md)). On the first good answer, cancel the others with
-  `protobuf_c_grpc_client_call_cancel()`; their callbacks still run, with `CANCELLED`.
-* A quick failure is not a win: wait for the other copy, or start it at once.
+* A hedge is made only if the client's [throttle](#retry) allows it, and the program's cancel or deadline
+  ends every attempt.
 * Copies help only if they can reach different servers: with
   [load balancing](#load-balancing), `round_robin` spreads them and `pick_first` does not.
-
-**Designed** ([RETRY.md](RETRY.md)): `allow_hedging` in the retry policy, for unary calls.
+* Hedging helps the time to the response headers, not to the first message: a server that sends its
+  headers early commits the first attempt at once, and no hedge is made.
+* The server is told the number of attempts before each, in `grpc-previous-rpc-attempts`.
 
 ## Retry
 
 [Guide](https://grpc.io/docs/guides/retry/)
 
-There are no automatic retries, including gRPC's "transparent" ones for calls
-that never reached a server.
+Supported, and off (and free) unless a **retry policy** is given. A policy is made once and shared, from any thread; it is
+reference counted, so the program may drop its own reference as soon as it has given it to a client.
+It applies to calls with one request: unary calls and streams of responses. A stream of requests is not retried.
 
-To retry yourself:
+    ProtobufCGrpcRetryPolicyOptions po = PROTOBUF_C_GRPC_RETRY_POLICY_OPTIONS_INIT;
+
+    po.max_attempts = 4;		/* the first included */
+    po.retryable_codes = PROTOBUF_C_GRPC_RETRY_CODE(PROTOBUF_C_ERROR_UNAVAILABLE);
+    po.initial_backoff_ms = 100;	/* a wait is a random share of the backoff, ... */
+    po.backoff_multiplier = 2;		/* ... which grows by this, ... */
+    po.max_backoff_ms = 2000;		/* ... up to this */
+
+    ProtobufCGrpcRetryPolicy *retry = protobuf_c_grpc_retry_policy_new(&po);
+    ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+
+    so.retry = retry;			/* for every method of the service; or `method_retries` for each */
+    ProtobufCAsyncSvc *svc = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, &so);
+    protobuf_c_grpc_retry_policy_unref(retry);
+
+A caller's `retry` member gives the calls made through it a policy of their own (a policy with
+`max_attempts` 1 turns the service's off for them).
+
+**What is retried.** A call whose attempt ends with a status that the policy lists, before any attempt has received
+the response's headers: once there are headers, the call is committed to that attempt, as in gRPC. A
+response that is only a status is not a response, and the program hears nothing of it if the call is
+tried again. The wait is shorter than the time left to the call's deadline, or the call ends as the last attempt did. There is
+no limit to `max_attempts`; the deadline and `max_backoff_ms` bound the time. The server is told how many attempts came
+before in `grpc-previous-rpc-attempts`.
+
+**Transparent retry.** Every policy also has this one, which `transparent_only` asks for alone. When the server refused the
+stream (`REFUSED_STREAM`), or a `GOAWAY` said that it had not processed it, the call is made again, once and at once, on
+the client's next connection: no server ran it, so any method is safe. A request that never left the client
+(no connection) is not tried again: it fails at once, as without a policy. `ProtobufCGrpcCallStatus::unprocessed` says which.
+
+**Throttling**, off by default, in the client's options: `retry_max_tokens` above 0 and a positive `retry_token_ratio`.
+A failed attempt takes a token, a success gives back the ratio, and no attempt is made after a wait while the
+tokens are half the maximum or fewer, so that retries do not pile onto a server that is failing.
+
+**Events and metrics.** `call_started` and `call_ended` and the `grpc.client.attempt.*` metrics are of attempts, with an
+`attempt` number in the event; a new `call_finished` event, and `grpc.client.call.duration`, are of the call,
+from the first attempt to the end. `on_call_done` and the status callback are told once, of the last.
 
 * Retry only operations that are safe to repeat, normally on `UNAVAILABLE`.
-* Retry **from a timer**, with a growing, randomised delay. Do not call again
-  directly from the `status` callback: while the client is backing off, a call fails
-  inside the call itself, so that would recurse without end.
-* Give up after a few attempts, and keep one deadline over all of them.
-
-**Designed, not built** ([RETRY.md](RETRY.md)):
-
-* A reference-counted retry policy (attempts, backoff, retryable codes, a limit on the bytes kept),
-  given to the client's `add_service()` for a service or each of its methods, or to a caller. Off,
-  and free, unless given.
-* Transparent retry of calls that no server processed, alone (`transparent_only`) or with the rest.
-* Throttling, so that retries do not pile onto a server that is failing. Server pushback
-  (`grpc-retry-pushback-ms`) and retrying request streams come later.
-* First, the load balancer is to spare struggling servers.
+* Not built: server pushback (`grpc-retry-pushback-ms`), retrying streams of requests, and waiting for a connection
+  ([wait-for-ready](#wait-for-ready)).
+* See [RETRY.md](RETRY.md) for the design.
 
 **Also to improve:** jitter in the reconnection backoff, which has none.
 

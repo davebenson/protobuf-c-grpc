@@ -184,7 +184,7 @@ both ways and a [configuration server](examples/config-server/README.md).
 
 ## Status
 
-New and changing: expect API changes. There are no retries or request hedging.
+New and changing: expect API changes. Retries and request hedging exist, and are off unless a retry policy is given (see [the guide](docs/GUIDES_FOR_C.md#retry)).
 
 This was formerly `protobuf-c-grpc2`; the `2` is gone from all names.
 
