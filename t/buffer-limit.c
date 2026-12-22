@@ -104,12 +104,55 @@ greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloReques
 	}
 }
 
+/* Collect: discards its requests, or (`collect_pauses`) reads them, pausing after the first until the test says */
+static bool collect_pauses;
+static struct {
+	ProtobufCPushStream *rq;
+	Example__HelloReply__AsyncSvcClosure cl;
+	void *d;
+	int received;
+} collecting;
+
+static void
+collect_message(ProtobufCPushStream *st, const ProtobufCMessage *m)
+{
+	(void) m;
+	if (++collecting.received == 1)
+		protobuf_c_push_stream_pause(st, true);	/* the client is to wait */
+}
+
+static void
+collect_end(ProtobufCPushStream *st)
+{
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+
+	(void) st;
+	reply.message = "got it";
+	collecting.cl(&reply, NULL, collecting.d);
+}
+
+static void
+collect_error(ProtobufCPushStream *st, const ProtobufCError *e)
+{
+	(void) st; (void) e;
+}
+
 static void
 greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *rq, Example__HelloReply__AsyncSvcClosure cl, void *d)
 {
 	(void) s;
-	protobuf_c_push_stream_discard(rq);
-	cl(NULL, NULL, d);
+	if (!collect_pauses) {
+		protobuf_c_push_stream_discard(rq);
+		cl(NULL, NULL, d);
+		return;
+	}
+	collecting.rq = rq;
+	collecting.cl = cl;
+	collecting.d = d;
+	collecting.received = 0;
+	rq->message = collect_message;
+	rq->end = collect_end;
+	rq->error = collect_error;
 }
 
 static void
@@ -374,6 +417,53 @@ test_client_requests(void)
 	puts("buffer limit: a client's requests that are not held back end the call ok");
 }
 
+/* the server's side: a handler that pauses its requests holds the client back, and loses nothing */
+static void
+test_server_requests_pause(void)
+{
+	unsigned port = test_free_port();
+	ProtobufCGrpcServer *server = start(port, 0, 0);
+	ProtobufCGrpcClient *client = new_client(port, 0);
+	ProtobufCAsyncSvc *s = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
+	ProtobufCGrpcClientCaller caller;
+	ProtobufCAsyncInvokeData d;
+	ProtobufCPushStream *requests = protobuf_c_push_stream_alloc(&example__hello_request__descriptor, NULL);
+	static Outcome outcome;
+	int i;
+
+	collect_pauses = true;
+	memset(&outcome, 0, sizeof outcome);
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, s) == 0);
+	caller.timeout_ms = 30000;
+	memset(&d, 0, sizeof d);
+	d.struct_size = sizeof d;
+	d.method_index = method_index("Collect");
+	d.requests = requests;
+	d.closure = collect_closure;
+	d.closure_data = &outcome;
+	caller.service.invoke(&caller.service, &d);
+	for (i = 0; i < 40; i++) {		/* 4 MB */
+		Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+
+		req.name = big;
+		protobuf_c_push_stream_message(requests, &req.base);
+	}
+	protobuf_c_push_stream_end(requests);
+	wait_ms(700);
+	/* the handler paused after the first: what the stream's window allowed went, and the rest waits */
+	test_assert(collecting.received == 1 && !outcome.called);
+	protobuf_c_push_stream_pause(collecting.rq, false);
+	for (i = 0; i < 300 && !outcome.called; i++)
+		wait_ms(10);
+	test_assert(outcome.called && outcome.code == 0 && collecting.received == 40);
+	collect_pauses = false;
+	protobuf_c_grpc_client_free(client);
+	wait_ms(50);
+	protobuf_c_grpc_server_free(server);
+	wait_ms(50);
+	puts("buffer limit: a handler that pauses its requests holds the client back, and loses nothing ok");
+}
+
 int
 main(void)
 {
@@ -386,5 +476,6 @@ main(void)
 	test_handler_that_stops();
 	test_connection_limit();
 	test_client_requests();
+	test_server_requests_pause();
 	return 0;
 }

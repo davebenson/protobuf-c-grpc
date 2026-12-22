@@ -233,10 +233,12 @@ code is refined and measured again. In the order of work agreed (December 2026):
    back at all.
    - [x] What a call has queued to send (a handler's responses, a client's requests, a unary response): `max_buffered_bytes`
      (16 MiB by default) in the options of a server and of a client, and the call ends `RESOURCE_EXHAUSTED` (`t/buffer-limit.c`).
-   - [ ] What a call has received and not yet given to the program (a server's requests; a client's responses
-     to a consumer that paused).
+   - [x] What a call has received and not yet given to the program: checked, and nothing is held that is not bounded.
+     A message being put together is at most `max_message_size`; data that waits for the authenticator is capped
+     (1 MiB, `RESOURCE_EXHAUSTED`); data for a consumer that has paused is held back by HTTP/2's window; a sync client's
+     queue of responses is bounded by count and then by the window. Left: a limit in bytes on that queue.
    - [x] A limit for a connection as a whole, besides the one for each call: `max_connection_buffered_bytes` (64 MiB).
-   - [ ] Backpressure on a server's requests: the handler can `pause()` them.
+   - [x] Backpressure on a server's requests: the handler can `pause()` them (`t/buffer-limit.c`).
 3. [ ] **Graceful shutdown**, by the protocol: stop accepting, send GOAWAY (twice, as RFC 9113 has it: first with
    the highest stream ID, so that streams in flight are not refused, then with the last one that was accepted),
    let the calls in flight finish, and close what is left after a grace period. A callback says when it is done.

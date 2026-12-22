@@ -120,6 +120,10 @@ typedef struct ProtobufCGrpcAddServiceOptions {
  *    handler must still finish the stream. Messages written meanwhile are
  *    dropped.
  *
+ * A handler can hold a client back with protobuf_c_push_stream_pause() on its stream of requests
+ * (true to stop, false to go on): the client is made to wait by HTTP/2's window, and nothing is lost.
+ * Called on the loop thread.
+ *
  * Sending is flow controlled for a producer that sets pause() on the stream:
  * it is called (true) once 64 KiB wait to be sent, and (false) when no more
  * than 32 KiB do, or when the call is over, after any cancel(). Nothing is

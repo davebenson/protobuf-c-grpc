@@ -441,15 +441,18 @@ connection failures, are left out).
   writes on, or sets no `pause()`, cannot grow it without limit. (A message larger than the limit cannot be sent.) A
   client's calls that wait take requests only as fast as they go.
 * **Receiving:** a client can `pause()` a stream of responses, and the server
-  is then made to wait. A server cannot pause a stream of requests.
+  is then made to wait. A handler can `protobuf_c_push_stream_pause()` its stream of requests
+  in the same way (the client is held back by the stream's window, which is not given back until it goes on).
+  What the library itself holds of what it has received is small and bounded: a message being put together
+  (at most `max_message_size`), a request that waits for the authenticator (1 MiB, then the call ends
+  `RESOURCE_EXHAUSTED`), and a sync client's queue of responses (by their number, then by the window).
 * The window is HTTP/2's default 64 KiB and cannot be changed, which limits
   throughput to about 64 KiB per round trip on a distant connection
   *(from the code)*.
 
 **To improve**
 
-* Receiving on a server: `pause()` on a stream of requests.
-* A hard limit on queued data per connection, as a safety net.
+* A limit in bytes (not only in messages) on a sync client's queue of responses.
 * Configurable windows and water marks.
 
 ## Graceful Shutdown

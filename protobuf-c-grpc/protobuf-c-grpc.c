@@ -33,6 +33,7 @@
 #define HTTP2_CANCEL 8u
 
 typedef struct Stream Stream;
+static void server_requests_pause(ProtobufCPushStream *st, protobuf_c_boolean paused);
 typedef struct CallAttempt CallAttempt;
 typedef struct Invocation Invocation;
 typedef struct InvocationHandle InvocationHandle;
@@ -293,6 +294,8 @@ struct Invocation {
 	char *principal;		/* the identity the authenticator gave */
 	uint8_t *held;			/* request data received while waiting */
 	size_t held_len, held_cap;
+	bool req_paused;		/* the handler has paused its stream of requests... */
+	size_t req_held_credit;		/* ...so this much of the stream's window is kept */
 	bool headers_fin;		/* the request headers ended the stream */
 	char *status_details;		/* server: the base64 of the status that the handler's error has */
 	/* server: the request headers as they arrive (name NUL value NUL ...),
@@ -2729,6 +2732,8 @@ server_invoke(Invocation *c, const ProtobufCMessage *input)
 		requests = protobuf_c_push_stream_alloc(c->s.method->input, NULL);
 		if (requests == NULL)
 			goto no_memory;
+		requests->pause = server_requests_pause;	/* the handler may hold the client back */
+		requests->producer_data = c;
 		data.requests = requests;
 	}
 	if (c->s.stream_flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING) {
@@ -2796,6 +2801,22 @@ no_memory:
 	if (requests != NULL)
 		protobuf_c_push_stream_free(requests);
 	server_finish(c, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+}
+
+/* The handler paused its stream of requests, or went on: the client is made to wait by the window of
+ * the stream, which is not given back while it is paused (what the stream has already been given is all
+ * that can still arrive). */
+static void
+server_requests_pause(ProtobufCPushStream *st, protobuf_c_boolean paused)
+{
+	Invocation *c = st->producer_data;
+
+	c->req_paused = paused != 0;
+	if (!paused && c->req_held_credit > 0 && c->s.conn != NULL && !c->s.stream_gone &&
+	    c->s.stream_id >= 0) {
+		nghttp2_conn_extend_max_stream_offset(ng_out(c->s.conn), c->s.stream_id, c->req_held_credit);
+		c->req_held_credit = 0;
+	}
 }
 
 /* A complete request message arrived. */
@@ -5794,6 +5815,8 @@ recv_data_cb(nghttp2_conn *ng, int64_t stream_id, const uint8_t *data,
 	 * once, so that other calls go on. */
 	if (c != NULL && !c->is_server && CLIENT_OF(c)->paused && !c->done)
 		CLIENT_OF(c)->held_credit += datalen;
+	else if (c != NULL && c->is_server && SERVER_OF(c)->req_paused && !c->done)
+		SERVER_OF(c)->req_held_credit += datalen;
 	else
 		nghttp2_conn_extend_max_stream_offset(ng, stream_id, datalen);
 	nghttp2_conn_extend_max_offset(ng, datalen);
