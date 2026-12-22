@@ -154,17 +154,50 @@ The service config selects it, as for the other policies
 ### What the policy interface needs
 
 Today a policy "is not told when a call ends, only which subchannel it picked"
-([LOAD_BALANCING.md](LOAD_BALANCING.md)), and a policy cannot see the trailers
-of a call. Both are needed, and are the first of the work:
+([LOAD_BALANCING.md](LOAD_BALANCING.md)), and it cannot see the trailers of a call.
+Two additions are needed, both optional (a policy that sets neither, such as `pick_first`
+and `round_robin`, is unchanged), and they are the first of the client-side work.
 
-* a call-finished notice to the policy: the subchannel, the status, and the
-  trailing metadata (the per-call report is read there, once, and parsed once, however
-  many policies want it);
-* a way for a policy to subscribe a subchannel to the OOB stream (start it when the
-  subchannel is ready; stop on GOAWAY or loss; back off on errors; not again after
-  `UNIMPLEMENTED`; the shortest interval of those that ask, and restart to change it).
+#### 1. A call-finished notice
 
-Both are also what `least_request` (below) wants.
+`call_finished(self, subchannel, status, report)`: told when a call that the policy picked a
+subchannel for is over. `report` is the call's ORCA report from its trailers, **already
+parsed** (once, however many policies want it), or NULL if the server sent none. It is
+what weighted round robin reads from the calls, and, with `status`, all that `least_request`
+needs (it counts the calls in flight: +1 at `pick`, -1 here).
+
+#### 2. The out-of-band subscription
+
+The per-call report only arrives when a call finishes. A backend that the balancer
+has stopped sending to finishes no calls, so nothing arrives, and the balancer's picture of it
+goes stale. The **out-of-band (OOB) stream** fixes that: the client keeps a long-lived call
+`OpenRcaService/StreamCoreMetrics` open to each backend, and the backend pushes a fresh report
+every interval whether or not it has calls (the server side is `oob_service`, above).
+
+That call is not something a policy can run for itself, because it has to live and die with the
+subchannel. So the library runs it, for a policy that asks:
+
+* **Asking.** The policy gives the interval it wants (`protobuf_c_grpc_lb_subscribe_oob(policy, interval_ms)`, 0 to
+  stop). Nothing is opened for a policy that does not ask.
+* **One stream for each subchannel**, opened when the subchannel is `READY`, and ended when it is
+  lost or the server sends GOAWAY (it is then opened again on the next connection).
+* **Failures.** Other errors are retried with exponential backoff, which starts again after any
+  report has arrived. `UNIMPLEMENTED` means the backend does not offer ORCA: **not asked again on that
+  connection** (it is logged once, and a policy that is waiting for reports falls back to the per-call ones).
+* **The interval.** If several policies ask for different intervals, the shortest is used. The server may raise it to its own
+  minimum (30 s unless it was set). To change an interval the library ends the call and starts another.
+* **Delivery.** Each report is given to the policy as `oob_report(self, subchannel, report)`, which also says which
+  subchannel it is from, so that the policy can keep a weight for each.
+
+A report from either source updates the same weight, so a policy does not care which one it was: a backend that is busy with
+calls is heard from through them, and an idle one through the stream.
+
+#### How it is tested
+
+A small policy of the test's own subscribes, against a server with the `orca` option: a stream opens when the subchannel is
+`READY` and ends when it is lost or the server says GOAWAY; the interval is the shortest asked; reports arrive for a backend that
+gets no calls; `UNIMPLEMENTED` (a server without `oob_service`) is not retried; the per-call notice carries the parsed report and
+the status.
 
 ### Other ways to use the same information
 
