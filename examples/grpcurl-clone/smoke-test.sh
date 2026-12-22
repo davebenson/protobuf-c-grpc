@@ -12,7 +12,7 @@ clone=${2:-./examples/grpcurl-clone/grpcurl-clone}
 dir=$(mktemp -d)
 spid=
 etcd=
-trap 'kill $spid 2>/dev/null; wait $spid 2>/dev/null; [ -n "$etcd" ] && docker rm -f "$etcd" >/dev/null 2>&1; rm -rf "$dir"' EXIT
+trap 'kill $spid 2>/dev/null; wait $spid 2>/dev/null; [ -f "$dir/late.pid" ] && kill "$(cat "$dir/late.pid")" 2>/dev/null; [ -n "$etcd" ] && docker rm -f "$etcd" >/dev/null 2>&1; rm -rf "$dir"' EXIT
 
 fail() { echo "grpcurl-clone smoke-test: FAILED: $*" >&2; [ -f "$dir/out" ] && cat "$dir/out" >&2; exit 1; }
 
@@ -120,11 +120,11 @@ for api in async sync; do
 	grep -qF "Attempt 1 ended: INVALID_ARGUMENT" "$dir/out" && ! grep -qF "Attempt 2" "$dir/out" || fail "$api: a status that is not listed was tried again"
 	check "$api: retry codes by number" 67 "Attempt 2 ended: INVALID_ARGUMENT" $c -v -retry-attempts 2 -retry-codes 3 -retry-initial-backoff 0.02 -d '{"name":"details"}' $p example.Greeter/SayHello
 	if [ -n "$have_config" ]; then
-		cfg='{"methodConfig":[{"name":[{"service":"example.Greeter"}],"timeout":"5s","waitForReady":true,"retryPolicy":{"maxAttempts":3,"initialBackoff":"0.02s","maxBackoff":"0.1s","backoffMultiplier":2,"retryableStatusCodes":["INVALID_ARGUMENT"]}}]}'
+		cfg='{"methodConfig":[{"name":[{"service":"example.Greeter"}],"timeout":"5s","maxRequestMessageBytes":100000,"retryPolicy":{"maxAttempts":3,"initialBackoff":"0.02s","maxBackoff":"0.1s","backoffMultiplier":2,"retryableStatusCodes":["INVALID_ARGUMENT"]}}]}'
 		printf '%s\n' "$cfg" >"$dir/sc.json"
 		check "$api: service config retries" 67 "Attempt 3 ended: INVALID_ARGUMENT" $c -v -service-config "$cfg" -d '{"name":"details"}' $p example.Greeter/SayHello
 		check "$api: service config from a file" 67 "Attempt 3 ended: INVALID_ARGUMENT" $c -v -service-config "$dir/sc.json" -d '{"name":"details"}' $p example.Greeter/SayHello
-		check "$api: service config, what is not acted on" 67 "methodConfig.waitForReady is not acted on" $c -v -service-config "$cfg" -d '{"name":"details"}' $p example.Greeter/SayHello
+		check "$api: service config, what is not acted on" 67 "methodConfig.maxRequestMessageBytes is not acted on" $c -v -service-config "$cfg" -d '{"name":"details"}' $p example.Greeter/SayHello
 		$c -v -service-config "$cfg" -retry-attempts 1 -d '{"name":"details"}' $p example.Greeter/SayHello >"$dir/out" 2>&1
 		grep -qF "Attempt 1 ended" "$dir/out" && ! grep -qF "Attempt 2" "$dir/out" || fail "$api: -retry-attempts 1 did not turn the config's retries off"
 		check "$api: service config, a call that works" 0 "Hello, cfg!" $c -service-config "$dir/sc.json" -d '{"name":"cfg"}' $p example.Greeter/SayHello
@@ -209,6 +209,19 @@ if command -v curl >/dev/null 2>&1; then
 	grep -qi '^server: libuv-server' "$dir/hdrs" || { cat "$dir/hdrs" >&2; fail "no server header"; }
 fi
 $clone -plaintext -user-agent myapp/1 -d '{"name":"ua"}' $p example.Greeter/SayHello >/dev/null 2>&1 || fail "-user-agent"
+# wait for ready: the server is not up when the call is made, and is a second later
+for api in async sync; do
+	c="$clone -plaintext -api $api"
+	wport=$((base + 40))
+	check "$api: no server, no wait" 78 "Connection refused" $c -d '{"name":"w"}' 127.0.0.1:$wport example.Greeter/SayHello
+	check "$api: wait for ready, the deadline" 68 "while waiting for a connection" $c -wait-for-ready -max-time 1 -d '{"name":"w"}' 127.0.0.1:$wport example.Greeter/SayHello
+	( sleep 1; "$server" $wport >/dev/null 2>&1 & echo $! >"$dir/late.pid" ) &
+	helper=$!
+	check "$api: wait for ready, the server comes up" 0 "Hello, late!" $c -wait-for-ready -max-time 15 -d '{"name":"late"}' 127.0.0.1:$wport example.Greeter/SayHello
+	wait $helper 2>/dev/null
+	kill "$(cat "$dir/late.pid")" 2>/dev/null
+	sleep 0.3
+done
 # the balancer and throttling are the asynchronous client's only: the synchronous one has neither
 check "throttling" 0 "Hello, thr!" $clone -plaintext -retry-throttle 10,0.5 -d '{"name":"thr"}' $p example.Greeter/SayHello
 check "balancing: pick_first, a name" 0 "Hello, pf!" $clone -plaintext -lb pick_first -d '{"name":"pf"}' 127.0.0.1:$base example.Greeter/SayHello

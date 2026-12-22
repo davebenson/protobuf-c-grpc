@@ -123,6 +123,7 @@ typedef struct {
 	double throttle_ratio;
 	const char *lb;			/* -lb: pick_first or round_robin */
 	const char *service_config;	/* -service-config: a file, or JSON itself */
+	bool wait_for_ready;		/* -wait-for-ready */
 	const char *address;		/* as given: -lb takes a list */
 } Opts;
 
@@ -199,6 +200,9 @@ static const char *help_text =
 "                           -hedge-delay SECONDS (all at once if 0); the first to\n"
 "                           answer wins. -retry-codes then lists the statuses that\n"
 "                           start the next at once\n"
+"  -wait-for-ready          a call that finds no connection (the server is not up yet,\n"
+"                           an address that fails) waits for one instead of failing,\n"
+"                           for -max-time, or for ever without it\n"
 "  -service-config FILE|JSON  a gRPC service config (JSON, in a file or given here):\n"
 "                           the balancing policy, and for each method its timeout and\n"
 "                           retry or hedging policy, and throttling. The flags above\n"
@@ -336,6 +340,8 @@ parse_flags(int argc, char **argv, Opts *o)
 			if (*end != ',' || o->throttle_tokens == 0 || o->throttle_tokens > 1000 ||
 			    (o->throttle_ratio = atof(end + 1)) <= 0)
 				die(2, "-retry-throttle is MAX,RATIO: MAX from 1 to 1000, RATIO above 0, not \"%s\"", val);
+		} else if (IS("wait-for-ready")) {
+			o->wait_for_ready = true;
 		} else if (IS("service-config")) {
 			NEED();
 #ifndef HAVE_SERVICE_CONFIG
@@ -1434,6 +1440,8 @@ session_caller(Session *s, const Call *c)
 	if (o->verbose)
 		a->caller.headers = show_headers;
 	a->caller.retry = s->policy;
+	if (o->wait_for_ready && !c->plain)
+		a->caller.wait_for_ready = PROTOBUF_C_GRPC_WAIT_FOR_READY_YES;
 	return &a->caller;
 }
 
@@ -1675,6 +1683,8 @@ sync_one(SyncSession *s, Call *c)
 	if (o->verbose)
 		caller.headers = show_headers;
 	caller.retry = s->policy;
+	if (o->wait_for_ready && !c->plain)
+		caller.wait_for_ready = PROTOBUF_C_GRPC_WAIT_FOR_READY_YES;
 	if (o->max_time > 0)
 		caller.timeout_ms = ms(o->max_time);
 

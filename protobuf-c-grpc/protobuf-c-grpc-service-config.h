@@ -16,7 +16,7 @@
  *         protobuf_c_grpc_service_config_add_service(config, client, &demo__echo__svc_descriptor, NULL);
  *
  * What it reads: `loadBalancingConfig` (and the old `loadBalancingPolicy`),
- * and for each method, by service or by service and method, `timeout`, `retryPolicy` or
+ * and for each method, by service or by service and method, `timeout`, `waitForReady`, `retryPolicy` or
  * `hedgingPolicy`, and `retryThrottling`. The rest of what gRPC defines is
  * accepted (a typo is not), and is not acted on; see
  * ProtobufCGrpcServiceConfigOptions::on_unsupported.
@@ -41,7 +41,7 @@ typedef struct ProtobufCGrpcServiceConfig ProtobufCGrpcServiceConfig;
 
 /**
  * Told, while the config is read, of each setting that it has and that nothing here acts
- * on: `setting` is its name in the config, as "methodConfig.waitForReady".
+ * on: `setting` is its name in the config, as "methodConfig.maxRequestMessageBytes".
  */
 typedef void (*ProtobufCGrpcServiceConfigUnsupportedFunc)(void *user_data, const char *setting);
 
@@ -56,7 +56,7 @@ typedef struct ProtobufCGrpcServiceConfigOptions {
 	 * is an error.
 	 */
 	bool ignore_unknown;
-	/** Told of settings that are known and not acted on, such as `waitForReady`: a config is
+	/** Told of settings that are known and not acted on, such as `maxRequestMessageBytes`: a config is
 	 *  not wrong for having them. NULL: not told. */
 	ProtobufCGrpcServiceConfigUnsupportedFunc on_unsupported;
 	void *user_data;
@@ -118,9 +118,18 @@ uint64_t protobuf_c_grpc_service_config_timeout_ms(
 	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
 
 /**
- * protobuf_c_grpc_client_add_service(), with the retry policies and timeouts of the
+ * Whether the config has calls of a method wait for a connection (`waitForReady`), chosen as the retry
+ * policy is: YES, NO, or DEFAULT if the entry does not say or none matches. Set on a caller it is overridden
+ * by the caller's own setting.
+ */
+ProtobufCGrpcWaitForReady protobuf_c_grpc_service_config_wait_for_ready(
+	const ProtobufCGrpcServiceConfig *config, const char *service, const char *method);
+
+/**
+ * protobuf_c_grpc_client_add_service(), with the retry policies, timeouts and wait-for-ready settings of the
  * config for the methods of the service. What `options` gives (it may be NULL) is kept,
- * and a `retry`, `method_retries` or `method_timeouts_ms` of its own is used instead of the config's.
+ * and a `retry`, `method_retries`, `method_timeouts_ms`, `wait_for_ready` or `method_wait_for_ready` of its own is
+ * used instead of the config's.
  * Stops the program if it cannot.
  */
 ProtobufCAsyncSvc *protobuf_c_grpc_service_config_add_service(

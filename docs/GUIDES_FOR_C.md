@@ -34,9 +34,9 @@ was found by reading it and has not been tested.
 | [Reflection](#reflection) | Supported |
 | [Request Hedging](#request-hedging) | Supported: `allow_hedging` in a retry policy |
 | [Retry](#retry) | Supported: retry policies, throttling, transparent retry; off unless given |
-| [Service Config](#service-config) | Partly: load balancing, timeouts, retry and hedging, throttling (optional library) |
+| [Service Config](#service-config) | Partly: load balancing, timeouts, wait-for-ready, retry and hedging, throttling (optional library) |
 | [Status Codes](#status-codes) | Supported |
-| [Wait-for-Ready](#wait-for-ready) | Missing |
+| [Wait-for-Ready](#wait-for-ready) | Supported: `wait_for_ready` of a caller, a method or a service; off unless given |
 
 **If you are deploying now**, the things to know are:
 
@@ -1007,8 +1007,8 @@ tokens are half the maximum or fewer, so that retries do not pile onto a server 
 from the first attempt to the end. `on_call_done` and the status callback are told once, of the last.
 
 * Retry only operations that are safe to repeat, normally on `UNAVAILABLE`.
-* Not built: server pushback (`grpc-retry-pushback-ms`), retrying streams of requests, and waiting for a connection
-  ([wait-for-ready](#wait-for-ready)).
+* Not built: server pushback (`grpc-retry-pushback-ms`) and retrying streams of requests. A call that has no connection
+  can wait for one: [wait-for-ready](#wait-for-ready).
 * See [RETRY.md](RETRY.md) for the design.
 
 **Also to improve:** jitter in the reconnection backoff, which has none.
@@ -1019,8 +1019,8 @@ from the first attempt to the end. `on_call_done` and the status callback are to
 
 Supported in part, by an optional library (`libprotobuf-c-grpc-service-config`, with protobuf-c 1.5.3 or newer).
 `protobuf_c_grpc_service_config_new()` reads a service config in JSON; a typo in it is an error, and what gRPC has and we do not act on
-(wait-for-ready, message size limits) is accepted and reported to a callback. It gives the balancer's policy, the retry
-and hedging policy and the timeout of each method, and throttling, to put in the options that C code could give:
+(message size limits) is accepted and reported to a callback. It gives the balancer's policy, the retry
+and hedging policy, the timeout and the wait-for-ready setting of each method, and throttling, to put in the options that C code could give:
 
     ProtobufCGrpcServiceConfig *config = protobuf_c_grpc_service_config_new(len, json);
     ProtobufCGrpcLbOptions lb = PROTOBUF_C_GRPC_LB_OPTIONS_INIT;
@@ -1036,7 +1036,7 @@ See [SERVICE_CONFIG.md](SERVICE_CONFIG.md).
 
 **To improve**
 
-Outlier detection; wait-for-ready and message size limits by method; getting the config from DNS.
+Outlier detection; message size limits by method; getting the config from DNS.
 
 ## Status Codes
 
@@ -1068,15 +1068,36 @@ Codes the library produces include:
 
 [Guide](https://grpc.io/docs/guides/wait-for-ready/)
 
-Not supported; calls "fail fast". A call made while a connection is being set up
-waits for it. If the attempt fails, the call fails with `UNAVAILABLE`, and while
-the client backs off (1 s at first, up to 2 minutes) new calls fail at once.
+By default calls "fail fast": a call that finds no connection (the client is backing off after a failed attempt,
+a balancer has no address, or its connection fails before the request is sent) ends `UNAVAILABLE` at once.
+With **wait for ready** it is held instead, and made when a connection is ready:
 
-**To improve**
+    ProtobufCGrpcClientCaller caller;
 
-* A `wait_for_ready` field in the caller: hold the call through failed attempts,
-  until its deadline.
-* A way to ask for, and be told of, the connection's state.
+    protobuf_c_grpc_client_caller_init(&caller, svc);
+    caller.wait_for_ready = PROTOBUF_C_GRPC_WAIT_FOR_READY_YES;
+    caller.timeout_ms = 10000;		/* the longest it waits (and then it ends DEADLINE_EXCEEDED) */
+    example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, data);
+
+The setting can also be made for a method, or the whole service, in the options of `add_service()`
+(`method_wait_for_ready`, `wait_for_ready`), or by a [service config](SERVICE_CONFIG.md) (`waitForReady`); the caller's
+own setting wins, then the method's, then the service's, and `DEFAULT` leaves it to the next.
+
+* **It needs a deadline, or it waits for ever** (as in gRPC). The call ends `DEADLINE_EXCEEDED`, with the last connection
+  failure in its message, when the time is up; it can be cancelled, and freeing the client ends it `UNAVAILABLE`.
+* For a call with **one request** (unary, or a stream of responses), on a client: not for a stream of requests, nor for a
+  connection made directly.
+* Waiting is **not an attempt**. It counts for no [retry policy](#retry), takes no throttle token, and the attempt
+  that goes is the first (no `grpc-previous-rpc-attempts`). The transport-level attempts that failed
+  before the request was sent are still seen by observers (`call_started`, `call_ended`).
+* It is what makes a balancer's first pick that fails (a name with an address that nobody listens on, say) not
+  fail the call: it waits, and goes to the address that works.
+
+To be told when connections are ready (rather than making a call wait), see "Knowing when the connections are
+ready" in [USING.md](USING.md): `ready_connections_changed`, the counts, and `keep_connected`.
+
+**To improve:** a wait-for-ready call is not counted in the client's per-attempt statistics until its first attempt,
+and a call that waits and ends without one is seen only as `call_finished`.
 
 ---
 
@@ -1091,7 +1112,7 @@ Ordered by risk to a user, then by what unblocks the most.
 | 3 | Graceful shutdown | safe deployments |
 | 4 | A log hook | debugging all of the above |
 | 5 | Queue calls over the stream limit; `uv` `TCP_NODELAY` | performance (both small) |
-| 6 | Health service; retry and wait-for-ready | |
+| 6 | Health service | |
 | 7 | Compression per call, and a retry after UNIMPLEMENTED | (the rest of compression is done) |
 | 8 | Service config, hedging, backend metrics, health checks for the balancer (resolvers and load balancing are done: [LOAD_BALANCING.md](LOAD_BALANCING.md)) | large deployments |
 

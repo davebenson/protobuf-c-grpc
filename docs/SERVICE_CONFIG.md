@@ -128,7 +128,7 @@ The same name in two entries is an error.
 | `retryPolicy` | a retry policy (done) | [RETRY.md](RETRY.md) |
 | `hedgingPolicy` | the same, with `allow_hedging`; its non-fatal codes are the codes (done) | [RETRY.md](RETRY.md) |
 | `retryThrottling` | the client's `retry_max_tokens` and `retry_token_ratio` (done) | [RETRY.md](RETRY.md) |
-| `waitForReady` | | wait-for-ready, which we do not have: told to `on_unsupported` |
+| `waitForReady` | `wait_for_ready` of the method, in `add_service()` (done) | [wait for ready](RETRY.md#wait-for-ready) |
 | `maxRequestMessageBytes`, `maxResponseMessageBytes` | | limits by method: told to `on_unsupported` |
 | `outlier_detection_experimental` | the balancer's outlier detection | see below |
 | everything declared as a `Struct` | nothing | |
@@ -139,7 +139,7 @@ client as `method_timeouts_ms` (one for each method, 0 for none; a program may g
 those itself), and the call's deadline is the sooner of that and the timeout of the handle
 or caller it is made through. A timeout of 0 is refused, as is a negative one.
 
-**What we know and cannot do** is not an error: a `waitForReady`, say. It is not
+**What we know and cannot do** is not an error: a `maxRequestMessageBytes`, say. It is not
 silent either: the options of `try_new()` have a callback, `on_unsupported`, that
 is told of each setting that will have no effect.
 

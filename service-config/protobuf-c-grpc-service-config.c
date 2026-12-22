@@ -17,6 +17,7 @@ typedef struct {
 	char *method;		/* "" for every method of the service */
 	ProtobufCGrpcRetryPolicy *policy;	/* may be NULL: it has none, which is not the same as no entry */
 	uint64_t timeout_ms;		/* 0: none */
+	ProtobufCGrpcWaitForReady wait_for_ready;	/* DEFAULT: it does not say */
 } Entry;
 
 typedef enum { LB_NONE, LB_PICK_FIRST, LB_ROUND_ROBIN } LbKind;
@@ -66,7 +67,7 @@ protobuf_c_grpc_service_config_free(ProtobufCGrpcServiceConfig *config)
 
 static bool
 add_entry(Parse *p, const char *service, const char *method, ProtobufCGrpcRetryPolicy *policy,
-	  uint64_t timeout_ms)
+	  uint64_t timeout_ms, ProtobufCGrpcWaitForReady wait_for_ready)
 {
 	ProtobufCGrpcServiceConfig *c = p->config;
 
@@ -97,6 +98,7 @@ add_entry(Parse *p, const char *service, const char *method, ProtobufCGrpcRetryP
 	}
 	e->policy = protobuf_c_grpc_retry_policy_ref(policy);
 	e->timeout_ms = timeout_ms;
+	e->wait_for_ready = wait_for_ready;
 	c->n_entries++;
 	return true;
 }
@@ -195,6 +197,8 @@ read_method_configs(Parse *p, const ServiceConfigMsg *m)
 		const MethodConfigMsg *mc = m->method_config[i];
 		ProtobufCGrpcRetryPolicy *policy;
 		uint64_t timeout_ms = 0;
+		ProtobufCGrpcWaitForReady wfr = mc->wait_for_ready == NULL ? PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT
+			: mc->wait_for_ready->value ? PROTOBUF_C_GRPC_WAIT_FOR_READY_YES : PROTOBUF_C_GRPC_WAIT_FOR_READY_NO;
 
 		if (mc->n_name == 0)
 			return FAIL(p, "methodConfig[%zu] has no name", i);
@@ -203,13 +207,11 @@ read_method_configs(Parse *p, const ServiceConfigMsg *m)
 		if (!make_policy(p, i, mc, &policy))
 			return false;
 		for (size_t j = 0; j < mc->n_name; j++)
-			if (!add_entry(p, mc->name[j]->service, mc->name[j]->method, policy, timeout_ms)) {
+			if (!add_entry(p, mc->name[j]->service, mc->name[j]->method, policy, timeout_ms, wfr)) {
 				protobuf_c_grpc_retry_policy_unref(policy);
 				return false;
 			}
 		protobuf_c_grpc_retry_policy_unref(policy);
-		if (mc->wait_for_ready != NULL)
-			unsupported(p, "methodConfig.waitForReady");
 		if (mc->max_request_message_bytes != NULL)
 			unsupported(p, "methodConfig.maxRequestMessageBytes");
 		if (mc->max_response_message_bytes != NULL)
@@ -420,6 +422,15 @@ protobuf_c_grpc_service_config_retry_policy(const ProtobufCGrpcServiceConfig *co
 	return e != NULL ? e->policy : NULL;
 }
 
+ProtobufCGrpcWaitForReady
+protobuf_c_grpc_service_config_wait_for_ready(const ProtobufCGrpcServiceConfig *config,
+					      const char *service, const char *method)
+{
+	const Entry *e = find_entry(config, service, method);
+
+	return e != NULL ? e->wait_for_ready : PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT;
+}
+
 uint64_t
 protobuf_c_grpc_service_config_timeout_ms(const ProtobufCGrpcServiceConfig *config,
 					  const char *service, const char *method)
@@ -439,6 +450,7 @@ protobuf_c_grpc_service_config_try_add_service(const ProtobufCGrpcServiceConfig 
 	ProtobufCGrpcClientAddServiceOptions o;
 	ProtobufCGrpcRetryPolicy **policies = NULL;
 	uint64_t *timeouts = NULL;
+	ProtobufCGrpcWaitForReady *waits = NULL;
 	ProtobufCAsyncSvc *svc;
 
 	/* a copy of what we were given, however much of it there is; the rest is zero */
@@ -447,14 +459,17 @@ protobuf_c_grpc_service_config_try_add_service(const ProtobufCGrpcServiceConfig 
 		memcpy(&o, options, options->struct_size < sizeof o ? options->struct_size : sizeof o);
 	o.struct_size = sizeof o;
 	if (descriptor->name != NULL && descriptor->n_methods > 0 &&
-	    ((o.retry == NULL && o.method_retries == NULL) || o.method_timeouts_ms == NULL)) {
-		bool any_retry = false, any_timeout = false;
+	    ((o.retry == NULL && o.method_retries == NULL) || o.method_timeouts_ms == NULL ||
+	     (o.method_wait_for_ready == NULL && o.wait_for_ready == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT))) {
+		bool any_retry = false, any_timeout = false, any_wait = false;
 
 		policies = calloc(descriptor->n_methods, sizeof *policies);
 		timeouts = calloc(descriptor->n_methods, sizeof *timeouts);
-		if (policies == NULL || timeouts == NULL) {
+		waits = calloc(descriptor->n_methods, sizeof *waits);
+		if (policies == NULL || timeouts == NULL || waits == NULL) {
 			free(policies);
 			free(timeouts);
+			free(waits);
 			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
 			return NULL;
 		}
@@ -463,8 +478,11 @@ protobuf_c_grpc_service_config_try_add_service(const ProtobufCGrpcServiceConfig 
 				config, descriptor->name, descriptor->methods[i].name);
 			timeouts[i] = protobuf_c_grpc_service_config_timeout_ms(
 				config, descriptor->name, descriptor->methods[i].name);
+			waits[i] = protobuf_c_grpc_service_config_wait_for_ready(
+				config, descriptor->name, descriptor->methods[i].name);
 			any_retry = any_retry || policies[i] != NULL;
 			any_timeout = any_timeout || timeouts[i] != 0;
+			any_wait = any_wait || waits[i] != PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT;
 		}
 		/* what the program gave is used instead of the config's */
 		if (any_retry && o.retry == NULL && o.method_retries == NULL) {
@@ -475,10 +493,15 @@ protobuf_c_grpc_service_config_try_add_service(const ProtobufCGrpcServiceConfig 
 			o.method_timeouts_ms = timeouts;
 			o.n_method_timeouts_ms = descriptor->n_methods;
 		}
+		if (any_wait && o.method_wait_for_ready == NULL && o.wait_for_ready == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT) {
+			o.method_wait_for_ready = waits;
+			o.n_method_wait_for_ready = descriptor->n_methods;
+		}
 	}
 	svc = protobuf_c_grpc_client_try_add_service(client, descriptor, &o, error);
 	free(policies);
 	free(timeouts);
+	free(waits);
 	return svc;
 }
 

@@ -60,9 +60,10 @@ For a call that the server's application cannot have seen:
 A request that never left the client because there is no connection fails at
 once, as it does without a policy. Retrying it until the deadline would make
 every call wait for a server that is down, whatever its deadline, or for ever if
-it has none: that is a different thing (gRPC's "wait for ready") and not what a
-policy asks for. It is `NOT_SENT` in `ProtobufCGrpcCallStatus::unprocessed`, so
-that a program can tell.
+it has none: that is a different thing, gRPC's "wait for ready", which a call
+asks for by itself (`wait_for_ready`: see the guide, "Wait-for-Ready") and which
+counts for no policy. It is `NOT_SENT` in `ProtobufCGrpcCallStatus::unprocessed`,
+so that a program can tell.
 
 It is safe for any method, and every policy does it. A policy can ask for
 nothing else (`transparent_only`). It does not count towards `max_attempts`.

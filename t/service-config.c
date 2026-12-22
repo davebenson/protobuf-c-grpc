@@ -198,6 +198,24 @@ test_policies(void)
 }
 
 static void
+test_wait_for_ready(void)
+{
+	ProtobufCGrpcServiceConfig *c = parse(
+		"{\"methodConfig\": ["
+		"  {\"name\": [{\"service\": \"a.S\"}], \"waitForReady\": true},"
+		"  {\"name\": [{\"service\": \"a.S\", \"method\": \"M\"}], \"waitForReady\": false},"
+		"  {\"name\": [{\"service\": \"b.S\"}], \"timeout\": \"1s\"}]}");
+
+	test_assert(protobuf_c_grpc_service_config_wait_for_ready(c, "a.S", "X") == PROTOBUF_C_GRPC_WAIT_FOR_READY_YES);
+	test_assert(protobuf_c_grpc_service_config_wait_for_ready(c, "a.S", "M") == PROTOBUF_C_GRPC_WAIT_FOR_READY_NO);
+	/* an entry that does not say, and none that matches, leave it to the program */
+	test_assert(protobuf_c_grpc_service_config_wait_for_ready(c, "b.S", "X") == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT);
+	test_assert(protobuf_c_grpc_service_config_wait_for_ready(c, "z.S", "X") == PROTOBUF_C_GRPC_WAIT_FOR_READY_DEFAULT);
+	protobuf_c_grpc_service_config_free(c);
+	puts("service config: waitForReady ok");
+}
+
+static void
 test_throttling(void)
 {
 	ProtobufCGrpcServiceConfig *c = parse("{\"retryThrottling\": {\"maxTokens\": 10, \"tokenRatio\": 0.5}}");
@@ -231,7 +249,7 @@ test_unsupported(void)
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcServiceConfig *c;
 	const char *json =
-		"{\"methodConfig\": [{\"name\": [{}], \"waitForReady\": true,"
+		"{\"methodConfig\": [{\"name\": [{}],"
 		" \"maxRequestMessageBytes\": 1000, \"maxResponseMessageBytes\": 1000}],"
 		" \"healthCheckConfig\": {\"serviceName\": \"x\"}}";
 
@@ -240,7 +258,7 @@ test_unsupported(void)
 	c = protobuf_c_grpc_service_config_try_new(strlen(json), json, &o, &error);
 	test_assert(c != NULL);
 	test_assert(strstr(t.seen, "methodConfig.timeout") == NULL);	/* it is acted on */
-	test_assert(strstr(t.seen, "methodConfig.waitForReady ") != NULL);
+	test_assert(strstr(t.seen, "waitForReady") == NULL);	/* it is acted on */
 	test_assert(strstr(t.seen, "methodConfig.maxRequestMessageBytes ") != NULL);
 	test_assert(strstr(t.seen, "methodConfig.maxResponseMessageBytes ") != NULL);
 	test_assert(strstr(t.seen, "healthCheckConfig ") != NULL);
@@ -337,6 +355,34 @@ test_add_service(void)
 	test_assert(protobuf_c_grpc_client_service_method_timeout_ms(svc, 3) == 0);
 	free_client(client);
 
+	/* wait for ready, by method, from the config */
+	{
+	ProtobufCGrpcServiceConfig *wc;
+
+	wc = parse("{\"methodConfig\": ["
+		  "  {\"name\": [{\"service\": \"example.Greeter\"}], \"waitForReady\": true},"
+		  "  {\"name\": [{\"service\": \"example.Greeter\", \"method\": \"Collect\"}], \"waitForReady\": false}]}");
+	client = new_client();
+	svc = protobuf_c_grpc_service_config_add_service(wc, client, d, NULL);
+	for (i = 0; i < 3; i++)
+		test_assert(protobuf_c_grpc_client_service_wait_for_ready(svc, i) ==
+			    (strcmp(d->methods[i].name, "Collect") == 0 ? PROTOBUF_C_GRPC_WAIT_FOR_READY_NO
+									: PROTOBUF_C_GRPC_WAIT_FOR_READY_YES));
+	free_client(client);
+	/* the program's own setting for the service is used instead of the config's */
+	client = new_client();
+	{
+		ProtobufCGrpcClientAddServiceOptions wo = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+
+		wo.wait_for_ready = PROTOBUF_C_GRPC_WAIT_FOR_READY_NO;
+		svc = protobuf_c_grpc_service_config_add_service(wc, client, d, &wo);
+		for (i = 0; i < 3; i++)
+			test_assert(protobuf_c_grpc_client_service_wait_for_ready(svc, i) == PROTOBUF_C_GRPC_WAIT_FOR_READY_NO);
+	}
+	free_client(client);
+	protobuf_c_grpc_service_config_free(wc);
+	}
+
 	/* the program's own timeouts are used instead, as its policies are */
 	{
 		const uint64_t own[3] = { 5, 6, 7 };
@@ -384,6 +430,7 @@ main(void)
 	test_lb();
 	test_lookup();
 	test_policies();
+	test_wait_for_ready();
 	test_throttling();
 	test_unsupported();
 	test_add_service();
