@@ -158,6 +158,8 @@ test_refs(void)
 	puts("retry policy: references ok");
 }
 
+static ProtobufCGrpcIoSystem *client_io;	/* the loop of the client that new_client() made last */
+
 static ProtobufCGrpcClient *
 new_client(void)
 {
@@ -165,8 +167,19 @@ new_client(void)
 
 	co.host = "localhost";
 	co.port = 1;
-	co.io = protobuf_c_grpc_io_system_new_poll(NULL);
+	co.io = client_io = protobuf_c_grpc_io_system_new_poll(NULL);
 	return protobuf_c_grpc_client_new(&co);
+}
+
+/* Free the client, and close its loop, which is freed only by that (the client
+ * takes the loop's use, not its closing). */
+static void
+free_client(ProtobufCGrpcClient *c)
+{
+	protobuf_c_grpc_client_free(c);
+	(void) protobuf_c_grpc_poll_run_once(client_io, 0);
+	test_assert(protobuf_c_grpc_poll_close(client_io) == 0);
+	client_io = NULL;
 }
 
 static void
@@ -191,7 +204,7 @@ test_service_options(void)
 	svc = protobuf_c_grpc_client_add_service(c, d, NULL);
 	for (i = 0; i < 3; i++)
 		test_assert(protobuf_c_grpc_client_service_retry_policy(svc, i) == NULL);
-	protobuf_c_grpc_client_free(c);
+	free_client(c);
 
 	/* one for every method */
 	c = new_client();
@@ -200,7 +213,7 @@ test_service_options(void)
 	for (i = 0; i < 3; i++)
 		test_assert(protobuf_c_grpc_client_service_retry_policy(svc, i) == a);
 	test_assert(protobuf_c_grpc_client_service_retry_policy(svc, 3) == a);	/* out of range: the same */
-	protobuf_c_grpc_client_free(c);
+	free_client(c);
 
 	/* one for each method, with a NULL; the caller's array is copied */
 	c = new_client();
@@ -216,7 +229,7 @@ test_service_options(void)
 	test_assert(protobuf_c_grpc_client_service_retry_policy(svc, 1) == NULL);
 	test_assert(protobuf_c_grpc_client_service_retry_policy(svc, 2) == b);
 	test_assert(protobuf_c_grpc_client_service_retry_policy(svc, 3) == NULL);
-	protobuf_c_grpc_client_free(c);
+	free_client(c);
 
 	/* refused: both forms, and the wrong number */
 	c = new_client();
@@ -235,7 +248,7 @@ test_service_options(void)
 	/* nothing was added by the refusals, so the service can still be */
 	so.n_method_retries = 3;
 	test_assert(protobuf_c_grpc_client_try_add_service(c, d, &so, NULL) != NULL);
-	protobuf_c_grpc_client_free(c);
+	free_client(c);
 
 	/* the references of the services are gone with the clients: ours are the
 	 * last, and the sanitizers or valgrind see a leak or a double free */

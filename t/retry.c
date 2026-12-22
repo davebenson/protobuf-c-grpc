@@ -92,6 +92,7 @@ typedef struct {
 	ProtobufCErrorCode fail;
 	char text[128];
 	void *timer;
+	bool answered;
 } Pending;
 
 static Pending pending[16];
@@ -103,6 +104,7 @@ answer(void *arg)
 	Pending *p = arg;
 	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
 
+	p->answered = true;
 	if (p->fail != PROTOBUF_C_ERROR_OK) {
 		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(p->fail, "scripted");
 
@@ -136,6 +138,7 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 		Pending *p = &pending[n_pending < 16 ? n_pending++ : 15];
 
 		n_requests++;
+		memset(p, 0, sizeof *p);
 		p->cl = cl;
 		p->d = d;
 		p->fail = step.fail;
@@ -332,17 +335,22 @@ run_case(const Case *c, Result *r)
 	if (client != NULL)
 		protobuf_c_grpc_client_free(client);
 	client = NULL;
+	/* the answers that were still to come: nobody is waiting for them, but the server
+	 * has the calls (and the closures that it holds a reference for) until they are
+	 * answered, so they are, now that the client has gone */
+	for (i = 0; i < n_pending; i++) {
+		if (pending[i].timer != NULL) {
+			delay_io->timer_free(delay_io, pending[i].timer);
+			pending[i].timer = NULL;
+		}
+		if (!pending[i].answered)
+			answer(&pending[i]);
+	}
 	protobuf_c_grpc_server_free(server);
 	if (tio != NULL) {
 		tio->timer_free(tio, timer);
 		tio->destroy(tio);
 	}
-	/* the answers that were still to come are not wanted */
-	for (i = 0; i < n_pending; i++)
-		if (pending[i].timer != NULL) {
-			delay_io->timer_free(delay_io, pending[i].timer);
-			pending[i].timer = NULL;
-		}
 	delay_io->destroy(delay_io);
 	delay_io = NULL;
 	script = NULL;
