@@ -7,7 +7,7 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 
     grpcurl-clone [flags] [address] list [service]
     grpcurl-clone [flags] [address] describe [symbol]
-    grpcurl-clone [flags] address service/method
+    grpcurl-clone [flags] address service/method [-d DATA]... [service/method [-d DATA]...]...
 
 * **Where the descriptors come from,** as in grpcurl, in this order:
   1. the `.proto` files and descriptor sets of `-proto` and `-protoset` (more
@@ -24,11 +24,26 @@ tool, so the part that matters most is [the gaps](#gaps) below.
 * **`list`, `describe`:** `list` shows the services, or the methods of one;
   `describe` prints a service, method, message or enum as `.proto` text (all
   the services without a symbol, with `-proto` or `-protoset`).
-* **A call:** `-d` is the request, as JSON (several values, or `@` for standard
-  input, for a stream of requests) or, with `-format text`, as the protobuf text
-  format (one message); the responses are written the same way. Unary, server
-  streaming, client streaming and bidirectional methods all work. `Any` is
-  resolved from the messages of the registry in use and the compiled-in ones.
+* **A call:** `-d` is the request, as JSON (any number of values, or `@` for standard
+  input) or, with `-format text`, as the protobuf text format (one message per
+  `-d`); the responses are written the same way. Unary, server streaming, client
+  streaming and bidirectional methods all work. `Any` is resolved from the messages
+  of the registry in use and the compiled-in ones.
+* **Several calls:** for a method with one request, **each request is a call of its
+  own**, in order (`-d '{"name":"a"} {"name":"b"}'`, several `-d`, or JSON values on
+  standard input), one connection serving them all. `-repeat N` makes each N times,
+  and `-parallel N` runs up to N at once (on either API: the asynchronous client
+  has them in flight on its loop, the synchronous one on N threads); with calls at
+  once each call's responses are written as a block, when it is over. **Several
+  methods** can be named after the address, each with `-d` of its own (`-d` before the
+  address is for the methods that have none): `address pkg.S/One -d '{...}' pkg.S/Two
+  -d '{...}'`. A call that fails is reported (as `Call: 2 (pkg.S/One)` when there are
+  several) and the others go on; the exit status is that of the first to fail.
+* **Streams of requests** (client streaming and bidirectional) take all the values
+  of the `-d` as the stream, and with `-d @` **read standard input as it arrives**:
+  each JSON value is sent as soon as it is read, and the responses are written as
+  they come, so that a call can be driven from a pipe or typed. The stream ends at
+  the end of standard input. (`-format text` reads it all first.)
 * **`-api sync|async`:** which of the library's client APIs makes the calls and
   the reflection requests of `list` and `describe`: `ProtobufCGrpcSyncClient`
   (calls that wait, with `ProtobufCSyncSvc` and pull streams) or
@@ -90,9 +105,7 @@ important first:
    keep its bytes.
 2. **Not gaps of the library, but simplifications:**
    a server that refuses `-use-compression` (UNIMPLEMENTED) is not retried
-   without it (a client that goes on learns, but this makes one call); the requests are all read
-   before the first is sent (a stream could be fed from standard input as it
-   arrives, with either API); `list` and `describe` ask for `grpc.reflection.v1`
+   without it (a client that goes on learns, but this makes one call); `list` and `describe` ask for `grpc.reflection.v1`
    only (the fetch for a call tries `v1alpha` too); a message template has
    defaults rather than sample values; a request in the text format is one
    message, so it cannot feed a stream of requests; `Any` through the registry

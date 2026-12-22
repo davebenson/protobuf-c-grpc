@@ -1797,10 +1797,9 @@ nodist_examples_grpcurl_clone_grpcurl_clone_SOURCES = \
 	examples/files/files.pb-c.c examples/files/files.svc.pb-c.c examples/files/files.pb-c.h examples/files/files.svc.pb-c.h
 examples_grpcurl_clone_grpcurl_clone_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/examples -I$(builddir)/examples/etcd -I$(builddir)/examples/files -I$(srcdir) -DHAVE_LB=1
 examples_grpcurl_clone_grpcurl_clone_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
-if PBC_FEATURES
+# (the whole example is built with protobuf-c 1.5.3 only, as the service config library is)
 examples_grpcurl_clone_grpcurl_clone_CPPFLAGS += -DHAVE_SERVICE_CONFIG=1
 examples_grpcurl_clone_grpcurl_clone_LDADD += libprotobuf-c-grpc-service-config.la
-endif
 if WITH_ZLIB
 examples_grpcurl_clone_grpcurl_clone_CPPFLAGS += -DHAVE_ZLIB=1
 examples_grpcurl_clone_grpcurl_clone_LDADD += libprotobuf-c-grpc-zlib.la

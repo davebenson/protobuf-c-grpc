@@ -173,7 +173,30 @@ for api in async sync; do
 	check "$api: -H is sent" 0 "Hello, hh!" $c -H 'X-Trace: abc' -rpc-header 'x-b: 1' -d '{"name":"hh"}' $p example.Greeter/SayHello
 	check "$api: a bad -H fails the call" 67 "INVALID_ARGUMENT" $c -H 'bad name: x' -d '{"name":"hh"}' $p example.Greeter/SayHello
 	check "$api: text format" 0 'message: "Hello, txt!"' $c -format text -d 'name: "txt"' $p example.Greeter/SayHello
-	check "$api: two requests to a unary method" 2 "takes one request" $c -d '{} {}' $p example.Greeter/SayHello
+	# several requests to a method with one request: a call for each, in order
+	lines "$api: two requests, two calls" 6 $c -d '{"name":"a"} {"name":"b"}' $p example.Greeter/SayHello
+	check "$api: the calls are in order" 0 '"message": "Hello, b!"' $c -d '{"name":"a"}' -d '{"name":"b"}' $p example.Greeter/SayHello
+	lines "$api: -repeat" 9 $c -repeat 3 -d '{"name":"r"}' $p example.Greeter/SayHello
+	lines "$api: -parallel" 15 $c -parallel 5 -repeat 5 -d '{"name":"p"}' $p example.Greeter/SayHello
+	lines "$api: -parallel, more calls than at once" 18 $c -parallel 2 -repeat 6 -d '{"name":"q"}' $p example.Greeter/SayHello
+	# one invocation, several methods, each with its own data
+	$c $p example.Greeter/SayHello -d '{"name":"m1"}' example.Greeter/SayHelloMany -d '{"name":"m2","count":2}' example.Greeter/Collect -d '{"name":"x"} {"name":"y"}' >"$dir/out" 2>&1 || fail "$api: several methods"
+	grep -qF 'Hello, m1!' "$dir/out" && grep -qF 'Hello #2, m2!' "$dir/out" && grep -qF 'Hello, x, y!' "$dir/out" || fail "$api: several methods: a reply is missing"
+	# a failure in a batch: the others go on, it is named, and the exit status is the first failure's
+	$c -d '{"name":"ok1"}' -d '{"name":"details"}' -d '{"name":"ok2"}' $p example.Greeter/SayHello >"$dir/out" 2>&1
+	[ $? -eq 67 ] || fail "$api: a failing call in a batch: exit status"
+	grep -qF 'Hello, ok1!' "$dir/out" && grep -qF 'Hello, ok2!' "$dir/out" && grep -qF 'Call: 2 (example.Greeter/SayHello)' "$dir/out" || fail "$api: a failing call in a batch"
+	check "$api: -parallel and a failure" 67 'Call: 2 (' $c -parallel 3 -d '{"name":"ok1"}' -d '{"name":"details"}' -d '{"name":"ok2"}' $p example.Greeter/SayHello
+	# standard input: JSON values, a call for each (a method with one request), or the stream (the other)
+	printf '{"name":"s1"}\n{"name":"s2"}\n' | $c -d @ $p example.Greeter/SayHello >"$dir/out" 2>&1 || fail "$api: -d @, calls"
+	grep -qF 'Hello, s1!' "$dir/out" && grep -qF 'Hello, s2!' "$dir/out" || fail "$api: -d @, calls: a reply is missing"
+	(printf '{"name":"a"}\n'; sleep 0.3; printf '{"name":"b"}\n') | $c -d @ $p example.Greeter/Collect >"$dir/out" 2>&1 || fail "$api: -d @, a stream"
+	grep -qF 'Hello, a, b!' "$dir/out" || fail "$api: -d @, a stream: no reply"
+	check "$api: bad data on standard input" 67 "bad request data" sh -c "printf '{\"name\": ' | $c -d @ $p example.Greeter/Collect"
+	check "$api: standard input twice" 2 "can be read once" $c $p example.Greeter/SayHello -d @ example.Greeter/SayHello -d @
+	check "$api: -repeat that is not a number" 2 "-repeat is a number" $c -repeat 0 -d '{}' $p example.Greeter/SayHello
+	check "$api: -parallel that is not a number" 2 "-parallel is a number" $c -parallel 999 -d '{}' $p example.Greeter/SayHello
+	check "$api: a flag after the method" 2 "flags go before the address" $c $p example.Greeter/SayHello -v
 	echo '{"name":"stdin"}' | $c -d @ $p example.Greeter/SayHello >"$dir/out" 2>&1 || fail "$api: -d @"
 	grep -qF "Hello, stdin!" "$dir/out" || fail "$api: -d @ gave no reply"
 	# nobody listens: UNAVAILABLE is 14, and the exit status 64 + 14
@@ -257,6 +280,15 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 &&
 		# bidirectional: the watch is created, and nothing ends it but the deadline
 		check "$api: etcd watch" 68 '"created": true' $c -max-time 2 \
 			-d '{"create_request":{"key":"dw=="}}' "localhost:$eport" etcdserverpb.Watch/Watch
+		# the request stream is fed from standard input as it arrives: the watch is made while it is
+		# still open, and sees a put that another call makes before it ends
+		( printf '{"create_request":{"key":"bGl2ZQ=="}}\n'; sleep 3 ) |
+			$c -d @ -max-time 6 "localhost:$eport" etcdserverpb.Watch/Watch >"$dir/watch" 2>&1 &
+		wpid=$!
+		sleep 1
+		$c -d '{"key":"bGl2ZQ==","value":"MQ=="}' "localhost:$eport" etcdserverpb.KV/Put >/dev/null 2>&1 || fail "$api: etcd put for the watch"
+		wait $wpid
+		grep -qF '"created": true' "$dir/watch" && grep -qF '"events"' "$dir/watch" && grep -qF '"value": "MQ=="' "$dir/watch" || { cat "$dir/watch" >&2; fail "$api: the watch did not see the put while standard input was open"; }
 	done
 	echo "grpcurl-clone smoke-test: etcd ok"
 else

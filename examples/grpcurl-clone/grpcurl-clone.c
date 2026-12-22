@@ -29,7 +29,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include <protobuf-c-grpc/protobuf-c-grpc-describe.h>
 #include <protobuf-c-grpc/protobuf-c-grpc-events.h>
@@ -100,7 +102,10 @@ typedef struct Header { const char *name, *value; } Header;
 typedef struct {
 	bool plaintext, insecure, emit_defaults, allow_unknown, verbose, msg_template;
 	bool use_sync, unix_socket, use_reflection, text_format;
-	const char *cacert, *cert, *key, *servername, *authority, *data, *user_agent;
+	const char *cacert, *cert, *key, *servername, *authority, *user_agent;
+	const char *data[64];		/* -d, as often as given */
+	size_t n_data;
+	unsigned repeat, parallel;	/* -repeat, -parallel */
 	double max_time, connect_timeout, keepalive_time;
 	long max_msg_sz;
 	const char *compression;	/* -compression, or gzip for -use-compression */
@@ -137,7 +142,7 @@ die(int code, const char *fmt, ...)
 static const char *help_text =
 "Usage:\n"
 "  grpcurl-clone [flags] [address] [list|describe] [symbol]\n"
-"  grpcurl-clone [flags] address service/method\n"
+"  grpcurl-clone [flags] address service/method [-d DATA]... [service/method [-d DATA]...]...\n"
 "\n"
 "Flags:\n"
 "  -plaintext               no TLS\n"
@@ -148,7 +153,14 @@ static const char *help_text =
 "  -authority NAME          the :authority header\n"
 "  -unix                    the address is the path of a unix-domain socket\n"
 "  -user-agent NAME         the user-agent, put in front of the library's own\n"
-"  -d DATA                  request data, JSON; \"@\" reads standard input\n"
+"  -d DATA                  request data: JSON values, or \"@\" for standard input. For a\n"
+"                           method with a stream of requests they are the stream (from\n"
+"                           standard input, each is sent as soon as it is read); for\n"
+"                           any other, each is a call of its own. -d may be given again\n"
+"                           after a method name, for that method alone\n"
+"  -repeat N                make each call N times\n"
+"  -parallel N              run up to N calls at once (their responses are written\n"
+"                           call by call, as each is over)\n"
 "  -H 'name: value'         a header, for calls and reflection\n"
 "  -rpc-header 'n: v'       a header for calls only\n"
 "  -reflect-header 'n: v'   a header for reflection only\n"
@@ -288,7 +300,21 @@ parse_flags(int argc, char **argv, Opts *o)
 		else if (IS("servername")) { NEED(); o->servername = val; }
 		else if (IS("authority")) { NEED(); o->authority = val; }
 		else if (IS("user-agent")) { NEED(); o->user_agent = val; }
-		else if (IS("d")) { NEED(); o->data = val; }
+		else if (IS("d")) {
+			NEED();
+			if (o->n_data == sizeof o->data / sizeof o->data[0]) die(2, "too many -d");
+			o->data[o->n_data++] = val;
+		}
+		else if (IS("repeat")) {
+			NEED();
+			if (atol(val) < 1 || atol(val) > 100000) die(2, "-repeat is a number from 1 to 100000, not \"%s\"", val);
+			o->repeat = (unsigned) atol(val);
+		}
+		else if (IS("parallel")) {
+			NEED();
+			if (atol(val) < 1 || atol(val) > 256) die(2, "-parallel is a number from 1 to 256, not \"%s\"", val);
+			o->parallel = (unsigned) atol(val);
+		}
 		else if (IS("H")) { NEED(); add_header(o->rpc_headers, &o->n_rpc_headers, val);
 				    add_header(o->reflect_headers, &o->n_reflect_headers, val); }
 		else if (IS("rpc-header")) { NEED(); add_header(o->rpc_headers, &o->n_rpc_headers, val); }
@@ -464,6 +490,10 @@ compression_mode(const char *name)
 
 static bool text_output;		/* -format text */
 
+/* where the messages that print_json() writes go: this thread's own stream (a call's held responses), or standard output */
+static _Thread_local FILE *tl_out;
+#define OUT (tl_out != NULL ? tl_out : stdout)
+
 static void
 print_json(const ProtobufCMessage *m, bool emit_defaults)
 {
@@ -476,12 +506,12 @@ print_json(const ProtobufCMessage *m, bool emit_defaults)
 		to.flags = PROTOBUF_C_TEXT_PRINT_EXPAND_ANY | PROTOBUF_C_TEXT_PRINT_UTF8 | PROTOBUF_C_TEXT_PRINT_SORT_MAPS |
 			   (emit_defaults ? PROTOBUF_C_TEXT_PRINT_EMIT_DEFAULTS : 0);
 		if (protobuf_c_text_print(m, &tbuf.base, &to))
-			fwrite(tbuf.data, 1, tbuf.len, stdout);
+			fwrite(tbuf.data, 1, tbuf.len, OUT);
 		else
 			fprintf(stderr, "grpcurl-clone: cannot write a %s as text\n", m->descriptor->name);
 		PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&tbuf);
-		fputs("\n", stdout);		/* (a blank line between messages) */
-		fflush(stdout);
+		fputs("\n", OUT);		/* (a blank line between messages) */
+		fflush(OUT);
 		return;
 	}
 	uint8_t pad[512];
@@ -493,11 +523,11 @@ print_json(const ProtobufCMessage *m, bool emit_defaults)
 		   (emit_defaults ? PROTOBUF_C_JSON_PRINT_EMIT_DEFAULTS : 0);
 	po.format = PROTOBUF_C_JSON_PRINT_FORMAT_PRETTY;
 	if (protobuf_c_json_print(m, &buf.base, &po))
-		fwrite(buf.data, 1, buf.len, stdout);
+		fwrite(buf.data, 1, buf.len, OUT);
 	else
 		fprintf(stderr, "grpcurl-clone: cannot write a %s as JSON\n", m->descriptor->name);
 	PROTOBUF_C_BUFFER_SIMPLE_CLEAR(&buf);
-	fflush(stdout);
+	fflush(OUT);
 }
 
 /* a copy that outlives the call it was made in */
@@ -703,7 +733,7 @@ split_address(const Opts *o, const char *address, char **host, unsigned *port)
 
 typedef void (*ResponseFunc)(const ProtobufCMessage *response, void *data);
 
-typedef struct {
+typedef struct Call {
 	const Opts *o;
 	const char *host;
 	unsigned port;
@@ -716,6 +746,12 @@ typedef struct {
 	ResponseFunc on_response;
 	void *on_response_data;
 	bool plain;		/* reflection: none of the retry, balancing and throttling flags */
+	unsigned id;		/* in a run of calls, from 1 */
+	FILE *out;		/* responses held until the call is over (calls at once), or NULL */
+	char *out_buf;
+	size_t out_len;
+	struct Feed *feed;	/* requests that arrive on standard input, as they do, or NULL */
+	void (*on_done)(struct Call *);	/* the call is over: its outcome is set */
 	/* the outcome */
 	ProtobufCGrpcStatus *status;		/* the details of a failure, if any */
 	const ProtobufCRegistry *status_registry; /* the types that they are read as */
@@ -953,64 +989,6 @@ init_attempt_observer(void)
 
 /* ---- async: ProtobufCGrpcClient on the poll loop ---- */
 
-typedef struct {
-	Call *call;
-	ProtobufCGrpcClient *client;
-	ProtobufCGrpcIoSystem *io;
-	bool finished;
-} Async;
-
-static void
-async_free_client(void *arg)
-{
-	Async *a = arg;
-
-	protobuf_c_grpc_client_free(a->client);	/* then the loop runs out */
-}
-
-static void
-async_finish(Async *a, ProtobufCErrorCode code, const char *message)
-{
-	if (a->finished)
-		return;
-	a->finished = true;
-	set_outcome(a->call, code, message);
-	a->io->post(a->io, async_free_client, a);
-}
-
-static void
-async_unary(const ProtobufCMessage *response, const ProtobufCError *error, void *data)
-{
-	Async *a = data;
-
-	if (response != NULL)
-		a->call->on_response(response, a->call->on_response_data);
-	keep_status(a->call, error);
-	async_finish(a, error != NULL ? error->code : PROTOBUF_C_ERROR_OK,
-		     error != NULL ? error->message : NULL);
-}
-
-static void
-async_message(ProtobufCPushStream *s, const ProtobufCMessage *m)
-{
-	Async *a = s->consumer_data;
-
-	a->call->on_response(m, a->call->on_response_data);
-}
-
-static void
-async_end(ProtobufCPushStream *s)
-{
-	async_finish(s->consumer_data, PROTOBUF_C_ERROR_OK, NULL);
-}
-
-static void
-async_error(ProtobufCPushStream *s, const ProtobufCError *error)
-{
-	keep_status(((Async *) s->consumer_data)->call, error);
-	async_finish(s->consumer_data, error->code, error->message);
-}
-
 /* the client of a call: one connection, or with -lb one that balances over the addresses */
 static ProtobufCGrpcClient *
 async_client_new(const Call *c, ProtobufCGrpcClientOptions *co)
@@ -1068,27 +1046,405 @@ async_client_new(const Call *c, ProtobufCGrpcClientOptions *co)
 	return protobuf_c_grpc_client_new(co);
 }
 
+/* ---- where the responses of a call go ---- */
+
+/* With calls at once, a call's responses are held, and written out whole when it is over, so
+ * that they do not mix; one at a time, they go to standard output as they arrive. */
+static pthread_mutex_t out_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 static void
-call_async(Call *c)
+call_hold_output(Call *c)
 {
-	const Opts *o = c->o;
-	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	Async a;
-	ProtobufCAsyncSvc *svc;
+	c->out = open_memstream(&c->out_buf, &c->out_len);
+	if (c->out == NULL)
+		die(1, "out of memory");
+}
+
+static void
+deliver(Call *c, const ProtobufCMessage *m)
+{
+	tl_out = c->out;
+	c->on_response(m, c->on_response_data);
+	tl_out = NULL;
+}
+
+/* The call is over (its outcome is set): its held responses, then its report. */
+static void
+call_over(Call *c)
+{
+	pthread_mutex_lock(&out_mutex);
+	if (c->out != NULL) {
+		fclose(c->out);
+		c->out = NULL;
+		fwrite(c->out_buf, 1, c->out_len, stdout);
+		fflush(stdout);
+		free(c->out_buf);
+		c->out_buf = NULL;
+	}
+	if (c->on_done != NULL)
+		c->on_done(c);
+	pthread_mutex_unlock(&out_mutex);
+}
+
+/* ---- requests as they arrive on standard input ---- */
+
+/* A thread reads standard input, and parses the JSON values it finds as they come; the call
+ * sends them when it can. For a stream of requests, so that a call can be driven by
+ * what is typed or piped, and a bidirectional one can answer as it goes. */
+typedef struct Feed {
+	const Opts *o;
+	const ProtobufCMessageDescriptor *d;
+	pthread_mutex_t mu;		/* recursive: a notified stream may call back */
+	ProtobufCMessage **q;
+	size_t nq, cap, taken;
+	bool eof, failed, closed;
+	char error[240];
+	/* asynchronous: where to post, and the stream to push to */
+	ProtobufCGrpcIoSystem *io;
+	ProtobufCPushStream *push;
+	bool posted;
+	/* synchronous: the stream that the library reads, and whether it waits */
+	ProtobufCPullStream *pull;
+	bool blocked;
+	bool stdin_wanted;		/* the thread is to read standard input */
+} Feed;
+
+static Feed *
+feed_new(const Opts *o, const ProtobufCMessageDescriptor *d)
+{
+	Feed *f = calloc(1, sizeof *f);
+	pthread_mutexattr_t attr;
+
+	f->o = o;
+	f->d = d;
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&f->mu, &attr);
+	pthread_mutexattr_destroy(&attr);
+	return f;
+}
+
+static void
+feed_add(Feed *f, ProtobufCMessage *m)	/* before the thread runs: no lock needed */
+{
+	if (f->nq == f->cap) {
+		f->cap = f->cap ? f->cap * 2 : 8;
+		f->q = realloc(f->q, f->cap * sizeof *f->q);
+	}
+	f->q[f->nq++] = m;
+}
+
+static void feed_drain(void *arg);
+
+/* something happened: tell whoever is waiting; the lock is held */
+static void
+feed_notify(Feed *f)
+{
+	if (f->closed)
+		return;
+	if (f->io != NULL && !f->posted) {
+		f->posted = true;
+		f->io->post(f->io, feed_drain, f);
+	}
+	if (f->pull != NULL && f->blocked) {
+		f->blocked = false;
+		protobuf_c_pull_stream_ready(f->pull);
+	}
+}
+
+static protobuf_c_boolean
+feed_on_message(const ProtobufCMessage *m, void *data)
+{
+	Feed *f = data;
+	ProtobufCMessage *copy = message_dup(m);
+
+	pthread_mutex_lock(&f->mu);
+	if (f->closed || copy == NULL) {
+		pthread_mutex_unlock(&f->mu);
+		free(copy);
+		return 0;
+	}
+	feed_add(f, copy);
+	feed_notify(f);
+	pthread_mutex_unlock(&f->mu);
+	return 1;
+}
+
+static void *
+feed_thread(void *arg)
+{
+	Feed *f = arg;
+	ProtobufCJsonParserOptions po = PROTOBUF_C_JSON_PARSER_OPTIONS_INIT;
+	ProtobufCJsonParser *p;
+	char buf[4096];
+	bool ok = true;
+
+	po.descriptor = f->d;
+	po.on_message = feed_on_message;
+	po.user_data = f;
+	po.resolve = any_resolve;
+	po.flags = f->o->allow_unknown ? PROTOBUF_C_JSON_PARSER_IGNORE_UNKNOWN_FIELDS : 0;
+	p = protobuf_c_json_parser_new(&po);
+	for (; p != NULL && ok;) {
+		ssize_t n = read(0, buf, sizeof buf);	/* what there is: not a full buffer */
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		ok = protobuf_c_json_parser_feed(p, (size_t) n, buf);
+	}
+	if (p != NULL && ok)
+		ok = protobuf_c_json_parser_finish(p);
+	pthread_mutex_lock(&f->mu);
+	if (!ok && !f->closed)
+		snprintf(f->error, sizeof f->error, "bad request data: %s", protobuf_c_json_parser_error(p)->message);
+	if (p == NULL)
+		snprintf(f->error, sizeof f->error, "out of memory");
+	f->failed = !ok || p == NULL;
+	f->eof = true;
+	feed_notify(f);
+	pthread_mutex_unlock(&f->mu);
+	if (p != NULL)
+		protobuf_c_json_parser_free(p);
+	return NULL;
+}
+
+static void
+feed_start(Feed *f)
+{
+	pthread_t t;
+
+	if (!f->stdin_wanted) {
+		pthread_mutex_lock(&f->mu);
+		f->eof = true;
+		feed_notify(f);
+		pthread_mutex_unlock(&f->mu);
+		return;
+	}
+	if (pthread_create(&t, NULL, feed_thread, f) != 0)
+		die(1, "cannot start a thread to read standard input");
+	pthread_detach(t);		/* it may be waiting for input when the program ends */
+}
+
+/* asynchronous: on the loop, give the stream what has arrived */
+static void
+feed_drain(void *arg)
+{
+	Feed *f = arg;
+
+	pthread_mutex_lock(&f->mu);
+	f->posted = false;
+	while (!f->closed && f->push != NULL && f->taken < f->nq) {
+		ProtobufCMessage *m = f->q[f->taken++];
+
+		(void) protobuf_c_push_stream_message(f->push, m);	/* valid only during the call */
+		protobuf_c_message_free_unpacked(m, NULL);
+	}
+	if (!f->closed && f->push != NULL && f->eof) {
+		ProtobufCPushStream *s = f->push;
+
+		f->push = NULL;
+		if (f->failed) {
+			ProtobufCError e = PROTOBUF_C_ERROR_MAKE(PROTOBUF_C_ERROR_INVALID_ARGUMENT, f->error);
+
+			protobuf_c_push_stream_error(s, &e);
+		} else {
+			protobuf_c_push_stream_end(s);
+		}
+	}
+	pthread_mutex_unlock(&f->mu);
+}
+
+/* the call is over, or it is over for the stream: no more is wanted */
+static void
+feed_push_destroy(ProtobufCPushStream *s)
+{
+	Feed *f = s->producer_data;
+
+	pthread_mutex_lock(&f->mu);
+	f->push = NULL;
+	f->closed = true;
+	pthread_mutex_unlock(&f->mu);
+}
+
+/* synchronous: the library reads the requests with these */
+static ProtobufCPullResult
+feed_get(ProtobufCPullStream *s, ProtobufCMessage **out, ProtobufCError *error)
+{
+	Feed *f = s->producer_data;
+	ProtobufCPullResult r;
+
+	pthread_mutex_lock(&f->mu);
+	if (f->taken < f->nq) {
+		*out = f->q[f->taken++];
+		r = PROTOBUF_C_PULL_MESSAGE;
+	} else if (f->failed) {
+		*out = NULL;
+		protobuf_c_error_init(error);
+		error->code = PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+		error->message = f->error;
+		r = PROTOBUF_C_PULL_ERROR;
+	} else if (f->eof) {
+		*out = NULL;
+		r = PROTOBUF_C_PULL_END;
+	} else {
+		*out = NULL;
+		f->blocked = true;
+		r = PROTOBUF_C_PULL_BLOCKED;
+	}
+	pthread_mutex_unlock(&f->mu);
+	return r;
+}
+
+static void
+feed_free_message(ProtobufCPullStream *s, ProtobufCMessage *m)
+{
+	(void) s;
+	protobuf_c_message_free_unpacked(m, NULL);
+}
+
+static void
+feed_pull_destroy(ProtobufCPullStream *s)
+{
+	Feed *f = s->producer_data;
+
+	pthread_mutex_lock(&f->mu);
+	f->pull = NULL;
+	f->closed = true;
+	pthread_mutex_unlock(&f->mu);
+}
+
+/* ---- running calls ---- */
+
+typedef struct Session Session;
+
+typedef struct {
+	Session *s;
+	Call *call;
+	bool finished;
+} Running;
+
+typedef struct {
+	const ProtobufCSvcDescriptor *d;
 	ProtobufCGrpcClientCaller caller;
-	ProtobufCAsyncInvokeData d;
-	ProtobufCPushStream *requests = NULL;
+} AsyncSvc;
+
+struct Session {
+	const Opts *o;
+	ProtobufCGrpcIoSystem *io;
+	ProtobufCGrpcClient *client;
+	Call **calls;
+	Running *runs;
+	size_t n, next, running;
+	unsigned parallel;
+	bool client_freed;
 	ProtobufCGrpcRetryPolicy *policy;
-	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
+	AsyncSvc svcs[32];
+	size_t n_svcs;
+};
+
+static void session_advance(void *arg);
+
+static void
+running_finish(Running *r, ProtobufCErrorCode code, const char *message)
+{
+	Session *s = r->s;
+
+	if (r->finished)
+		return;
+	r->finished = true;
+	set_outcome(r->call, code, message);
+	call_over(r->call);
+	s->running--;
+	s->io->post(s->io, session_advance, s);	/* start the next, or end */
+}
+
+static void
+async_unary(const ProtobufCMessage *response, const ProtobufCError *error, void *data)
+{
+	Running *r = data;
+
+	if (response != NULL)
+		deliver(r->call, response);
+	keep_status(r->call, error);
+	running_finish(r, error != NULL ? error->code : PROTOBUF_C_ERROR_OK,
+		       error != NULL ? error->message : NULL);
+}
+
+static void
+async_message(ProtobufCPushStream *st, const ProtobufCMessage *m)
+{
+	Running *r = st->consumer_data;
+
+	deliver(r->call, m);
+}
+
+static void
+async_end(ProtobufCPushStream *st)
+{
+	running_finish(st->consumer_data, PROTOBUF_C_ERROR_OK, NULL);
+}
+
+static void
+async_error(ProtobufCPushStream *st, const ProtobufCError *error)
+{
+	Running *r = st->consumer_data;
+
+	keep_status(r->call, error);
+	running_finish(r, error->code, error->message);
+}
+
+/* the caller of a service of the session: made once, with what the flags and the service config say */
+static ProtobufCGrpcClientCaller *
+session_caller(Session *s, const Call *c)
+{
+	const Opts *o = s->o;
+	ProtobufCAsyncSvc *svc;
+	AsyncSvc *a;
 	size_t i;
 
-	memset(&a, 0, sizeof a);
-	a.call = c;
-	a.io = protobuf_c_grpc_io_system_new_poll(NULL);
-	a.io->ref(&*a.io);			/* ours, to post with */
+	for (i = 0; i < s->n_svcs; i++)
+		if (s->svcs[i].d == c->service)
+			return &s->svcs[i].caller;
+	if (s->n_svcs == sizeof s->svcs / sizeof s->svcs[0])
+		die(1, "too many services in one run");
+	a = &s->svcs[s->n_svcs++];
+	a->d = c->service;
+#ifdef HAVE_SERVICE_CONFIG
+	if (!c->plain && service_config != NULL) {
+		ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+		ProtobufCGrpcRetryPolicy **policies;
+		uint64_t *timeouts;
+
+		config_service_options(c->service, &so, &policies, &timeouts);
+		svc = protobuf_c_grpc_client_add_service(s->client, c->service, &so);
+		free(policies);
+		free(timeouts);
+	} else
+#endif
+	svc = protobuf_c_grpc_client_add_service(s->client, c->service, NULL);
+	if (o->max_time > 0)
+		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
+	/* the headers go with the call (as grpcurl does, in the clear too) */
+	if (protobuf_c_grpc_client_caller_init(&a->caller, svc) != 0)
+		die(1, "cannot make a caller");
+	a->caller.request_headers = (const ProtobufCGrpcHeader *) c->headers;
+	a->caller.n_request_headers = c->n_headers;
+	if (o->verbose)
+		a->caller.headers = show_headers;
+	a->caller.retry = s->policy;
+	return &a->caller;
+}
+
+static ProtobufCGrpcClient *
+session_client_new(const Opts *o, const Call *c, ProtobufCGrpcIoSystem *io)
+{
+	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
+
 	co.host = c->host;
 	co.port = c->port;
-	co.io = a.io;
+	co.io = io;
 	co.server_name = o->servername;
 	co.authority = o->authority;
 	co.user_agent = o->user_agent;
@@ -1111,39 +1467,37 @@ call_async(Call *c)
 			co.n_observers = 1;
 		}
 	}
-	a.client = async_client_new(c, &co);
-#ifdef HAVE_SERVICE_CONFIG
-	if (!c->plain && service_config != NULL) {
-		ProtobufCGrpcClientAddServiceOptions so = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
-		ProtobufCGrpcRetryPolicy **policies;
-		uint64_t *timeouts;
+	return async_client_new(c, &co);
+}
 
-		config_service_options(c->service, &so, &policies, &timeouts);
-		svc = protobuf_c_grpc_client_add_service(a.client, c->service, &so);
-		free(policies);
-		free(timeouts);
-	} else
-#endif
-	svc = protobuf_c_grpc_client_add_service(a.client, c->service, NULL);
-	if (o->max_time > 0)
-		protobuf_c_grpc_client_service_set_timeout_ms(svc, ms(o->max_time));
-	/* the headers go with the call (as grpcurl does, in the clear too) */
-	if (protobuf_c_grpc_client_caller_init(&caller, svc) != 0)
-		die(1, "cannot make a caller");
-	caller.request_headers = (const ProtobufCGrpcHeader *) c->headers;
-	caller.n_request_headers = c->n_headers;
-	if (o->verbose)
-		caller.headers = show_headers;
-	policy = c->plain ? NULL : make_retry_policy(o);
-	caller.retry = policy;
-	svc = &caller.service;
+/* start the next call */
+static void
+session_start(Session *s)
+{
+	size_t index = s->next++;
+	Call *c = s->calls[index];
+	Running *r = &s->runs[index];
+	ProtobufCGrpcClientCaller *caller = session_caller(s, c);
+	ProtobufCAsyncSvc *svc = &caller->service;
+	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
+	ProtobufCAsyncInvokeData d;
+	ProtobufCPushStream *requests = NULL;
+	size_t i;
 
+	r->s = s;
+	r->call = c;
 	memset(&d, 0, sizeof d);
 	d.struct_size = sizeof d;
 	d.method_index = c->method_index;
 	if (input_streams(c)) {
 		requests = protobuf_c_push_stream_alloc(m->input, NULL);
 		d.requests = requests;
+		if (c->feed != NULL) {		/* what arrives on standard input, as it does */
+			c->feed->io = s->io;
+			c->feed->push = requests;
+			requests->producer_data = c->feed;
+			requests->producer_destroy = feed_push_destroy;
+		}
 	} else {
 		d.input = c->requests[0];
 	}
@@ -1153,26 +1507,62 @@ call_async(Call *c)
 		responses->message = async_message;
 		responses->end = async_end;
 		responses->error = async_error;
-		responses->consumer_data = &a;
+		responses->consumer_data = r;
 		d.responses = responses;
 	} else {
 		d.closure = async_unary;
-		d.closure_data = &a;
+		d.closure_data = r;
 	}
+	s->running++;
 	svc->invoke(svc, &d);
-	if (requests != NULL) {		/* the requests, and the end of them */
+	if (requests != NULL && c->feed != NULL) {
+		feed_drain(c->feed);		/* what was there at the start */
+		feed_start(c->feed);
+	} else if (requests != NULL) {		/* the requests, and the end of them */
 		for (i = 0; i < c->n_requests; i++)
 			protobuf_c_push_stream_message(requests, c->requests[i]);
 		protobuf_c_push_stream_end(requests);
 	}
-	protobuf_c_grpc_poll_run(a.io);
-	protobuf_c_grpc_retry_policy_unref(policy);
-	a.io->destroy(a.io);
-	protobuf_c_grpc_poll_run_once(a.io, 0);
-	protobuf_c_grpc_poll_close(a.io);
 }
 
-/* ---- sync: ProtobufCGrpcSyncClient ---- */
+static void
+session_advance(void *arg)
+{
+	Session *s = arg;
+
+	while (s->running < s->parallel && s->next < s->n)
+		session_start(s);
+	if (s->running == 0 && s->next == s->n && !s->client_freed) {
+		s->client_freed = true;
+		protobuf_c_grpc_client_free(s->client);	/* then the loop runs out */
+	}
+}
+
+static void
+run_async(const Opts *o, Call **calls, size_t n, unsigned parallel)
+{
+	Session s;
+
+	memset(&s, 0, sizeof s);
+	s.o = o;
+	s.calls = calls;
+	s.n = n;
+	s.parallel = parallel > 0 ? parallel : 1;
+	s.runs = calloc(n ? n : 1, sizeof *s.runs);
+	s.io = protobuf_c_grpc_io_system_new_poll(NULL);
+	s.io->ref(s.io);			/* ours, to post with */
+	s.client = session_client_new(o, calls[0], s.io);
+	s.policy = calls[0]->plain ? NULL : make_retry_policy(o);
+	session_advance(&s);
+	protobuf_c_grpc_poll_run(s.io);
+	protobuf_c_grpc_retry_policy_unref(s.policy);
+	s.io->destroy(s.io);
+	protobuf_c_grpc_poll_run_once(s.io, 0);
+	protobuf_c_grpc_poll_close(s.io);
+	free(s.runs);
+}
+
+/* ---- sync: ProtobufCGrpcSyncClient, with a thread for each call at once ---- */
 
 typedef struct {
 	ProtobufCMessage **m;
@@ -1220,68 +1610,95 @@ vec_stream(const ProtobufCMessageDescriptor *d, size_t n, ProtobufCMessage **m)
 	return s;
 }
 
-static void
-call_sync(Call *c)
-{
-	const Opts *o = c->o;
-	ProtobufCGrpcSyncClientOptions so = PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT;
+typedef struct {
+	const Opts *o;
 	ProtobufCGrpcSyncClient *client;
-	ProtobufCSyncSvc *svc;
+	ProtobufCGrpcRetryPolicy *policy;
+	pthread_mutex_t mu;		/* the next call, and the services */
+	Call **calls;
+	size_t n, next;
+	struct {
+		const ProtobufCSvcDescriptor *d;
+		ProtobufCSyncSvc *svc;
+	} svcs[32];
+	size_t n_svcs;
+} SyncSession;
+
+static ProtobufCSyncSvc *
+sync_service(SyncSession *s, const Call *c)
+{
+	ProtobufCSyncSvc *svc = NULL;
+	size_t i;
+
+	pthread_mutex_lock(&s->mu);
+	for (i = 0; i < s->n_svcs && svc == NULL; i++)
+		if (s->svcs[i].d == c->service)
+			svc = s->svcs[i].svc;
+	if (svc == NULL) {
+		if (s->n_svcs == sizeof s->svcs / sizeof s->svcs[0])
+			die(1, "too many services in one run");
+#ifdef HAVE_SERVICE_CONFIG
+		if (!c->plain && service_config != NULL) {
+			ProtobufCGrpcClientAddServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
+			ProtobufCGrpcRetryPolicy **policies;
+			uint64_t *timeouts;
+
+			config_service_options(c->service, &cso, &policies, &timeouts);
+			svc = protobuf_c_grpc_sync_client_add_service(s->client, c->service, &cso);
+			free(policies);
+			free(timeouts);
+		} else
+#endif
+		svc = protobuf_c_grpc_sync_client_add_service(s->client, c->service, NULL);
+		s->svcs[s->n_svcs].d = c->service;
+		s->svcs[s->n_svcs++].svc = svc;
+	}
+	pthread_mutex_unlock(&s->mu);
+	return svc;
+}
+
+static void
+sync_one(SyncSession *s, Call *c)
+{
+	const Opts *o = s->o;
+	ProtobufCSyncSvc *svc = sync_service(s, c);
 	ProtobufCGrpcSyncCaller caller;
 	ProtobufCSyncInvokeData d;
 	ProtobufCSyncCallResult result;
 	ProtobufCPullStream *responses = NULL;
-	ProtobufCGrpcRetryPolicy *policy;
 	const ProtobufCSvcMethodDescriptor *m = &c->service->methods[c->method_index];
 
-	so.host = c->host;
-	so.port = c->port;
-	so.server_name = o->servername;
-	so.authority = o->authority;
-	so.user_agent = o->user_agent;
-	SET_COMPRESSION(so, o);
-	so.default_timeout_ms = ms(o->max_time);
-	so.connect_timeout_ms = ms(o->connect_timeout);
-	so.keepalive_time_ms = ms(o->keepalive_time);
-	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
-	so.status_registry = c->status_registry;
-	if (!c->plain && o->verbose && (policy_wanted(o) || o->service_config != NULL)) {
-		so.observers = attempt_observers;
-		so.n_observers = 1;
-	}
-	if (!o->plaintext)
-		so.secure_transport = make_tls(o);
-	client = protobuf_c_grpc_sync_client_new(&so);
-#ifdef HAVE_SERVICE_CONFIG
-	if (!c->plain && service_config != NULL) {
-		ProtobufCGrpcClientAddServiceOptions cso = PROTOBUF_C_GRPC_CLIENT_ADD_SERVICE_OPTIONS_INIT;
-		ProtobufCGrpcRetryPolicy **policies;
-		uint64_t *timeouts;
-
-		config_service_options(c->service, &cso, &policies, &timeouts);
-		svc = protobuf_c_grpc_sync_client_add_service(client, c->service, &cso);
-		free(policies);
-		free(timeouts);
-	} else
-#endif
-	svc = protobuf_c_grpc_sync_client_add_service(client, c->service, NULL);
 	if (protobuf_c_grpc_sync_caller_init(&caller, svc) != 0)
 		die(1, "cannot make a caller");
 	caller.request_headers = (const ProtobufCGrpcHeader *) c->headers;
 	caller.n_request_headers = c->n_headers;
 	if (o->verbose)
 		caller.headers = show_headers;
-	policy = c->plain ? NULL : make_retry_policy(o);
-	caller.retry = policy;
+	caller.retry = s->policy;
+	if (o->max_time > 0)
+		caller.timeout_ms = ms(o->max_time);
 
 	memset(&d, 0, sizeof d);
 	memset(&result, 0, sizeof result);
 	d.struct_size = sizeof d;
 	d.method_index = c->method_index;
-	if (input_streams(c))
-		d.requests = vec_stream(m->input, c->n_requests, c->requests);
-	else
+	if (input_streams(c)) {
+		if (c->feed != NULL) {
+			ProtobufCPullStream *ps = protobuf_c_pull_stream_alloc(m->input, NULL);
+
+			ps->get_message = feed_get;
+			ps->free_message = feed_free_message;
+			ps->producer_data = c->feed;
+			ps->producer_destroy = feed_pull_destroy;
+			c->feed->pull = ps;
+			feed_start(c->feed);	/* it tells the stream when it has something, once it waits */
+			d.requests = ps;
+		} else {
+			d.requests = vec_stream(m->input, c->n_requests, c->requests);
+		}
+	} else {
 		d.input = c->requests[0];
+	}
 	if (output_streams(c))
 		d.responses = &responses;
 	else
@@ -1293,7 +1710,7 @@ call_sync(Call *c)
 		ProtobufCMessage *response = protobuf_c_sync_call_result_take(&result, &error);
 
 		if (response != NULL) {
-			c->on_response(response, c->on_response_data);
+			deliver(c, response);
 			protobuf_c_sync_svc_free_message(svc, response);
 		}
 		set_outcome(c, error.code, error.message);
@@ -1308,7 +1725,7 @@ call_sync(Call *c)
 			ProtobufCPullResult r = protobuf_c_pull_stream_get_message(responses, &response, &error);
 
 			if (r == PROTOBUF_C_PULL_MESSAGE) {
-				c->on_response(response, c->on_response_data);
+				deliver(c, response);
 				protobuf_c_pull_stream_free_message(responses, response);
 				continue;
 			}
@@ -1325,18 +1742,95 @@ call_sync(Call *c)
 		}
 		protobuf_c_pull_stream_close(responses);
 	}
-	protobuf_c_grpc_sync_client_free(client);
-	protobuf_c_grpc_retry_policy_unref(policy);
+	call_over(c);
+}
+
+static void *
+sync_worker(void *arg)
+{
+	SyncSession *s = arg;
+
+	for (;;) {
+		Call *c;
+
+		pthread_mutex_lock(&s->mu);
+		c = s->next < s->n ? s->calls[s->next++] : NULL;
+		pthread_mutex_unlock(&s->mu);
+		if (c == NULL)
+			return NULL;
+		sync_one(s, c);
+	}
+}
+
+static void
+run_sync(const Opts *o, Call **calls, size_t n, unsigned parallel)
+{
+	const Call *c0 = calls[0];
+	ProtobufCGrpcSyncClientOptions so = PROTOBUF_C_GRPC_SYNC_CLIENT_OPTIONS_INIT;
+	SyncSession s;
+	pthread_t threads[256];
+	unsigned i, n_threads = parallel > n ? (unsigned) n : parallel;
+
+	memset(&s, 0, sizeof s);
+	s.o = o;
+	s.calls = calls;
+	s.n = n;
+	pthread_mutex_init(&s.mu, NULL);
+	so.host = c0->host;
+	so.port = c0->port;
+	so.server_name = o->servername;
+	so.authority = o->authority;
+	so.user_agent = o->user_agent;
+	SET_COMPRESSION(so, o);
+	so.default_timeout_ms = ms(o->max_time);
+	so.connect_timeout_ms = ms(o->connect_timeout);
+	so.keepalive_time_ms = ms(o->keepalive_time);
+	so.max_message_size = o->max_msg_sz > 0 ? (size_t) o->max_msg_sz : 0;
+	so.status_registry = c0->status_registry;
+	if (!c0->plain && o->verbose && (policy_wanted(o) || o->service_config != NULL)) {
+		so.observers = attempt_observers;
+		so.n_observers = 1;
+	}
+	if (!o->plaintext)
+		so.secure_transport = make_tls(o);
+	s.client = protobuf_c_grpc_sync_client_new(&so);
+	s.policy = c0->plain ? NULL : make_retry_policy(o);
+	if (n_threads <= 1) {
+		sync_worker(&s);
+	} else {
+		if (n_threads > 256)
+			n_threads = 256;
+		for (i = 0; i < n_threads; i++)
+			if (pthread_create(&threads[i], NULL, sync_worker, &s) != 0)
+				die(1, "cannot start a thread");
+		for (i = 0; i < n_threads; i++)
+			pthread_join(threads[i], NULL);
+	}
+	protobuf_c_grpc_sync_client_free(s.client);
+	protobuf_c_grpc_retry_policy_unref(s.policy);
+}
+
+/* Run the calls, up to `parallel` at once; each has its outcome set when this returns. */
+static void
+run_calls(const Opts *o, Call **calls, size_t n, unsigned parallel)
+{
+	if (n == 0)
+		return;
+	collect_known();		/* once, before there are threads that print or parse an Any */
+	if (o->use_sync)
+		run_sync(o, calls, n, parallel);
+	else
+		run_async(o, calls, n, parallel);
 }
 
 static void
 run_call(Call *c)
 {
-	if (c->o->use_sync)
-		call_sync(c);
-	else
-		call_async(c);
+	Call *one[1] = { c };
+
+	run_calls(c->o, one, 1, 1);
 }
+
 
 /* ================================================================== */
 /* reflection */
@@ -2034,8 +2528,13 @@ static ProtobufCRegistry *
 fetch_registry(const Opts *o, const char *host, unsigned port)
 {
 	ProtobufCGrpcClientOptions co = PROTOBUF_C_GRPC_CLIENT_OPTIONS_INIT;
-	ProtobufCRegistry *registry = protobuf_c_registry_new(NULL);
+	static ProtobufCRegistry *cached;	/* once, for any number of methods */
+	ProtobufCRegistry *registry;
 	Fetched f;
+
+	if (cached != NULL)
+		return cached;
+	registry = protobuf_c_registry_new(NULL);
 
 	memset(&f, 0, sizeof f);
 	f.io = protobuf_c_grpc_io_system_new_poll(NULL);
@@ -2064,6 +2563,7 @@ fetch_registry(const Opts *o, const char *host, unsigned port)
 	if (!f.ok)
 		die(1, "cannot get the server's services by reflection: %s",
 		    f.message[0] ? f.message : "it failed");
+	cached = registry;
 	return registry;
 }
 
@@ -2208,33 +2708,156 @@ print_details(const ProtobufCGrpcStatus *st)
 			st->n_details + i + 1, st->left_out[i]);
 }
 
-static int
-cmd_invoke(const Opts *o, const char *host, unsigned port, const char *method_name)
-{
-	const ProtobufCSvcDescriptor *svc;
-	unsigned index;
-	Requests reqs;
-	Call c;
-	char *text;
-	const ProtobufCSvcMethodDescriptor *m;
+/* a method to call, and the -d that come after it on the command line */
+typedef struct {
+	const char *method;
+	size_t n_data;
+	const char *data[64];
+} Spec;
 
-	if (file_registry != NULL && find_dynamic_method(file_registry, method_name, &svc, &index)) {
-		/* the descriptors of the files */
-	} else if (o->use_reflection || !find_method(method_name, &svc, &index)) {
-		/* not compiled in (or not wanted): the server's own descriptors */
-		if (host == NULL)
-			die(1, "this program has no method %s compiled in (see `list`)", method_name);
-		if (!find_dynamic_method(fetch_registry(o, host, port), method_name, &svc, &index))
-			die(1, "the server has no method %s", method_name);
+static unsigned batch_size;	/* the calls of the run */
+
+/* a call is over: say how it failed */
+static void
+report_failure(Call *c)
+{
+	if (c->code == PROTOBUF_C_ERROR_OK)
+		return;
+	fputs("ERROR:\n", stderr);
+	if (batch_size > 1)
+		fprintf(stderr, "  Call: %u (%s/%s)\n", c->id, c->service->name, c->service->methods[c->method_index].name);
+	fprintf(stderr, "  Code: %s\n  Message: %s\n", protobuf_c_grpc_status_name(c->code), c->message);
+	print_details(c->status);
+}
+
+static void
+requests_append(Requests *to, Requests *from)
+{
+	size_t i;
+
+	for (i = 0; i < from->n; i++) {
+		if (to->n == to->cap) {
+			to->cap = to->cap ? to->cap * 2 : 4;
+			to->msgs = realloc(to->msgs, to->cap * sizeof *to->msgs);
+		}
+		to->msgs[to->n++] = from->msgs[i];
 	}
-	m = &svc->methods[index];
-	text = o->data == NULL ? strdup("") :
-	       strcmp(o->data, "@") == 0 ? read_all(stdin) : strdup(o->data);
-	parse_requests(o, m->input, text, &reqs);
-	if (!(m->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING)) {
-		if (reqs.n > 1)
-			die(2, "method %s takes one request, and there are %zu", method_name, reqs.n);
-		if (reqs.n == 0) {		/* as grpcurl: an empty request */
+	free(from->msgs);
+}
+
+static void
+add_call(Call ***calls, size_t *n, size_t *cap, Call *c)
+{
+	if (*n == *cap) {
+		*cap = *cap ? *cap * 2 : 16;
+		*calls = realloc(*calls, *cap * sizeof **calls);
+	}
+	c->id = (unsigned) (*n + 1);
+	(*calls)[(*n)++] = c;
+}
+
+static int
+cmd_invoke(const Opts *o, const char *host, unsigned port, int n_args, char **args)
+{
+	Spec *specs = calloc((size_t) n_args, sizeof *specs);
+	size_t n_specs = 0, si, i;
+	Call **calls = NULL;
+	size_t n_calls = 0, cap_calls = 0;
+	bool stdin_used = false;
+	const ProtobufCRegistry *types;
+	unsigned repeat = o->repeat > 0 ? o->repeat : 1, parallel = o->parallel > 0 ? o->parallel : 1;
+	int a;
+
+	/* the methods, each with the -d that follow it (flags go before the address) */
+	for (a = 0; a < n_args; a++) {
+		const char *arg = args[a];
+
+		if (strcmp(arg, "-d") == 0 || strcmp(arg, "--d") == 0 || strncmp(arg, "-d=", 3) == 0 ||
+		    strncmp(arg, "--d=", 4) == 0) {
+			const char *val;
+			Spec *sp;
+
+			if (n_specs == 0)
+				die(2, "%s comes after a method, or before the address", arg);
+			if (strchr(arg, '=') != NULL)
+				val = strchr(arg, '=') + 1;
+			else if (a + 1 < n_args)
+				val = args[++a];
+			else
+				die(2, "flag %s needs a value", arg);
+			sp = &specs[n_specs - 1];
+			if (sp->n_data == sizeof sp->data / sizeof sp->data[0])
+				die(2, "too many -d for %s", sp->method);
+			sp->data[sp->n_data++] = val;
+		} else if (arg[0] == '-' && arg[1] != '\0') {
+			die(2, "%s: flags go before the address (only -d may follow a method)", arg);
+		} else {
+			specs[n_specs++].method = arg;
+		}
+	}
+	if (n_specs == 0)
+		die(2, "what to call? service/method");
+
+	/* standard input is for one reader: say so before anything is read */
+	{
+		size_t uses = 0, k;
+
+		for (si = 0; si < n_specs; si++) {
+			const char *const *texts = specs[si].n_data > 0 ? specs[si].data : o->data;
+			size_t n_texts = specs[si].n_data > 0 ? specs[si].n_data : o->n_data;
+
+			for (k = 0; k < n_texts; k++)
+				uses += strcmp(texts[k], "@") == 0;
+		}
+		if (uses > 1)
+			die(2, "standard input (-d @) can be read once");
+	}
+
+	for (si = 0; si < n_specs; si++) {
+		const Spec *sp = &specs[si];
+		const ProtobufCSvcDescriptor *svc;
+		unsigned index;
+		const ProtobufCSvcMethodDescriptor *m;
+		const char *const *texts = sp->n_data > 0 ? sp->data : o->data;
+		size_t n_texts = sp->n_data > 0 ? sp->n_data : o->n_data;
+		bool streams_in, live = false;
+		Requests reqs;
+
+		if (file_registry != NULL && find_dynamic_method(file_registry, sp->method, &svc, &index)) {
+			/* the descriptors of the files */
+		} else if (o->use_reflection || !find_method(sp->method, &svc, &index)) {
+			/* not compiled in (or not wanted): the server's own descriptors */
+			if (host == NULL)
+				die(1, "this program has no method %s compiled in (see `list`)", sp->method);
+			if (!find_dynamic_method(fetch_registry(o, host, port), sp->method, &svc, &index))
+				die(1, "the server has no method %s", sp->method);
+		}
+		m = &svc->methods[index];
+		streams_in = m->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING;
+
+		/* the requests: the JSON values of every -d; standard input, as it arrives, for a stream */
+		memset(&reqs, 0, sizeof reqs);
+		for (i = 0; i < n_texts; i++) {
+			Requests part;
+			char *text;
+
+			if (strcmp(texts[i], "@") == 0) {
+				if (stdin_used)
+					die(2, "standard input (-d @) can be read once");
+				stdin_used = true;
+				if (streams_in && !o->text_format) {
+					live = true;
+					continue;
+				}
+				text = read_all(stdin);
+			} else {
+				text = strdup(texts[i]);
+			}
+			parse_requests(o, m->input, text, &part);
+			free(text);
+			requests_append(&reqs, &part);
+		}
+		if (!streams_in && reqs.n == 0) {	/* as grpcurl: an empty request */
 			ProtobufCMessage *empty = calloc(1, m->input->sizeof_message);
 
 			protobuf_c_registry_message_init(m->input, empty);
@@ -2243,33 +2866,63 @@ cmd_invoke(const Opts *o, const char *host, unsigned port, const char *method_na
 			reqs.n = 1;
 			free(empty);
 		}
+		if (o->verbose)
+			fprintf(stderr, "Resolved method descriptor: rpc %s ( %s%s ) returns ( %s%s );\n"
+					"Sending %s request message(s) with the %s API\n", m->name,
+				streams_in ? "stream " : "", m->input->name,
+				m->flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING ? "stream " : "", m->output->name,
+				live ? "the" : (reqs.n == 1 ? "1" : "the"), o->use_sync ? "sync" : "async");
+
+		/* a stream of requests is one call; any other request is a call of its own; each is made `repeat` times */
+		for (i = 0; i < (streams_in ? 1 : reqs.n); i++) {
+			unsigned r;
+
+			for (r = 0; r < repeat; r++) {
+				Call *c = calloc(1, sizeof *c);
+
+				c->o = o;
+				c->host = host;
+				c->port = port;
+				c->headers = o->rpc_headers;
+				c->n_headers = o->n_rpc_headers;
+				c->service = svc;
+				c->method_index = index;
+				c->on_response = print_response;
+				c->on_response_data = (void *) o;
+				c->on_done = report_failure;
+				if (live) {
+					size_t k;
+
+					if (repeat > 1)
+						die(2, "-repeat cannot make a call again that reads standard input (-d @)");
+					c->feed = feed_new(o, m->input);
+					c->feed->stdin_wanted = true;
+					for (k = 0; k < reqs.n; k++)
+						feed_add(c->feed, message_dup(reqs.msgs[k]));
+				} else if (streams_in) {
+					c->requests = reqs.msgs;
+					c->n_requests = reqs.n;
+				} else {
+					c->requests = &reqs.msgs[i];
+					c->n_requests = 1;
+				}
+				add_call(&calls, &n_calls, &cap_calls, c);
+			}
+		}
 	}
-	if (o->verbose)
-		fprintf(stderr, "Resolved method descriptor: rpc %s ( %s%s ) returns ( %s%s );\n"
-				"Sending %zu request message(s) with the %s API\n", m->name,
-			m->flags & PROTOBUF_C_METHOD_FLAG_INPUT_STREAMING ? "stream " : "", m->input->name,
-			m->flags & PROTOBUF_C_METHOD_FLAG_OUTPUT_STREAMING ? "stream " : "", m->output->name,
-			reqs.n, o->use_sync ? "sync" : "async");
-	memset(&c, 0, sizeof c);
-	c.o = o;
-	c.host = host;
-	c.port = port;
-	c.headers = o->rpc_headers;
-	c.n_headers = o->n_rpc_headers;
-	c.service = svc;
-	c.method_index = index;
-	c.requests = reqs.msgs;
-	c.n_requests = reqs.n;
-	c.on_response = print_response;
-	c.on_response_data = (void *) o;
-	c.status_registry = detail_types();	/* kept: the status's messages are of its types */
-	run_call(&c);
-	if (c.code != PROTOBUF_C_ERROR_OK) {
-		fprintf(stderr, "ERROR:\n  Code: %s\n  Message: %s\n", protobuf_c_grpc_status_name(c.code),
-			c.message);
-		print_details(c.status);
-		return EXIT_RPC_BASE + (int) c.code;
+
+	/* the types that a failed call's details are read as: after the methods, which may have fetched some */
+	types = detail_types();
+	batch_size = (unsigned) n_calls;
+	for (i = 0; i < n_calls; i++) {
+		calls[i]->status_registry = types;
+		if (parallel > 1 && n_calls > 1)
+			call_hold_output(calls[i]);
 	}
+	run_calls(o, calls, n_calls, parallel);
+	for (i = 0; i < n_calls; i++)
+		if (calls[i]->code != PROTOBUF_C_ERROR_OK)
+			return EXIT_RPC_BASE + (int) calls[i]->code;
 	return 0;
 }
 
@@ -2335,5 +2988,5 @@ main(int argc, char **argv)
 		cmd_describe(&o, host, port, n_args > 2 ? args[2] : NULL);
 		return 0;
 	}
-	return cmd_invoke(&o, host, port, args[1]);
+	return cmd_invoke(&o, host, port, n_args - 1, args + 1);
 }
