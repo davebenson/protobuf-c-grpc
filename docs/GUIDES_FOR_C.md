@@ -229,13 +229,17 @@ default level, have nothing to free and may be given to any number of servers an
 
 [Guide](https://grpc.io/docs/guides/custom-backend-metrics/)
 
-Not supported: this is the ORCA load reports that a load-balancing policy
-reads.
+Server side supported (needs protobuf-c 1.5.3), off unless the server's `orca` option is set:
+the report goes with the trailers of every call (`endpoint-load-metrics-bin`) and/or
+`OpenRcaService/StreamCoreMetrics` streams it at an interval that the server's minimum bounds.
+The program records what only it knows for the server and for a call
+(`protobuf_c_grpc_orca_set()`, `protobuf_c_grpc_invocation_orca_set()`); the library fills in
+requests and errors a second and how full the fullest connection is. See [ORCA.md](ORCA.md).
 
 **To improve**
 
-Needs trailing [metadata](#metadata) and
-[load balancing](#custom-load-balancing-policies) first. Low priority.
+* The client side: a call-finished notice with the trailers for policies, an OOB subscription,
+  and `weighted_round_robin`, which reads the reports ([ORCA.md](ORCA.md#the-client-weighted-round-robin)).
 
 ## Custom Load Balancing Policies
 
