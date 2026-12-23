@@ -259,6 +259,15 @@ ready. (gRPC's `round_robin`.)
 It balances *calls*, so a long-lived stream stays where it started. It does not know
 how loaded a server is.
 
+### `weighted_round_robin`
+
+`protobuf_c_grpc_lb_policy_weighted_round_robin_new(&options)`. Like `round_robin`, but each ready subchannel gets a share
+that follows the weight that its backend's [ORCA](ORCA.md) reports give it (the requests it serves a second over how loaded it
+is), so a busy backend gets less than an idle one and a failing one less than a working one. The reports come with the
+calls or, with `enable_oob_load_report`, from a stream that the client keeps to each backend, which also reaches those that get
+no calls. A backend that has not reported yet is given the average. The backends need the `orca` server option. (gRPC's
+`weighted_round_robin`, gRFC A58; the settings and the formula are in [ORCA.md](ORCA.md#the-client-weighted-round-robin).)
+
 ### Writing one
 
 The structure is that of `round_robin` (`lb/protobuf-c-grpc-lb.c`, about 60 lines):
@@ -345,7 +354,7 @@ The client options `thread_safe` is not tested with a balancing client.
 * **Health checking.** A subchannel that is connected is ready, whether or not the
   server is serving. There is no client-side health check (the health service is the
   program's to implement).
-* **Weights.** `weight` is stored and not used.
+* **Static weights.** `ProtobufCGrpcLbAddress::weight` is stored and not used (`weighted_round_robin` weighs by what the backends report).
 * **A Kubernetes resolver.** Write one (it is a watch, a list and a call of the watcher).
 * **Queueing before the first list.** A resolver that cannot give a list at `start()` and
   whose first answer is late leaves the first calls failing `UNAVAILABLE`; the DNS

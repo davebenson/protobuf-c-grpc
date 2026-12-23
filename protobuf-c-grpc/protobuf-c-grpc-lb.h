@@ -221,6 +221,45 @@ ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_new(void);
  *  with the reason in `error` (may be NULL). */
 ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_try_new(ProtobufCError *error);
 
+/** The settings of `weighted_round_robin` (gRFC A58); the INIT has the spec's defaults. */
+typedef struct ProtobufCGrpcLbWeightedRoundRobinOptions {
+	/** sizeof(ProtobufCGrpcLbWeightedRoundRobinOptions). */
+	size_t struct_size;
+	/** Learn the weights from the backends' out-of-band streams, which also reach those that get no calls
+	 *  (docs/ORCA.md); else from the reports that come with the calls. Off in INIT. */
+	bool enable_oob_load_report;
+	/** The interval asked for, with `enable_oob_load_report` (a server may keep to its own minimum). 10000 in INIT. */
+	uint64_t oob_reporting_period_ms;
+	/** A backend that is new, or whose weight went stale, counts for the average until it has reported this long. 10000 in INIT. */
+	uint64_t blackout_period_ms;
+	/** A weight that has not been renewed for this long is dropped. 180000 in INIT. */
+	uint64_t weight_expiration_period_ms;
+	/** How often the order of the picks is made again from the weights (not under 100). 1000 in INIT. */
+	uint64_t weight_update_period_ms;
+	/** What an error counts for: the utilization is raised by `eps / rps` times this. 1.0 in INIT; not negative. */
+	double error_utilization_penalty;
+} ProtobufCGrpcLbWeightedRoundRobinOptions;
+
+#define PROTOBUF_C_GRPC_LB_WEIGHTED_ROUND_ROBIN_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcLbWeightedRoundRobinOptions), false, 10000, 10000, 180000, 1000, 1.0 }
+
+/**
+ * gRPC's `weighted_round_robin` (gRFC A58): the calls go to the ready subchannels in turn, each getting a share that follows
+ * the weight that its backend's ORCA reports give it: the requests that it serves a second over how loaded it is (the
+ * `application_utilization`, else the `cpu_utilization`, raised by the share of the requests that fail). A backend that has not
+ * reported (or not for `blackout_period`), or has gone stale, is given the average weight; with fewer than two weights known the
+ * policy is `round_robin`. Needs backends with the `orca` server option (docs/ORCA.md), and protobuf-c 1.5.3: without,
+ * it is `round_robin`. `options` NULL: the defaults.
+ */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_weighted_round_robin_new(const ProtobufCGrpcLbWeightedRoundRobinOptions *options);
+/** The same, but a failure is returned: NULL, with the reason in `error` (may be NULL). */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_weighted_round_robin_try_new(
+	const ProtobufCGrpcLbWeightedRoundRobinOptions *options, ProtobufCError *error);
+/** The weight that a `weighted_round_robin` policy uses for a subchannel now: 0 while it has none (no report, still in
+ *  the blackout, or gone stale), when the average is used instead. For metrics and tests. */
+double protobuf_c_grpc_lb_policy_weighted_round_robin_weight(const ProtobufCGrpcLbPolicy *policy,
+							     const ProtobufCGrpcLbSubchannel *subchannel);
+
 /* ------------------------------------------------------------------ */
 /* The client */
 

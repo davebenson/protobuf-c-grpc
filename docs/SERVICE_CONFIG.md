@@ -121,7 +121,7 @@ The same name in two entries is an error.
 
 | Setting | Becomes | Needs |
 |---|---|---|
-| `loadBalancingConfig` | `pick_first` or `round_robin`; none that we have is an error | |
+| `loadBalancingConfig` | `pick_first`, `round_robin` or `weighted_round_robin` (with its settings: [ORCA.md](ORCA.md)); none that we have is an error | |
 | `loadBalancingPolicy` (old) | used if there is no list | |
 | `shuffleAddressList` | | `pick_first` to shuffle |
 | `timeout` | a timeout by method (done) | `method_timeouts_ms` in the options of `add_service()` |

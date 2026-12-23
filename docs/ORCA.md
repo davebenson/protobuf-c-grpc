@@ -2,7 +2,7 @@
 
 **Status:** the server side is implemented (`protobuf-c-grpc-orca.h`, `t/orca.c`; needs protobuf-c 1.5.3, as
 the registry does), and so is what a policy is given to use it: the call-finished notice, the call count and the
-out-of-band reports (`t/lb-orca.c`). `weighted_round_robin` itself is design, below. It is read from gRFC A51 (custom backend metrics) and A58
+out-of-band reports (`t/lb-orca.c`). `weighted_round_robin` (`t/wrr.c`) is built on it. It is read from gRFC A51 (custom backend metrics) and A58
 (weighted round robin), and from the protos
 `xds/data/orca/v3/orca_load_report.proto` and `xds/service/orca/v3/orca.proto`, which are in `orca/` (without
 their validation annotations, which do not change the wire format). See [TODO.md](TODO.md), and
@@ -118,8 +118,9 @@ call that does not use ORCA, and a server that is not given `orca` has none of i
 
 ## The client: weighted round robin
 
-A `weighted_round_robin` policy (gRFC A58), next to `pick_first` and `round_robin`
-in the [balancer](LOAD_BALANCING.md). The weight of each backend:
+**Implemented** (`protobuf_c_grpc_lb_policy_weighted_round_robin_new()`, `lb/protobuf-c-grpc-lb-wrr.c`, `t/wrr.c`):
+`weighted_round_robin` (gRFC A58), next to `pick_first` and `round_robin` in the [balancer](LOAD_BALANCING.md). The
+weight of each backend:
 
     utilization = application_utilization if set, else cpu_utilization
     if (utilization > 0 && rps > 0)
@@ -128,28 +129,32 @@ in the [balancer](LOAD_BALANCING.md). The weight of each backend:
 
 So a backend gets calls in proportion to the work it does per unit of load: one that
 is at 50% and serves 100 a second counts for twice one at 50% serving 50. Errors
-count as load, so a backend that fails fast is not rewarded for it. The spec's
-settings and defaults:
+count as load, so a backend that fails fast is not rewarded for it. A report that gives no weight (no requests,
+no load) leaves the weight as it was. The settings, in `ProtobufCGrpcLbWeightedRoundRobinOptions`
+(`PROTOBUF_C_GRPC_LB_WEIGHTED_ROUND_ROBIN_OPTIONS_INIT` has the defaults):
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `enable_oob_load_report` | off | use the OOB stream instead of the reports of calls |
-| `oob_reporting_period` | 10 s | the interval asked for (a server's floor may raise it) |
-| `blackout_period` | 10 s | a new backend, or one whose weight went stale, counts as weight 0 until it has reported for this long |
-| `weight_expiration_period` | 3 min | with no report for this long the weight is dropped |
-| `weight_update_period` | 1 s (not below 100 ms) | how often the picker is rebuilt |
+| `enable_oob_load_report` | off | use the OOB stream instead of the reports of calls (then those are not read) |
+| `oob_reporting_period_ms` | 10 s | the interval asked for (a server's floor may raise it) |
+| `blackout_period_ms` | 10 s | a new backend, or one whose weight went stale, counts as the average until it has reported for this long |
+| `weight_expiration_period_ms` | 3 min | with no report for this long the weight is dropped |
+| `weight_update_period_ms` | 1 s (not below 100 ms) | how often the order of the picks is made again from the weights |
 | `error_utilization_penalty` | 1.0 (not negative) | the factor on `eps / rps` |
 
-A backend with no weight yet is still used, with the average weight, so a new
-backend gets traffic; if fewer than two have weights, all are equal and it is
-`round_robin`. The picker is "earliest deadline first": each backend has a
-deadline that moves on by a period inversely proportional to its weight, and the
-earliest is picked. It is rebuilt every `weight_update_period` from `READY`
-subchannels.
+A backend with no weight yet (not heard from, in its blackout, or stale) is still used, with the average
+weight of those that have one, so a new backend gets traffic; with fewer than two weights, all are equal and
+it is `round_robin`. A subchannel that becomes ready again starts its blackout again. The order of the picks is "earliest deadline
+first": each ready backend has a deadline that moves on by the inverse of its weight each time it is picked, and the
+earliest is picked. It is made again every `weight_update_period`; a backend whose weight has not changed keeps its
+deadline (starting again at random each time would make the shares wander by a pick or two at every rebuild), and one whose weight
+changed starts again near the others'. Without protobuf-c 1.5.3 there are no reports, and it is `round_robin`.
 
-The service config selects it, as for the other policies
-([SERVICE_CONFIG.md](SERVICE_CONFIG.md)): `loadBalancingConfig:
-[{"weighted_round_robin": {"blackoutPeriod": "10s", ...}}]`.
+The service config selects it, as for the other policies ([SERVICE_CONFIG.md](SERVICE_CONFIG.md)):
+`"loadBalancingConfig": [{"weighted_round_robin": {"enableOobLoadReport": true, "blackoutPeriod": "10s", ...}}]`
+with `enableOobLoadReport`, `oobReportingPeriod`, `blackoutPeriod`, `weightExpirationPeriod`, `weightUpdatePeriod`
+(durations as strings: `"0.5s"`) and `errorUtilizationPenalty`. `protobuf_c_grpc_lb_policy_weighted_round_robin_weight()` says
+what weight a subchannel is being given, for metrics and tests.
 
 ### What the policy interface needs
 

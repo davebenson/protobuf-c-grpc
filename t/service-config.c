@@ -101,6 +101,25 @@ test_lb(void)
 	lb->destroy(lb);
 	protobuf_c_grpc_service_config_free(c);
 
+	/* weighted_round_robin, with its defaults, and with its settings (one stream, asked for every 5 s) */
+	c = parse("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {}}]}");
+	lb = protobuf_c_grpc_service_config_new_lb_policy(c);
+	test_assert(lb != NULL && strcmp(lb->name, "weighted_round_robin") == 0 && lb->oob_interval_ms == 0);
+	lb->destroy(lb);
+	protobuf_c_grpc_service_config_free(c);
+	c = parse("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"enableOobLoadReport\": true, "
+		  "\"oobReportingPeriod\": \"5s\", \"blackoutPeriod\": \"0.5s\", \"weightExpirationPeriod\": \"60s\", "
+		  "\"weightUpdatePeriod\": \"0.2s\", \"errorUtilizationPenalty\": 2.5}}]}");
+	lb = protobuf_c_grpc_service_config_new_lb_policy(c);
+	test_assert(lb != NULL && strcmp(lb->name, "weighted_round_robin") == 0 && lb->oob_interval_ms == 5000);
+	lb->destroy(lb);
+	protobuf_c_grpc_service_config_free(c);
+	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"blackoutPeriod\": 10}}]}", "blackoutPeriod", NULL);
+	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"blackoutPeriod\": \"ten seconds\"}}]}", "blackoutPeriod", NULL);
+	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"enableOobLoadReport\": \"yes\"}}]}", "enableOobLoadReport", NULL);
+	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"errorUtilizationPenalty\": -1}}]}", "errorUtilizationPenalty", NULL);
+	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"blackout\": \"1s\"}}]}", "no setting", NULL);
+
 	refused("{\"loadBalancingConfig\": [{\"xds\": {}}]}", "no policy that we have", NULL);
 	refused("{\"loadBalancingConfig\": [{}]}", "names no policy", NULL);
 	refused("{\"loadBalancingConfig\": [{\"roundrobin\": {}}]}", "roundrobin", NULL);

@@ -354,7 +354,7 @@ pkgconfig_DATA += libprotobuf-c-grpc-protovalidate.pc
 endif
 # the client-side load balancer (no dependencies of its own)
 lib_LTLIBRARIES += libprotobuf-c-grpc-lb.la
-libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c
+libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c
 libprotobuf_c_grpc_lb_la_CPPFLAGS = $(AM_CPPFLAGS)
 libprotobuf_c_grpc_lb_la_LIBADD = libprotobuf-c-grpc.la
 libprotobuf_c_grpc_lb_la_LDFLAGS = -version-info 0:0:0 -no-undefined
@@ -918,8 +918,14 @@ t_test_load_SOURCES = t/load.c t/loop-backend-poll.c
 nodist_t_test_load_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_load_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_load_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
-EXTRA_DIST += t/load.c t/orca.c t/lb-orca.c
+EXTRA_DIST += t/load.c t/orca.c t/lb-orca.c t/wrr.c
 if PBC_FEATURES
+check_PROGRAMS += t/test-wrr
+TESTS += t/test-wrr
+t_test_wrr_SOURCES = t/wrr.c t/loop-backend-poll.c
+nodist_t_test_wrr_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_wrr_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_wrr_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 check_PROGRAMS += t/test-lb-orca
 TESTS += t/test-lb-orca
 t_test_lb_orca_SOURCES = t/lb-orca.c t/loop-backend-poll.c

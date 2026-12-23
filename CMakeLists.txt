@@ -550,7 +550,7 @@ if(PROTOVALIDATE_FOUND)
 endif()
 option(WITH_LB "Build the client-side load balancer" ON)
 if(WITH_LB)
-  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c)
+  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c)
   target_include_directories(protobuf-c-grpc-lb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc)
   target_link_libraries(protobuf-c-grpc-lb PUBLIC protobuf-c-grpc PRIVATE Threads::Threads)
@@ -1439,6 +1439,16 @@ if(BUILD_TESTS)
         set_tests_properties(lb-${backend} PROPERTIES TIMEOUT 60)
 
         if(PROTOBUF_C_HAS_FEATURES)
+          add_executable(test-wrr t/wrr.c
+            t/loop-backend-${backend}.c
+            ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+          target_include_directories(test-wrr PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/t
+            ${CMAKE_CURRENT_BINARY_DIR}/examples)
+          target_link_libraries(test-wrr protobuf-c-grpc-lb protobuf-c-grpc-${lib})
+          add_test(NAME wrr COMMAND test-wrr)
+          set_tests_properties(wrr PROPERTIES TIMEOUT 120)
+
           add_executable(test-lb-orca t/lb-orca.c
             t/loop-backend-${backend}.c
             ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)

@@ -20,13 +20,14 @@ typedef struct {
 	ProtobufCGrpcWaitForReady wait_for_ready;	/* DEFAULT: it does not say */
 } Entry;
 
-typedef enum { LB_NONE, LB_PICK_FIRST, LB_ROUND_ROBIN } LbKind;
+typedef enum { LB_NONE, LB_PICK_FIRST, LB_ROUND_ROBIN, LB_WEIGHTED_ROUND_ROBIN } LbKind;
 
 struct ProtobufCGrpcServiceConfig {
 	Entry *entries;
 	size_t n_entries;
 	size_t cap_entries;
 	LbKind lb;
+	ProtobufCGrpcLbWeightedRoundRobinOptions wrr;	/* if lb is LB_WEIGHTED_ROUND_ROBIN */
 	unsigned max_tokens;		/* 0: no throttling */
 	double token_ratio;
 };
@@ -220,6 +221,59 @@ read_method_configs(Parse *p, const ServiceConfigMsg *m)
 	return true;
 }
 
+/* "10s", "0.5s": a duration as the JSON of a service config writes it (a string of seconds), in milliseconds */
+static bool
+duration_text_ms(const char *text, uint64_t *ms)
+{
+	char *end;
+	double seconds;
+
+	if (text == NULL || text[0] == '\0' || text[0] == '-')
+		return false;
+	seconds = strtod(text, &end);
+	if (end == text || strcmp(end, "s") != 0 || !(seconds >= 0) || seconds > 31536000.0)
+		return false;
+	*ms = (uint64_t) (seconds * 1000.0 + 0.999999);
+	return true;
+}
+
+/* the settings of weighted_round_robin (gRFC A58), from the struct that carries them; the defaults are those of the policy */
+static bool
+read_wrr(Parse *p, const Google__Protobuf__Struct *st, ProtobufCGrpcLbWeightedRoundRobinOptions *o)
+{
+	for (size_t i = 0; st != NULL && i < st->n_fields; i++) {
+		const char *key = st->fields[i]->key;
+		const Google__Protobuf__Value *v = st->fields[i]->value;
+		uint64_t *period = NULL;
+
+		if (v == NULL)
+			continue;
+		if (strcmp(key, "enableOobLoadReport") == 0) {
+			if (v->kind_case != GOOGLE__PROTOBUF__VALUE__KIND_BOOL_VALUE)
+				return FAIL(p, "weighted_round_robin.enableOobLoadReport must be true or false");
+			o->enable_oob_load_report = v->bool_value;
+		} else if (strcmp(key, "errorUtilizationPenalty") == 0) {
+			if (v->kind_case != GOOGLE__PROTOBUF__VALUE__KIND_NUMBER_VALUE || !(v->number_value >= 0))
+				return FAIL(p, "weighted_round_robin.errorUtilizationPenalty must be a number, not negative");
+			o->error_utilization_penalty = v->number_value;
+		} else if (strcmp(key, "oobReportingPeriod") == 0) {
+			period = &o->oob_reporting_period_ms;
+		} else if (strcmp(key, "blackoutPeriod") == 0) {
+			period = &o->blackout_period_ms;
+		} else if (strcmp(key, "weightExpirationPeriod") == 0) {
+			period = &o->weight_expiration_period_ms;
+		} else if (strcmp(key, "weightUpdatePeriod") == 0) {
+			period = &o->weight_update_period_ms;
+		} else if (!p->options.ignore_unknown) {
+			return FAIL(p, "weighted_round_robin has no setting \"%s\"", key);
+		}
+		if (period != NULL &&
+		    (v->kind_case != GOOGLE__PROTOBUF__VALUE__KIND_STRING_VALUE || !duration_text_ms(v->string_value, period)))
+			return FAIL(p, "weighted_round_robin.%s must be a duration, such as \"10s\"", key);
+	}
+	return true;
+}
+
 /* the first policy of the list that we have; the old single-policy field if there is no list */
 static bool
 read_lb(Parse *p, const ServiceConfigMsg *m)
@@ -243,13 +297,22 @@ read_lb(Parse *p, const ServiceConfigMsg *m)
 		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_ROUND_ROBIN:
 			c->lb = LB_ROUND_ROBIN;
 			break;
+		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_WEIGHTED_ROUND_ROBIN: {
+			ProtobufCGrpcLbWeightedRoundRobinOptions o = PROTOBUF_C_GRPC_LB_WEIGHTED_ROUND_ROBIN_OPTIONS_INIT;
+
+			if (!read_wrr(p, l->weighted_round_robin, &o))
+				return false;
+			c->wrr = o;
+			c->lb = LB_WEIGHTED_ROUND_ROBIN;
+			break;
+		}
 		default:
 			break;		/* a policy of gRPC's that we do not have: the next one */
 		}
 	}
 	if (m->n_load_balancing_config > 0) {
 		if (c->lb == LB_NONE)
-			return FAIL(p, "loadBalancingConfig has no policy that we have (pick_first, round_robin)");
+			return FAIL(p, "loadBalancingConfig has no policy that we have (pick_first, round_robin, weighted_round_robin)");
 		return true;
 	}
 #pragma GCC diagnostic push
@@ -369,6 +432,8 @@ protobuf_c_grpc_service_config_new_lb_policy(const ProtobufCGrpcServiceConfig *c
 		return protobuf_c_grpc_lb_policy_pick_first_new();
 	case LB_ROUND_ROBIN:
 		return protobuf_c_grpc_lb_policy_round_robin_new();
+	case LB_WEIGHTED_ROUND_ROBIN:
+		return protobuf_c_grpc_lb_policy_weighted_round_robin_new(&config->wrr);
 	default:
 		return NULL;
 	}
