@@ -1443,9 +1443,10 @@ if(BUILD_TESTS)
       set_tests_properties(cancel-${backend} PROPERTIES TIMEOUT 60)
 
       if(TARGET protobuf-c-grpc-health AND backend STREQUAL "poll")
-        add_executable(test-health t/health.c t/loop-backend-${backend}.c)
+        add_executable(test-health t/health.c t/loop-backend-${backend}.c
+          ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
         target_include_directories(test-health PRIVATE
-          ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/health)
+          ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/health ${CMAKE_CURRENT_BINARY_DIR}/examples)
         target_link_libraries(test-health protobuf-c-grpc-health protobuf-c-grpc-${lib})
         add_test(NAME health COMMAND test-health)
         set_tests_properties(health PROPERTIES TIMEOUT 120)

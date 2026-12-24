@@ -150,6 +150,52 @@ typedef struct ProtobufCGrpcHealthProbeOptions {
 ProtobufCErrorCode protobuf_c_grpc_health_set_probe(ProtobufCGrpcHealth *health, const char *service,
 						    const ProtobufCGrpcHealthProbeOptions *options);
 
+/* ---- the recent calls ---- */
+
+/**
+ * What the calls that the server has served lately say (docs/HEALTH.md): it looks at the load figures of the server
+ * (protobuf_c_grpc_server_get_load(): the server needs `track_load`) every `interval_ms`, and the service is NOT_SERVING when
+ *  - the share of the calls that ended in the window with a status that is the server's fault (`INTERNAL`, `UNKNOWN`,
+ *    `UNAVAILABLE`, `DATA_LOSS`, `DEADLINE_EXCEEDED`: not the caller's mistakes) is `max_error_percent` or more, once there are
+ *    `min_calls` of them (an idle server is not an unhealthy one); or
+ *  - a call that is not a stream has been running for more than `max_call_age_ms` (to the second), or none ended in the window while
+ *    `min_pending` or more are running: calls come in and do not go out, which no error rate can see. (Streams are left out: they run
+ *    as long as they like.)
+ * It goes unhealthy at once, and comes back only when the calls have been fine, with the error share under half of the limit,
+ * for `recover_ms`: without that the answer would change with every window. A server that is NOT_SERVING gets less traffic,
+ * which makes the window empty and the server fine again, which brings the traffic back; for a server that is slow rather than
+ * broken, `recover_needs_probe` also asks that the service's probe has passed since it tripped.
+ */
+typedef struct ProtobufCGrpcHealthStatsOptions {
+	/** sizeof(ProtobufCGrpcHealthStatsOptions): the INIT sets it. */
+	size_t struct_size;
+	/** 1 to 100. 50 in the INIT. */
+	unsigned max_error_percent;
+	/** 20 in the INIT. */
+	unsigned min_calls;
+	/** 0: the age of calls is not looked at. 30000 in the INIT. */
+	uint64_t max_call_age_ms;
+	/** 0: not looked at. 10 in the INIT. */
+	unsigned min_pending;
+	/** 10000 in the INIT. */
+	uint64_t recover_ms;
+	bool recover_needs_probe;
+	/** How often the figures are looked at. 1000 in the INIT. */
+	uint64_t interval_ms;
+} ProtobufCGrpcHealthStatsOptions;
+
+#define PROTOBUF_C_GRPC_HEALTH_STATS_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcHealthStatsOptions), 50, 20, 30000, 10, 10000, false, 1000 }
+
+/**
+ * Make a service depend on the recent calls of the server, as well as on what the program says and on its probe (`options` NULL
+ * takes it away). The figures are the server's as a whole, whichever service it is; for "" that is what it means. The table
+ * must be attached to a server that has `track_load` (else `PROTOBUF_C_ERROR_FAILED_PRECONDITION`), and nothing is looked
+ * at once the server's shutdown has begun. `PROTOBUF_C_ERROR_INVALID_ARGUMENT` for options that are not usable.
+ */
+ProtobufCErrorCode protobuf_c_grpc_health_set_stats(ProtobufCGrpcHealth *health, const char *service,
+						    const ProtobufCGrpcHealthStatsOptions *options);
+
 /** Why a service is NOT_SERVING (the first source that says so: "shutting down", "set by the program", what its probe said, "waiting
  *  for the first probe"), or "" if it is SERVING or not in the table. Valid until the next call that changes the table. */
 const char *protobuf_c_grpc_health_get_reason(const ProtobufCGrpcHealth *health, const char *service);

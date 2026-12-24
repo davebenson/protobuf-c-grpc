@@ -15,6 +15,7 @@
 typedef struct Watcher Watcher;
 typedef struct Entry Entry;
 typedef struct Probe Probe;
+typedef struct Stats Stats;
 
 /* The service that the server has: it is the server's, and is there until the server is destroyed, which is some time after
  * the program frees the server; so it is not the table's, which the program may free at once. `health` is NULL once it has. */
@@ -43,8 +44,23 @@ struct Probe {
 	ProtobufCGrpcHealthProbeRun *current;
 	bool healthy;			/* what the probe says: it is working */
 	bool ever_healthy;		/* it has been working once: until then the first success is enough */
+	unsigned long passes;		/* runs that passed, in all */
 	unsigned n_fail, n_ok;		/* in a row */
 	char reason[96];		/* of the last failure */
+};
+
+/* The recent calls of the server, as a source of a service's answer: looked at every interval. */
+struct Stats {
+	ProtobufCGrpcHealth *health;
+	Entry *entry;
+	ProtobufCGrpcHealthStatsOptions o;
+	ProtobufCGrpcIoSystem *io;	/* once started */
+	void *timer;
+	bool running;
+	bool tripped;			/* what the calls say: the service is not to be trusted */
+	uint64_t quiet_since_ns;	/* since when the calls have been fine, after a trip; 0: not */
+	unsigned long passes_at_trip;	/* of the probe, when it tripped */
+	char reason[96];
 };
 
 /* A service that is in the table, or that someone watches that is not (`present` false: it says SERVICE_UNKNOWN). */
@@ -53,6 +69,7 @@ struct Entry {
 	bool present;
 	ProtobufCGrpcHealthStatus status;	/* what the program said (SERVING until it does, for a service that has a probe) */
 	Probe *probe;
+	Stats *stats;
 	ProtobufCGrpcHealthStatus shown;	/* what it last said, to the program and the watchers */
 	char reason[96];		/* why it says NOT_SERVING, when it does */
 	Watcher *watchers;
@@ -98,7 +115,7 @@ effective(const ProtobufCGrpcHealth *h, const Entry *e)
 	if (!e->present)
 		return PROTOBUF_C_GRPC_HEALTH_SERVICE_UNKNOWN;
 	if (h->shutting_down || e->status == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ||
-	    (e->probe != NULL && !e->probe->healthy))
+	    (e->probe != NULL && !e->probe->healthy) || (e->stats != NULL && e->stats->tripped))
 		return PROTOBUF_C_GRPC_HEALTH_NOT_SERVING;
 	return PROTOBUF_C_GRPC_HEALTH_SERVING;
 }
@@ -113,6 +130,8 @@ not_serving_reason(const ProtobufCGrpcHealth *h, const Entry *e)
 		return "set by the program";
 	if (e->probe != NULL && !e->probe->healthy)
 		return e->probe->reason[0] != '\0' ? e->probe->reason : "waiting for the first probe";
+	if (e->stats != NULL && e->stats->tripped)
+		return e->stats->reason;
 	return "";
 }
 
@@ -273,6 +292,7 @@ probe_record(Probe *p, bool ok, const char *reason)
 {
 	if (ok) {
 		p->n_ok++;
+		p->passes++;
 		p->n_fail = 0;
 		if (!p->healthy && (!p->ever_healthy || p->n_ok >= p->o.successes_to_healthy)) {
 			p->healthy = true;
@@ -426,6 +446,146 @@ protobuf_c_grpc_health_get_reason(const ProtobufCGrpcHealth *health, const char 
 	const Entry *e = health != NULL && service != NULL ? find(health, service) : NULL;
 
 	return e != NULL && e->present ? e->reason : "";
+}
+
+/* ---- the recent calls ---- */
+
+static void
+stats_stop(Stats *s)
+{
+	if (s->running && s->timer != NULL)
+		s->io->timer_stop(s->io, s->timer);
+	s->running = false;
+}
+
+static void
+stats_free(Stats *s)
+{
+	stats_stop(s);
+	if (s->timer != NULL)
+		s->io->timer_free(s->io, s->timer);
+	if (s->io != NULL && s->io->ref != NULL && s->io->destroy != NULL)
+		s->io->destroy(s->io);		/* our reference */
+	free(s);
+}
+
+/* Look at the server's load figures, and decide. */
+static void
+stats_look(void *arg)
+{
+	Stats *s = arg;
+	ProtobufCGrpcHealth *h = s->health;
+	ProtobufCGrpcLoad ld;
+	bool bad_errors, bad_age, bad_stuck, good;
+	char why[96] = "";
+	bool was_tripped = s->tripped;
+	uint64_t now;
+
+	if (!s->running || h->shutting_down || h->server == NULL)
+		return;
+	s->io->timer_start(s->io, s->timer, s->o.interval_ms);
+	if (protobuf_c_grpc_server_get_load(h->server, &ld) != 0)
+		return;			/* (the server does not keep the figures) */
+	bad_errors = ld.calls >= s->o.min_calls && ld.errors * 100 >= (uint64_t) s->o.max_error_percent * ld.calls;
+	bad_age = s->o.max_call_age_ms > 0 && ld.oldest_call_age_ms > s->o.max_call_age_ms;
+	bad_stuck = s->o.min_pending > 0 && ld.calls == 0 && ld.pending_unary >= s->o.min_pending;
+	if (bad_errors)
+		snprintf(why, sizeof why, "error rate %.0f%% (%llu of %llu calls)", 100.0 * (double) ld.errors / (double) ld.calls,
+			 (unsigned long long) ld.errors, (unsigned long long) ld.calls);
+	else if (bad_age)
+		snprintf(why, sizeof why, "a call has been running for %llu s", (unsigned long long) (ld.oldest_call_age_ms / 1000));
+	else if (bad_stuck)
+		snprintf(why, sizeof why, "no call ended in %.0f s while %llu are running", ld.window_s,
+			 (unsigned long long) ld.pending_unary);
+	now = clock_ns();
+	if (!s->tripped) {
+		if (bad_errors || bad_age || bad_stuck) {
+			s->tripped = true;
+			s->quiet_since_ns = 0;
+			s->passes_at_trip = s->entry->probe != NULL ? s->entry->probe->passes : 0;
+			snprintf(s->reason, sizeof s->reason, "%s", why);
+		}
+	} else {
+		/* back only after the calls have been fine, with the error share under half of the limit, for a while */
+		good = !bad_age && !bad_stuck && !(ld.calls >= s->o.min_calls &&
+						   ld.errors * 200 >= (uint64_t) s->o.max_error_percent * ld.calls) &&
+		       (!s->o.recover_needs_probe || s->entry->probe == NULL || s->entry->probe->passes > s->passes_at_trip);
+		if (!good) {
+			s->quiet_since_ns = 0;
+			if (why[0] != '\0')
+				snprintf(s->reason, sizeof s->reason, "%s", why);
+		} else if (s->quiet_since_ns == 0) {
+			s->quiet_since_ns = now;
+		} else if (now - s->quiet_since_ns >= s->o.recover_ms * 1000000u) {
+			s->tripped = false;
+		}
+	}
+	if (s->tripped != was_tripped)
+		refresh(h, s->entry, "the recent calls are fine");
+	if (s->entry->shown == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING)	/* (the reason may be another, the answer being the same) */
+		snprintf(s->entry->reason, sizeof s->entry->reason, "%s", not_serving_reason(h, s->entry));
+}
+
+static void
+stats_start(Stats *s, ProtobufCGrpcIoSystem *io)
+{
+	if (s->running || s->health->shutting_down || s->timer != NULL)
+		return;
+	s->io = io;
+	if (io->ref != NULL)
+		io->ref(io);			/* the table may outlive the server */
+	s->timer = io->timer_new(io, stats_look, s);
+	if (s->timer == NULL)
+		return;
+	s->running = true;
+	io->timer_start(io, s->timer, s->o.interval_ms);
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_health_set_stats(ProtobufCGrpcHealth *health, const char *service,
+				 const ProtobufCGrpcHealthStatsOptions *options)
+{
+	Entry *e;
+	Stats *s;
+	ProtobufCGrpcLoad ld;
+
+	if (health == NULL || service == NULL)
+		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	if (options == NULL) {			/* none: it is taken away */
+		e = find(health, service);
+		if (e != NULL && e->stats != NULL) {
+			stats_free(e->stats);
+			e->stats = NULL;
+			refresh(health, e, "recent calls no longer looked at");
+		}
+		return PROTOBUF_C_ERROR_OK;
+	}
+	if (options->struct_size < sizeof *options || options->max_error_percent == 0 || options->max_error_percent > 100 ||
+	    options->interval_ms == 0)
+		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	if (health->server == NULL || protobuf_c_grpc_server_get_load(health->server, &ld) != 0)
+		return PROTOBUF_C_ERROR_FAILED_PRECONDITION;	/* it is the server's figures: it has to be attached to one that keeps them */
+	e = find_or_make(health, service);
+	if (e == NULL)
+		return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+	s = calloc(1, sizeof *s);
+	if (s == NULL) {
+		entry_maybe_free(health, e);
+		return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+	}
+	s->health = health;
+	s->entry = e;
+	s->o = *options;
+	if (e->stats != NULL)
+		stats_free(e->stats);		/* replaced */
+	e->stats = s;
+	if (!e->present) {			/* the calls decide: the program has said nothing */
+		e->present = true;
+		e->status = PROTOBUF_C_GRPC_HEALTH_SERVING;
+	}
+	stats_start(s, protobuf_c_grpc_server_io(health->server));
+	refresh(health, e, "recent calls looked at");
+	return PROTOBUF_C_ERROR_OK;
 }
 
 /* ---- Watch ---- */
@@ -601,6 +761,10 @@ protobuf_c_grpc_health_remove(ProtobufCGrpcHealth *health, const char *service)
 		probe_free(e->probe);
 		e->probe = NULL;
 	}
+	if (e->stats != NULL) {
+		stats_free(e->stats);
+		e->stats = NULL;
+	}
 	e->present = false;
 	refresh(health, e, "removed");
 	entry_maybe_free(health, e);
@@ -627,6 +791,8 @@ protobuf_c_grpc_health_shutdown(ProtobufCGrpcHealth *health)
 	for (e = health->entries; e != NULL; e = e->next) {
 		if (e->probe != NULL)
 			probe_stop(e->probe);
+		if (e->stats != NULL)
+			stats_stop(e->stats);
 		refresh(health, e, "shutting down");
 	}
 }
@@ -656,9 +822,12 @@ hs_destroy(ProtobufCAsyncSvc *svc)
 		Entry *e;
 
 		h->server = NULL;
-		for (e = h->entries; e != NULL; e = e->next)
+		for (e = h->entries; e != NULL; e = e->next) {
 			if (e->probe != NULL)
 				probe_stop(e->probe);
+			if (e->stats != NULL)
+				stats_stop(e->stats);
+		}
 	}
 	hs_unref(hs);
 }
@@ -783,6 +952,10 @@ protobuf_c_grpc_health_free(ProtobufCGrpcHealth *health)
 		if (e->probe != NULL) {
 			probe_free(e->probe);
 			e->probe = NULL;
+		}
+		if (e->stats != NULL) {
+			stats_free(e->stats);
+			e->stats = NULL;
 		}
 		for (w = e->watchers; w != NULL; w = w->next) {
 			w->health = NULL;

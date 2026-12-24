@@ -943,7 +943,8 @@ if PBC_FEATURES
 check_PROGRAMS += t/test-health
 TESTS += t/test-health
 t_test_health_SOURCES = t/health.c t/loop-backend-poll.c
-t_test_health_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(srcdir)/health
+nodist_t_test_health_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_health_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(srcdir)/health -I$(builddir)/examples
 t_test_health_LDADD = libprotobuf-c-grpc-health.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 check_PROGRAMS += t/test-wrr
 TESTS += t/test-wrr

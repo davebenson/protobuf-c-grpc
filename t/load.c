@@ -18,6 +18,7 @@
 #include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
+#include "stream-helpers.h"
 
 static Example__Greeter__AsyncSvc svc;
 static TestLoop *loop;
@@ -58,11 +59,23 @@ greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *re
 	held[n_held++].d = d;
 }
 
+static ProtobufCPushStream *held_stream;	/* a server-streaming call that the test keeps open */
+
 static void
 greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req, ProtobufCPushStream *r)
 {
-	(void) s; (void) req;
+	(void) s;
+	if (req->name != NULL && strcmp(req->name, "hold") == 0) {
+		held_stream = r;
+		return;
+	}
 	protobuf_c_push_stream_end(r);
+}
+
+static void
+on_stream_reply(const ProtobufCMessage *m, const ProtobufCError *e, void *d)
+{
+	(void) m; (void) e; (void) d;
 }
 
 static void
@@ -275,12 +288,32 @@ test_utilization(void)
 	test_assert(ld.streams_utilization > 0.199 && ld.streams_utilization < 0.201);	/* 2 of 10 */
 	test_assert(ld.buffer_utilization >= 0 && ld.buffer_utilization < 0.01);
 	test_assert(ld.utilization > 0.499 && ld.utilization < 0.501);			/* the greatest */
+	/* two calls that are not streams have been running for about 1.2 s: told to the second, as at least that */
+	test_assert(ld.pending_unary == 2);
+	test_assert(ld.oldest_call_age_ms >= 150 && ld.oldest_call_age_ms <= 1300);
+	/* a stream that is open is pending, but it is no sign of a call that is stuck: it is not counted in these, nor does it age */
+	{
+		Example__HelloRequest rq = EXAMPLE__HELLO_REQUEST__INIT;
+
+		rq.name = "hold";
+		example__greeter__async_svc__say_hello_many(s, &rq,
+			test_responses(&example__hello_reply__descriptor, on_stream_reply, NULL));
+		WAIT_FOR(held_stream != NULL, 3000);
+		test_assert(protobuf_c_grpc_server_get_load(server, &ld) == 0);
+		test_assert(ld.pending == 3 && ld.pending_unary == 2);
+	}
+	wait_ms(2100);				/* 3.3 s: they get older; the stream does not count */
+	test_assert(protobuf_c_grpc_server_get_load(server, &ld) == 0);
+	test_assert(ld.pending_unary == 2 && ld.oldest_call_age_ms >= 2200 && ld.oldest_call_age_ms <= 3400);
+	protobuf_c_push_stream_end(held_stream);
+	held_stream = NULL;
 	answer_all();
 	WAIT_FOR(r0->ended && r1->ended, 3000);
 	wait_ms(1200);
 	test_assert(protobuf_c_grpc_server_get_load(server, &ld) == 0);
 	test_assert(ld.pending == 0 && ld.pending_utilization == 0);
 	test_assert(ld.streams_utilization == 0 && ld.utilization == 0);
+	test_assert(ld.pending_unary == 0 && ld.oldest_call_age_ms == 0);	/* nothing is running: no age */
 	protobuf_c_grpc_client_free(client);
 	wait_ms(50);
 	protobuf_c_grpc_server_free(server);

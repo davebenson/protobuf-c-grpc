@@ -256,8 +256,9 @@ code is refined and measured again. In the order of work agreed (December 2026):
      for now (its generated code is not checked against 1.5.2: ungate when the Linux host has run it).
    - [x] **The probe** (`protobuf_c_grpc_health_set_probe()`): asynchronous, one outstanding per service, a timeout is a failure and a late
      answer is ignored, flap control, the first success is enough to begin; stops at the shutdown.
-   - [ ] **The recent calls** (opt-in): the server's failures over a window, calls that do not finish; hysteresis; on the
-     figures of `protobuf_c_grpc_server_get_load()`.
+   - [x] **The recent calls** (opt-in, `protobuf_c_grpc_health_set_stats()`): the server's failures over a window, calls that do not
+     finish (the oldest running call that is not a stream, to the second; none ending while many run); hysteresis; `recover_needs_probe`.
+     Left: a gauge for the window's error rate; figures for each service, and which methods count as long-running.
    - [x] `health_changed` and `health_probe` events, their log lines, and gauges in the Prometheus exporter (`t/health.c`, `t/health-metrics.c`).
    - [x] **ORCA, the server side** ([ORCA.md](ORCA.md); `t/orca.c`, `t/load.c`): opt-in per-call report in the trailers,
      `OpenRcaService`, recorders for the server and for a call, built-in `application_utilization`/rps/eps from

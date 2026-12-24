@@ -4,7 +4,7 @@
 (`protobuf-c-grpc-health.h`, `t/health.c`; for now with protobuf-c 1.5.3, like the service-config one): `Check` and
 `Watch` answer from a table of names and statuses that the program keeps with `set_status()`, the server's
 graceful shutdown says `NOT_SERVING` for all of it before the first GOAWAY, and the program may be told of every
-change. The events and the gauges are there too. **Still design**, below: the recent calls. See [TODO.md](TODO.md), item 4.
+change. The events and the gauges are there too, and the recent calls. See [TODO.md](TODO.md), item 4.
 
     ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);   /* "" starts as NOT_SERVING */
     protobuf_c_grpc_health_attach(health, server, NULL);               /* the server answers Health from it */
@@ -114,40 +114,42 @@ will give up first and mark the server down without the reason.
 
 ## Recent calls
 
-Off unless `stats` is set. A probe tells you the dependencies work *now*; the
-recent calls tell you what the callers are *experiencing*. It catches what no
-probe thinks of: a bug in one method, a full thread pool, a deadlock.
+**Implemented** (`protobuf_c_grpc_health_set_stats()`, `t/health.c`), and off unless it is asked for. A probe tells you the
+dependencies work *now*; the recent calls tell you what the callers are *experiencing*. It catches what no probe thinks of: a bug in one
+method, a full thread pool, a deadlock.
 
-It looks at a sliding window of the calls this server finished (by default 10
-seconds, in one-second buckets) and trips on either:
+    ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+    so.track_load = true;                       /* the server keeps the figures: protobuf_c_grpc_server_get_load() */
+    ...
+    ProtobufCGrpcHealthStatsOptions st = PROTOBUF_C_GRPC_HEALTH_STATS_OPTIONS_INIT;
+    protobuf_c_grpc_health_set_stats(health, "", &st);      /* after the table is attached */
+
+It looks at the load figures of the server every `interval_ms` (1 s), which count the calls that ended in a sliding window (by default 10
+seconds, in one-second buckets: a window of a second or two is coarse, as a burst that is split by a second's end is counted in two), and trips on either:
 
 * **Errors.** The share of calls that ended with a **server-side** status:
   `INTERNAL`, `UNKNOWN`, `UNAVAILABLE`, `DATA_LOSS`, `DEADLINE_EXCEEDED`.
   Codes that say the *caller* was wrong or gave up (`INVALID_ARGUMENT`,
   `NOT_FOUND`, `PERMISSION_DENIED`, `CANCELLED`, ...) are not counted:
   a client that sends bad requests does not make the server sick.
-  `max_error_percent` (default 50).
-* **Not finishing.** Calls come in but do not come out: the oldest call that
-  is still running is older than `max_call_age_ms`, or none finished in the
-  window while `min_pending` or more are running. This is the failure that an
-  error rate cannot see, because a stuck call never reports an error.
-  A call that is *allowed* to run long (a stream, a long poll) should not count:
-  `ignore_methods` lists them, and streams that the client has paused are
-  not counted either.
+  `max_error_percent` (default 50), and only with `min_calls` (20) calls in the window: an idle server is not an unhealthy one.
+* **Not finishing.** Calls come in but do not come out: a call that is not a stream has been running for more than `max_call_age_ms`
+  (30 s; to the second), or none ended in the window while `min_pending` (10) or more are running. This is the failure that an
+  error rate cannot see, because a stuck call never reports an error. **Streams are left out**: they may run as long as they like.
+  (Which methods count is not yet a setting of its own; a unary method that is meant to run long, a long poll, should be a stream.)
 
-Two guards keep it from tripping on noise:
-
-* **`min_calls`** (default 20): with fewer calls in the window, the error
-  rate says nothing, and is not judged. An idle server is not an unhealthy one.
-* **Hysteresis.** It goes unhealthy at `max_error_percent` and comes back only
-  when the rate is under half of that for the whole of `recover_ms` (default 10
-  s). Without it `Watch` would flap with every window.
+It goes unhealthy **at once**. It comes back only when the calls have been fine, with the error share under half of the limit,
+for the whole of `recover_ms` (10 s): without that `Watch` would flap with every window. The reason (`"error rate 80% (20 of
+25 calls)"`, `"a call has been running for 31 s"`, `"no call ended in 10 s while 12 are running"`) is the first source's, as ever.
 
 A server that has been marked `NOT_SERVING` gets less traffic, which makes the
 window empty, which makes it healthy again, which brings the traffic back. If
 this oscillation is a risk (it is, for a server that is slow rather than broken),
 use the **probe** to confirm recovery: `recover_needs_probe` requires the
 probe to have passed since the trip, in addition to the quiet window.
+
+The figures are the server's as a whole, for whatever service the setting is on (for `""` that is what it means; a figure for each
+service is a later thing). It needs a server with `track_load`; the table must be attached to it first.
 
 ## Manual status
 

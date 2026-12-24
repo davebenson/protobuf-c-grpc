@@ -107,6 +107,10 @@ typedef struct ProtobufCGrpcLoad {
 	double streams_utilization, buffer_utilization, pending_utilization;
 	/** The greatest of those three: the resource that fills first. */
 	double utilization;
+	/** Calls under way that are not streams (a stream may run for as long as it likes: no sign that something is stuck), and
+	 *  how long the oldest of them has been running, in milliseconds, to the second: at least this, and less than a second more
+	 *  (0 if there is none). (Added after `utilization`.) */
+	uint64_t pending_unary, oldest_call_age_ms;
 } ProtobufCGrpcLoad;
 
 /**

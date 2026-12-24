@@ -13,6 +13,7 @@
 #include "protobuf-c-grpc/protobuf-c-grpc-health.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-log.h"
 #include "health.svc.pb-c.h"
+#include "greeter.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
 #include "stream-helpers.h"
@@ -119,6 +120,67 @@ static ProtobufCGrpcObserver health_observer = {
 	0, on_event
 };
 
+/* a Greeter on the server, for calls that go well, fail, or hang (the recent calls) */
+static bool want_greeter;
+static Example__Greeter__AsyncSvc greeter_svc;
+#define MAX_HELD 64
+static struct {
+	Example__HelloReply__AsyncSvcClosure cl;
+	void *d;
+} held[MAX_HELD];
+static unsigned n_held;
+
+static void
+greeter_say_hello(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req,
+		  Example__HelloReply__AsyncSvcClosure cl, void *d)
+{
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+	(void) s;
+
+	if (strcmp(req->name, "hold") == 0) {		/* kept until the test lets it go */
+		test_assert(n_held < MAX_HELD);
+		held[n_held].cl = cl;
+		held[n_held++].d = d;
+		return;
+	}
+	if (strcmp(req->name, "bad") == 0 || strcmp(req->name, "mistake") == 0) {
+		ProtobufCError e = PROTOBUF_C_ERROR_MAKE(strcmp(req->name, "bad") == 0 ? PROTOBUF_C_ERROR_INTERNAL
+							 : PROTOBUF_C_ERROR_INVALID_ARGUMENT, "scripted");
+
+		cl(NULL, &e, d);
+		return;
+	}
+	reply.message = "hi";
+	cl(&reply, NULL, d);
+}
+
+static void
+greeter_say_hello_many(Example__Greeter__AsyncSvc *s, const Example__HelloRequest *req, ProtobufCPushStream *r)
+{
+	(void) s; (void) req;
+	protobuf_c_push_stream_end(r);
+}
+
+static void
+greeter_collect(Example__Greeter__AsyncSvc *s, ProtobufCPushStream *rq, Example__HelloReply__AsyncSvcClosure cl, void *d)
+{
+	(void) s;
+	protobuf_c_push_stream_discard(rq);
+	cl(NULL, NULL, d);
+}
+
+static void
+release_held(void)
+{
+	Example__HelloReply reply = EXAMPLE__HELLO_REPLY__INIT;
+	unsigned i, n = n_held;
+
+	reply.message = "hi";
+	n_held = 0;
+	for (i = 0; i < n; i++)
+		held[i].cl(&reply, NULL, held[i].d);
+}
+
 static ProtobufCGrpcServer *
 start(ProtobufCGrpcHealth *health, unsigned port)
 {
@@ -126,7 +188,12 @@ start(ProtobufCGrpcHealth *health, unsigned port)
 	ProtobufCGrpcServer *server;
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
 	ProtobufCGrpcObserver *observers[] = { &health_observer };
+	ProtobufCAsyncSvc *greeter = &greeter_svc.base;
 
+	if (want_greeter) {
+		so.track_load = true;
+		so.load_window_s = 1;		/* the shortest: the tests wait for it to pass */
+	}
 	if (events_wanted) {
 		so.observers = observers;
 		so.n_observers = 1;
@@ -135,6 +202,8 @@ start(ProtobufCGrpcHealth *health, unsigned port)
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
 	test_assert(protobuf_c_grpc_health_attach(health, server, &error) == 0);
+	if (want_greeter)
+		test_assert(protobuf_c_grpc_server_try_add_service(server, greeter, NULL, NULL) == 0);
 	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
 	return server;
 }
@@ -717,6 +786,226 @@ test_probe_and_manual(void)
 	puts("health: a probe and the program both have to say SERVING, a name that goes takes its probe, and a shutdown stops the probes ok");
 }
 
+/* ---- the recent calls ---- */
+
+static unsigned greeter_done;
+static ProtobufCGrpcClientCaller gcallers[160];
+static unsigned n_gcallers;
+
+static void
+on_greeter_status(const ProtobufCGrpcCallStatus *st, void *data)
+{
+	(void) st; (void) data;
+	greeter_done++;
+}
+
+static void
+on_greeter_reply(const Example__HelloReply *r, const ProtobufCError *e, void *d)
+{
+	(void) r; (void) e; (void) d;
+}
+
+/* `n` calls of the Greeter with that name, begun at once */
+static void
+greet(ProtobufCAsyncSvc *gs, const char *name, unsigned n)
+{
+	unsigned i;
+
+	for (i = 0; i < n; i++) {
+		Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+		unsigned slot = n_gcallers++;
+
+		test_assert(slot < 160);
+		test_assert(protobuf_c_grpc_client_caller_init(&gcallers[slot], gs) == 0);
+		gcallers[slot].status = on_greeter_status;
+		gcallers[slot].timeout_ms = 20000;
+		req.name = (char *) name;
+		example__greeter__async_svc__say_hello(&gcallers[slot].service, &req, on_greeter_reply, NULL);
+	}
+}
+
+/* The window is counted by the second, so a burst that begins just before a second ends is split by it: with a window of one second (the
+ * shortest, which the tests use to be quick) that would leave too few calls in it. Begin at the start of a second. */
+static void
+align_to_second(void)
+{
+	while (now_ms() % 1000 > 250 || now_ms() % 1000 < 30)
+		spin(5);
+}
+
+static bool
+reason_starts(const ProtobufCGrpcHealth *h, const char *service, const char *prefix)
+{
+	return strncmp(protobuf_c_grpc_health_get_reason(h, service), prefix, strlen(prefix)) == 0;
+}
+
+static void
+test_stats(void)
+{
+	ProtobufCGrpcHealthStatsOptions so = PROTOBUF_C_GRPC_HEALTH_STATS_OPTIONS_INIT;
+	ProtobufCGrpcHealthOptions o = PROTOBUF_C_GRPC_HEALTH_OPTIONS_INIT;
+	ProtobufCGrpcHealth *health;
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClient *client;
+	ProtobufCAsyncSvc *gs, *hsvc;
+	Watched w;
+	unsigned port = test_free_port();
+	int64_t tripped_at;
+
+	want_greeter = true;
+	greeter_svc = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	o.initial_status = SERVING;
+	health = protobuf_c_grpc_health_new(&o);
+	/* the table has to be on a server that keeps the figures */
+	test_assert(protobuf_c_grpc_health_set_stats(health, "", &so) == PROTOBUF_C_ERROR_FAILED_PRECONDITION);
+	server = start(health, port);
+	client = new_client(port);
+	gs = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
+	hsvc = protobuf_c_grpc_client_add_service(client, &grpc__health__v1__health__svc_descriptor, NULL);
+	so.min_calls = 10;
+	so.max_call_age_ms = 1000;
+	so.min_pending = 4;
+	so.recover_ms = 600;
+	so.interval_ms = 100;
+	so.max_error_percent = 0;
+	test_assert(protobuf_c_grpc_health_set_stats(health, "", &so) == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	so.max_error_percent = 50;
+	test_assert(protobuf_c_grpc_health_set_stats(health, "", &so) == 0);
+	watch(hsvc, "", &w);
+	WAIT_FOR(w.n == 1 && w.status[0] == SERVING, 3000);
+
+	/* too few calls to say anything: all of them fail, and it does not matter */
+	greet(gs, "bad", 5);
+	WAIT_FOR(greeter_done == 5, 3000);
+	spin(400);
+	test_assert(protobuf_c_grpc_health_get_status(health, "") == SERVING);
+
+	/* enough of them: the share that failed is over the limit, and it goes at once, and says why */
+	align_to_second();
+	greet(gs, "bad", 10);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "") == NOT_SERVING, 3000);
+	test_assert(reason_starts(health, "", "error rate 100%"));
+	WAIT_FOR(w.n == 2 && w.status[1] == NOT_SERVING, 3000);
+	tripped_at = now_ms();
+
+	/* the window passes, nothing is wrong with what is left of it: it is back after the quiet time as well (not as soon as the
+	 * window is empty, which is some 0.8 s after the burst, with 0.6 s more to wait) */
+	spin(500);
+	test_assert(protobuf_c_grpc_health_get_status(health, "") == NOT_SERVING);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "") == SERVING, 5000);
+	test_assert(now_ms() - tripped_at >= 1200);
+	test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, ""), "") == 0);
+	WAIT_FOR(w.n == 3 && w.status[2] == SERVING, 3000);
+
+	/* the caller's mistakes are not the server's: a server that is asked wrong is not an unhealthy one */
+	align_to_second();
+	greet(gs, "mistake", 20);
+	WAIT_FOR(greeter_done == 35, 3000);
+	spin(500);
+	test_assert(protobuf_c_grpc_health_get_status(health, "") == SERVING);
+
+	/* many are running and none ends: calls come in and do not go out (which no error rate can see) */
+	spin(1200);					/* the window is empty */
+	greet(gs, "hold", 4);
+	WAIT_FOR(n_held == 4, 3000);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "") == NOT_SERVING, 3000);
+	test_assert(reason_starts(health, "", "no call ended in"));
+	release_held();
+	WAIT_FOR(greeter_done == 39, 3000);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "") == SERVING, 6000);
+
+	/* a call that has been running too long: two of them are not many, but they are old */
+	spin(1200);
+	greet(gs, "hold", 2);
+	WAIT_FOR(n_held == 2, 3000);
+	spin(600);
+	test_assert(protobuf_c_grpc_health_get_status(health, "") == SERVING);	/* not yet a second */
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "") == NOT_SERVING, 6000);
+	test_assert(reason_starts(health, "", "a call has been running for"));
+	release_held();
+	WAIT_FOR(greeter_done == 41, 3000);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "") == SERVING, 6000);
+
+	/* taken away: the calls count no more */
+	test_assert(protobuf_c_grpc_health_set_stats(health, "", NULL) == 0);
+	spin(1200);
+	greet(gs, "bad", 15);
+	WAIT_FOR(greeter_done == 56, 3000);
+	spin(400);
+	test_assert(protobuf_c_grpc_health_get_status(health, "") == SERVING);
+
+	protobuf_c_grpc_client_free(client);
+	spin(100);
+	protobuf_c_grpc_server_free(server);
+	spin(100);
+	protobuf_c_grpc_health_free(health);
+	want_greeter = false;
+	puts("health: the recent calls: too few say nothing, the server's failures trip it, the caller's mistakes do not, stuck calls trip it, and it comes back after a quiet time ok");
+}
+
+/* `recover_needs_probe`: after a trip the service waits for the probe to pass again, which is later than the calls are fine */
+static void
+test_stats_needs_probe(bool needs)
+{
+	ProtobufCGrpcHealthStatsOptions so = PROTOBUF_C_GRPC_HEALTH_STATS_OPTIONS_INIT;
+	ProtobufCGrpcHealthProbeOptions po;
+	ProtobufCGrpcHealthOptions o = PROTOBUF_C_GRPC_HEALTH_OPTIONS_INIT;
+	ProtobufCGrpcHealth *health;
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClient *client;
+	ProtobufCAsyncSvc *gs;
+	TestProbe tp;
+	unsigned port = test_free_port();
+	int64_t t0;
+
+	n_gcallers = 0;
+	greeter_done = 0;
+	want_greeter = true;
+	greeter_svc = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	o.initial_status = SERVING;
+	health = protobuf_c_grpc_health_new(&o);
+	server = start(health, port);
+	client = new_client(port);
+	gs = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
+	memset(&tp, 0, sizeof tp);
+	tp.sync = true;
+	tp.sync_ok = true;
+	po = probe_options(&tp);
+	po.interval_ms = 3000;			/* the second run is 3 s after the first */
+	po.timeout_ms = 1000;
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.P", &po) == 0);
+	t0 = now_ms();
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.P") == SERVING, 3000);
+	so.min_calls = 10;
+	so.recover_ms = 200;
+	so.interval_ms = 100;
+	so.recover_needs_probe = needs;
+	test_assert(protobuf_c_grpc_health_set_stats(health, "example.P", &so) == 0);
+	align_to_second();
+	greet(gs, "bad", 12);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.P") == NOT_SERVING, 3000);
+	test_assert(reason_starts(health, "example.P", "error rate"));
+	while (now_ms() < t0 + 2400)
+		spin(20);
+	if (needs) {
+		/* the calls have been fine for a while (the window is a second): and still it waits for the probe, which runs at 3 s */
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.P") == NOT_SERVING);
+		test_assert(reason_starts(health, "example.P", "error rate"));
+		WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.P") == SERVING, 6000);
+		test_assert(now_ms() >= t0 + 2900);
+	} else {
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.P") == SERVING);
+	}
+	protobuf_c_grpc_client_free(client);
+	spin(100);
+	protobuf_c_grpc_server_free(server);
+	spin(100);
+	protobuf_c_grpc_health_free(health);
+	want_greeter = false;
+	puts(needs ? "health: with recover_needs_probe it waits for the probe to pass again after a trip ok"
+		   : "health: without it, it is back as soon as the calls have been fine ok");
+}
+
 /* events: each change of what a service says, with why, and each run of a probe, with how it went */
 static void
 test_events(void)
@@ -828,5 +1117,9 @@ main(void)
 	test_probe_async();
 	test_probe_and_manual();
 	test_events();
+	n_gcallers = 0;
+	test_stats();
+	test_stats_needs_probe(false);
+	test_stats_needs_probe(true);
 	return 0;
 }

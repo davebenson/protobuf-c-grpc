@@ -504,14 +504,13 @@ a server, `protobuf_c_grpc_health_set_status(health, "example.Greeter", ...)` sa
 and `Watch` answer from it (`NOT_FOUND` for a name that is not in it; `Watch` says `SERVICE_UNKNOWN` and goes on). The
 server's graceful shutdown says `NOT_SERVING` for everything by itself, before the first GOAWAY. A service may have a **probe**, a check of
 the program's own that the library runs every few seconds (asynchronously, one at a time, a timeout is a failure, two failures to go
-and two successes to return). See [HEALTH.md](HEALTH.md),
+and two successes to return), and, if asked, the **recent calls** of the server (the share it failed, calls that do not end). See [HEALTH.md](HEALTH.md),
 which is also about making the answer mean something.
 
 Clients do no health checking.
 
 **To improve**
 
-* Deciding from the recent calls (the share that the server failed; calls that do not finish), as [HEALTH.md](HEALTH.md) designs.
 * Health checking by the client (gRFC A17), as part of the balancing.
 * On protobuf-c before 1.5.3.
 
