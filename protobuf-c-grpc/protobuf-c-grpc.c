@@ -6860,10 +6860,44 @@ protobuf_c_grpc__service_path_ok(const char *p)
 	return true;
 }
 
+static int server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+			      const ProtobufCGrpcAddServiceOptions *options, ProtobufCError *error);
+
 int
 protobuf_c_grpc_server_try_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
 				   const ProtobufCGrpcAddServiceOptions *options,
 				ProtobufCError *error)
+{
+	bool take = options != NULL &&
+		options->struct_size >= offsetof(ProtobufCGrpcAddServiceOptions, take_ownership) +
+					sizeof options->take_ownership &&
+		options->take_ownership;
+	ProtobufCAsyncSvc **owned = NULL;
+
+	if (take) {
+		/* room for it first, so that it is either taken over or refused, and never registered and not taken */
+		if (service->destroy == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
+				"take_ownership needs a service with a destroy function");
+			return -1;
+		}
+		owned = realloc(server->owned_services, (server->n_owned_services + 1) * sizeof *owned);
+		if (owned == NULL) {
+			protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
+			return -1;
+		}
+		server->owned_services = owned;
+	}
+	if (server_add_service(server, service, options, error) != 0)
+		return -1;
+	if (take)
+		server->owned_services[server->n_owned_services++] = service;
+	return 0;
+}
+
+static int
+server_add_service(ProtobufCGrpcServer *server, ProtobufCAsyncSvc *service,
+		   const ProtobufCGrpcAddServiceOptions *options, ProtobufCError *error)
 {
 	const char *name = service->descriptor->name;
 	ProtobufCAsyncSvc **n;

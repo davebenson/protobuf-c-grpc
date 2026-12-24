@@ -423,6 +423,116 @@ test_no_connections_and_free_in_done(void)
 	puts("shutdown: with no connection it is over at once, and done may free the server ok");
 }
 
+/* a service that the server took over: destroyed once, when the server is, and not if it was not registered */
+static int n_destroyed_a, n_destroyed_b;
+
+static void
+destroyed_a(ProtobufCAsyncSvc *s)
+{
+	(void) s;
+	n_destroyed_a++;
+}
+
+static void
+destroyed_b(ProtobufCAsyncSvc *s)
+{
+	(void) s;
+	n_destroyed_b++;
+}
+
+static void
+test_ownership(void)
+{
+	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
+	ProtobufCGrpcAddServiceOptions ao = PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT;
+	static Example__Greeter__AsyncSvc owned, same_name, no_destroy;
+	ProtobufCGrpcServer *server;
+	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	unsigned port = test_free_port();
+	ProtobufCGrpcClient *client;
+	ProtobufCAsyncSvc *s;
+	Result r = { -1, false };
+	ProtobufCGrpcClientCaller caller;
+	Example__HelloRequest req = EXAMPLE__HELLO_REQUEST__INIT;
+
+	owned = (Example__Greeter__AsyncSvc) EXAMPLE__GREETER__ASYNC_SVC_INIT(greeter_);
+	owned.base.destroy = destroyed_a;
+	same_name = owned;
+	same_name.base.destroy = destroyed_b;
+	no_destroy = owned;
+	no_destroy.base.destroy = NULL;
+	ao.take_ownership = true;
+	so.io = test_loop_new_io(loop);
+	server = protobuf_c_grpc_server_new(&so);
+	test_assert(server != NULL);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &no_destroy.base, &ao, &error) == -1);	/* nothing to destroy it with */
+	protobuf_c_error_clear(&error);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &owned.base, &ao, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_try_add_service(server, &same_name.base, &ao, NULL) == -1);	/* already served: not taken */
+	test_assert(protobuf_c_grpc_server_try_listen(server, "127.0.0.1", port, NULL) == 0);
+
+	/* with a client connected, the free of the server is not at once, and the service is there until it is */
+	client = new_client(port);
+	s = protobuf_c_grpc_client_add_service(client, &example__greeter__svc_descriptor, NULL);
+	test_assert(protobuf_c_grpc_client_caller_init(&caller, s) == 0);
+	caller.status = on_status;
+	caller.data = &r;
+	req.name = "now";
+	example__greeter__async_svc__say_hello(&caller.service, &req, on_reply, NULL);
+	WAIT_FOR(r.ended, 3000);
+	test_assert(r.code == PROTOBUF_C_ERROR_OK);
+	protobuf_c_grpc_server_free(server);
+	test_assert(n_destroyed_a == 0);			/* the connection is still open */
+	protobuf_c_grpc_client_free(client);
+	WAIT_FOR(n_destroyed_a == 1, 3000);
+	wait_ms(200);
+	test_assert(n_destroyed_a == 1 && n_destroyed_b == 0);	/* once, and the one that was not registered, never */
+	puts("shutdown: a service that the server took over is destroyed once, when the server is, and only if it was registered ok");
+}
+
+/* hooks of the shutdown: all of them, in order, when it begins; not by a plain free */
+static int hook_order[4], n_hooks_called;
+
+static void
+hook_one(ProtobufCGrpcServer *server, void *data)
+{
+	(void) server; (void) data;
+	hook_order[n_hooks_called++] = 1;
+}
+
+static void
+hook_two(ProtobufCGrpcServer *server, void *data)
+{
+	test_assert(protobuf_c_grpc_server_is_shutting_down(server));
+	test_assert(*(int *) data == 7);
+	hook_order[n_hooks_called++] = 2;
+}
+
+static void
+test_hooks(void)
+{
+	static int seven = 7;
+	unsigned port = test_free_port();
+	ProtobufCGrpcServer *server = start(port);
+
+	n_hooks_called = 0;
+	test_assert(protobuf_c_grpc_server_add_shutdown_hook(server, hook_one, NULL) == 0);
+	test_assert(protobuf_c_grpc_server_add_shutdown_hook(server, hook_two, &seven) == 0);
+	protobuf_c_grpc_server_shutdown(server, 1000, shutdown_done, NULL);
+	protobuf_c_grpc_server_shutdown(server, 1000, shutdown_done, NULL);	/* a second does nothing: no hook again */
+	test_assert(n_hooks_called == 2 && hook_order[0] == 1 && hook_order[1] == 2);
+	WAIT_FOR(seen.n_done == 1, 3000);
+	protobuf_c_grpc_server_free(server);
+	wait_ms(50);
+
+	server = start(port);
+	test_assert(protobuf_c_grpc_server_add_shutdown_hook(server, hook_one, NULL) == 0);
+	protobuf_c_grpc_server_free(server);			/* no shutdown: no hook */
+	wait_ms(100);
+	test_assert(n_hooks_called == 2);
+	puts("shutdown: every hook is called, in order, when the shutdown begins, and not by a free ok");
+}
+
 int
 main(void)
 {
@@ -434,5 +544,7 @@ main(void)
 	test_grace_period();
 	test_goaway_protocol();
 	test_no_connections_and_free_in_done();
+	test_ownership();
+	test_hooks();
 	return 0;
 }

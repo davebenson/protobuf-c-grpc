@@ -116,24 +116,17 @@ typedef struct ProtobufCGrpcLoad {
  */
 int protobuf_c_grpc_server_get_load(ProtobufCGrpcServer *server, ProtobufCGrpcLoad *out);
 
-/**
- * Have the server call `destroy(data)` when it is destroyed: which, for a server with an I/O system, is some time after
- * protobuf_c_grpc_server_free(), when its connections are closed, and after it has stopped using its services. For what a
- * service of a library's own needs to outlive (the server's free is not at once). Called in the order of the calls. 0, or -1
- * if out of memory (nothing is kept; the caller frees `data`).
- */
-int protobuf_c_grpc_server_own(ProtobufCGrpcServer *server, void *data, void (*destroy)(void *data));
-
 /** The I/O system that the server runs on (NULL for a server without one); the server's own, not a new reference. */
 ProtobufCGrpcIoSystem *protobuf_c_grpc_server_io(const ProtobufCGrpcServer *server);
 
 /**
  * Have `func(server, data)` called when protobuf_c_grpc_server_shutdown() begins, before the first GOAWAY is sent: for what is
- * to say that the server is going away first (a health service answers NOT_SERVING). One hook: a second call replaces it;
- * NULL removes it. Not called by protobuf_c_grpc_server_free(). Whatever `data` is must live as long as the server.
+ * to say that the server is going away first (a health service answers NOT_SERVING). Any number of hooks, called in the order
+ * that they were added, and kept as long as the server; `data` must live as long as the server does (give a service that the
+ * server owns, if it is the service's). Not called by protobuf_c_grpc_server_free(). 0, or -1 if out of memory.
  */
-void protobuf_c_grpc_server_set_shutdown_hook(ProtobufCGrpcServer *server,
-					      void (*func)(ProtobufCGrpcServer *server, void *data), void *data);
+int protobuf_c_grpc_server_add_shutdown_hook(ProtobufCGrpcServer *server,
+					     void (*func)(ProtobufCGrpcServer *server, void *data), void *data);
 
 /** The number of connections that the server has now (accepted, and not yet closed). O(1); on the loop's thread. */
 size_t protobuf_c_grpc_server_n_connections(const ProtobufCGrpcServer *server);
@@ -180,15 +173,24 @@ typedef struct ProtobufCGrpcAddServiceOptions {
 	 * and may have several segments ("/api/v1/greeter"). Copied.
 	 */
 	const char *path;
+	/**
+	 * The server takes the service over: it calls the service's `destroy` (see ProtobufCAsyncSvc) when the server is
+	 * destroyed, which for a server with an I/O system is some time after protobuf_c_grpc_server_free(), when its
+	 * connections are closed and it uses the service no more. For a service that a library makes for the program (a
+	 * health service), which must live as long as the server and has no one to free it. Only if the service is
+	 * registered: if protobuf_c_grpc_server_try_add_service() fails it is still the caller's. Its `destroy` must be set.
+	 * (Added after `path`.)
+	 */
+	bool take_ownership;
 } ProtobufCGrpcAddServiceOptions;
 
 #define PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT \
-	{ sizeof(ProtobufCGrpcAddServiceOptions) }
+	{ sizeof(ProtobufCGrpcAddServiceOptions), NULL, false }
 
 /**
  * Register a service, which is looked up by its descriptor's full name, and
  * by its path (`options->path`, which `options` may leave out, or be NULL).
- * The server does not own the service, which must outlive it.
+ * The server does not own the service, which must outlive it, unless `options->take_ownership` says it does.
  *
  * What a handler is given:
  *  - a stream of requests is finished with end() only if the client sent all

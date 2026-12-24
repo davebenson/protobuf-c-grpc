@@ -327,12 +327,17 @@ protobuf_c_grpc_health_n_watchers(const ProtobufCGrpcHealth *health)
 }
 
 static void
-hs_unref(void *p)
+hs_unref(HealthSvc *hs)
 {
-	HealthSvc *hs = p;
-
 	if (--hs->refs == 0)
 		free(hs);
+}
+
+/* the server destroys the service it took over */
+static void
+hs_destroy(ProtobufCAsyncSvc *svc)
+{
+	hs_unref((HealthSvc *) svc);
 }
 
 static void
@@ -361,20 +366,25 @@ protobuf_c_grpc_health_attach(ProtobufCGrpcHealth *health, ProtobufCGrpcServer *
 	}
 	hs->svc = (Grpc__Health__V1__Health__AsyncSvc) GRPC__HEALTH__V1__HEALTH__ASYNC_SVC_INIT(health_);
 	hs->health = health;
+	hs->svc.base.destroy = hs_destroy;
 	hs->refs = 2;			/* the table's, and the server's: it is destroyed when the server is */
-	if (protobuf_c_grpc_server_own(server, hs, hs_unref) != 0) {
-		free(hs);
-		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED, "out of memory");
-		return -1;
-	}
-	if (protobuf_c_grpc_server_try_add_service(server, &hs->svc.base, NULL, error) != 0) {
-		hs->health = NULL;
-		hs_unref(hs);		/* the table's (the server's stays until it is destroyed) */
-		return -1;
+	{
+		ProtobufCGrpcAddServiceOptions ao = PROTOBUF_C_GRPC_ADD_SERVICE_OPTIONS_INIT;
+
+		ao.take_ownership = true;
+		if (protobuf_c_grpc_server_try_add_service(server, &hs->svc.base, &ao, error) != 0) {
+			free(hs);		/* the server did not take it */
+			return -1;
+		}
 	}
 	health->hs = hs;
 	health->server = server;
-	protobuf_c_grpc_server_set_shutdown_hook(server, server_shutdown_hook, hs);
+	if (protobuf_c_grpc_server_add_shutdown_hook(server, server_shutdown_hook, hs) != 0) {
+		/* (the service is there, and the table is attached; only the shutdown is not told of by itself) */
+		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
+			"out of memory: the shutdown of the server will not be told to the health table");
+		return -1;
+	}
 	return 0;
 }
 
