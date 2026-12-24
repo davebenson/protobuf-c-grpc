@@ -258,7 +258,7 @@ code is refined and measured again. In the order of work agreed (December 2026):
      answer is ignored, flap control, the first success is enough to begin; stops at the shutdown.
    - [ ] **The recent calls** (opt-in): the server's failures over a window, calls that do not finish; hysteresis; on the
      figures of `protobuf_c_grpc_server_get_load()`.
-   - [ ] `health` events and gauges.
+   - [x] `health_changed` and `health_probe` events, their log lines, and gauges in the Prometheus exporter (`t/health.c`, `t/health-metrics.c`).
    - [x] **ORCA, the server side** ([ORCA.md](ORCA.md); `t/orca.c`, `t/load.c`): opt-in per-call report in the trailers,
      `OpenRcaService`, recorders for the server and for a call, built-in `application_utilization`/rps/eps from
      `protobuf_c_grpc_server_get_load()` (the figures that health will share). Needs protobuf-c 1.5.3.

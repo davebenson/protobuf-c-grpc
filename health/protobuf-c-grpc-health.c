@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc-internal.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-health.h"
@@ -28,6 +29,7 @@ struct ProtobufCGrpcHealthProbeRun {
 	Probe *probe;			/* NULL once it is over (or the probe is gone): its outcome is then ignored */
 	int refs;
 	bool program_done;
+	uint64_t start_ns;
 };
 
 /* The probe of a service: runs, one at a time, with a wait between them. */
@@ -81,6 +83,15 @@ struct ProtobufCGrpcHealth {
 
 /* ---- what a service says ---- */
 
+static uint64_t
+clock_ns(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t) ts.tv_sec * 1000000000u + (uint64_t) ts.tv_nsec;
+}
+
 static ProtobufCGrpcHealthStatus
 effective(const ProtobufCGrpcHealth *h, const Entry *e)
 {
@@ -108,6 +119,29 @@ not_serving_reason(const ProtobufCGrpcHealth *h, const Entry *e)
 static void
 watchers_tell(ProtobufCGrpcHealth *h, Entry *e);
 
+/* Tell the server's observers (if there is a server, and one wants it). */
+static void
+emit_changed(const ProtobufCGrpcHealth *h, const Entry *e, ProtobufCGrpcHealthStatus old_status,
+	     ProtobufCGrpcHealthStatus now, const char *reason)
+{
+	ProtobufCGrpcEvent ev;
+
+	if (h->server == NULL || !OBS_WANTS(&h->server->obs, PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED))
+		return;
+	ev = (ProtobufCGrpcEvent) EVENT_INIT(PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED,
+					     now == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? PROTOBUF_C_GRPC_LOG_WARN
+										      : PROTOBUF_C_GRPC_LOG_INFO);
+	ev.is_server = 1;
+	ev.health_service = e->name;
+	ev.health_old_status = (int) old_status;
+	ev.health_new_status = (int) now;
+	ev.message = reason;
+	protobuf_c_grpc__obs_emit(&h->server->obs, &ev, NULL);
+}
+
+static void
+emit_probe(const Probe *p, int result, uint64_t duration_ns, const char *reason);
+
 /* Something that a service's answer depends on has changed: if the answer did, tell the program and the watchers. `why` is
  * what changed it, for a change to SERVING or to unknown; a change to NOT_SERVING says which source disagrees. */
 static void
@@ -121,6 +155,7 @@ refresh(ProtobufCGrpcHealth *h, Entry *e, const char *why)
 	e->shown = now;
 	reason = now == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? not_serving_reason(h, e) : why;
 	snprintf(e->reason, sizeof e->reason, "%s", now == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? reason : "");
+	emit_changed(h, e, old_status, now, reason);
 	if (h->options.changed != NULL)
 		h->options.changed(h, e->name, old_status, now, reason, h->options.changed_data);
 	watchers_tell(h, e);
@@ -176,6 +211,23 @@ entry_maybe_free(ProtobufCGrpcHealth *h, Entry *e)
 }
 
 /* ---- probes ---- */
+
+static void
+emit_probe(const Probe *p, int result, uint64_t duration_ns, const char *reason)
+{
+	ProtobufCGrpcEvent ev;
+
+	if (p->health->server == NULL || !OBS_WANTS(&p->health->server->obs, PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE))
+		return;
+	ev = (ProtobufCGrpcEvent) EVENT_INIT(PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE,
+					     result == 0 ? PROTOBUF_C_GRPC_LOG_DEBUG : PROTOBUF_C_GRPC_LOG_WARN);
+	ev.is_server = 1;
+	ev.health_service = p->entry->name;
+	ev.probe_result = result;
+	ev.duration_ns = duration_ns;
+	ev.message = result == 0 ? NULL : reason;
+	protobuf_c_grpc__obs_emit(&p->health->server->obs, &ev, NULL);
+}
 
 static void
 run_unref(ProtobufCGrpcHealthProbeRun *run)
@@ -264,6 +316,7 @@ probe_fire(void *arg)
 		}
 		run->probe = p;
 		run->refs = 2;			/* the library's, and the program's */
+		run->start_ns = clock_ns();
 		p->current = run;
 		p->phase = PROBE_RUNNING;
 		p->io->timer_start(p->io, p->timer, p->o.timeout_ms);
@@ -272,11 +325,14 @@ probe_fire(void *arg)
 		ProtobufCGrpcHealthProbeRun *run = p->current;
 
 		/* too long: given up, and counted as a failure; if its outcome comes it is ignored */
+		uint64_t run_start = run->start_ns;
+
 		p->current = NULL;
 		run->probe = NULL;
 		run_unref(run);
 		if (p->o.abandoned != NULL)
 			p->o.abandoned(p->health, p->entry->name, p->o.probe_data);
+		emit_probe(p, 2, clock_ns() - run_start, "probe timed out");
 		probe_record(p, false, "probe timed out");
 		probe_wait(p);
 	}
@@ -295,6 +351,7 @@ protobuf_c_grpc_health_probe_done(ProtobufCGrpcHealthProbeRun *run, bool ok, con
 		p->current = NULL;
 		run->probe = NULL;
 		p->io->timer_stop(p->io, p->timer);	/* its time is over */
+		emit_probe(p, ok ? 0 : 1, clock_ns() - run->start_ns, reason);
 		probe_record(p, ok, reason);
 		probe_wait(p);
 		run_unref(run);			/* the library's */
@@ -452,7 +509,7 @@ health_watch(Grpc__Health__V1__Health__AsyncSvc *svc, const Grpc__Health__V1__He
 		protobuf_c_push_stream_error(responses, &gone);
 		return;
 	}
-	io = protobuf_c_grpc_server_io(h->server);
+	io = h->server != NULL ? protobuf_c_grpc_server_io(h->server) : NULL;
 	e = find_or_make(h, req->service != NULL ? req->service : "");
 	w = calloc(1, sizeof *w);
 	if (e == NULL || w == NULL || io == NULL) {
@@ -587,11 +644,23 @@ hs_unref(HealthSvc *hs)
 		free(hs);
 }
 
-/* the server destroys the service it took over */
+/* the server destroys the service it took over: it is gone, and the table (which may live on) must not use it again, nor go on
+ * with its probes, which tell the server's observers */
 static void
 hs_destroy(ProtobufCAsyncSvc *svc)
 {
-	hs_unref((HealthSvc *) svc);
+	HealthSvc *hs = (HealthSvc *) svc;
+	ProtobufCGrpcHealth *h = hs->health;
+
+	if (h != NULL) {
+		Entry *e;
+
+		h->server = NULL;
+		for (e = h->entries; e != NULL; e = e->next)
+			if (e->probe != NULL)
+				probe_stop(e->probe);
+	}
+	hs_unref(hs);
 }
 
 static void
@@ -634,9 +703,17 @@ protobuf_c_grpc_health_attach(ProtobufCGrpcHealth *health, ProtobufCGrpcServer *
 	}
 	health->hs = hs;
 	health->server = server;
-	for (e = health->entries; e != NULL; e = e->next)	/* the probes that were set before: now they can run */
-		if (e->probe != NULL)
+	for (e = health->entries; e != NULL; e = e->next) {
+		/* what each service says is told to the observers now that there is a server: they have not heard of it */
+		if (e->present) {
+			ProtobufCGrpcHealthStatus now = effective(health, e);
+
+			emit_changed(health, e, PROTOBUF_C_GRPC_HEALTH_SERVICE_UNKNOWN, now,
+				     now == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? not_serving_reason(health, e) : "attached");
+		}
+		if (e->probe != NULL)		/* the probes that were set before: now they can run */
 			probe_start(e->probe, protobuf_c_grpc_server_io(server));
+	}
 	if (protobuf_c_grpc_server_add_shutdown_hook(server, server_shutdown_hook, hs) != 0) {
 		/* (the service is there, and the table is attached; only the shutdown is not told of by itself) */
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,

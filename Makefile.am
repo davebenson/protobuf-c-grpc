@@ -1149,6 +1149,12 @@ t_test_prometheus_labels_SOURCES = t/prometheus-labels.c
 nodist_t_test_prometheus_labels_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_prometheus_labels_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_prometheus_labels_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += t/test-health-metrics
+TESTS += t/test-health-metrics
+t_test_health_metrics_SOURCES = t/health-metrics.c
+t_test_health_metrics_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t
+t_test_health_metrics_LDADD = libprotobuf-c-grpc-prometheus.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/health-metrics.c
 endif
 if BUILD_UV_TESTS
 check_PROGRAMS += t/test-prometheus-uv

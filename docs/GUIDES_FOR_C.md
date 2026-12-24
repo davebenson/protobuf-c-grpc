@@ -512,7 +512,6 @@ Clients do no health checking.
 **To improve**
 
 * Deciding from the recent calls (the share that the server failed; calls that do not finish), as [HEALTH.md](HEALTH.md) designs.
-* Health `events` and gauges.
 * Health checking by the client (gRFC A17), as part of the balancing.
 * On protobuf-c before 1.5.3.
 

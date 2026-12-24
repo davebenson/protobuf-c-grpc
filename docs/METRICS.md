@@ -151,6 +151,16 @@ method has three histograms and a dozen counters for a server, as many for a
 client: with many methods, that is a lot of series, which Prometheus' relabeling
 can drop (`metric_relabel_configs`) where they are not wanted.
 
+**Health.** A server whose health service ([HEALTH.md](HEALTH.md)) is attached also has, for each service in its table (the label
+`service`; "" is the server as a whole), from the `health_changed` and `health_probe` events:
+
+| metric | |
+|---|---|
+| `grpc_server_health_serving{service}` | a gauge: 1 if the health service says SERVING, 0 if NOT_SERVING (none for a service that is taken out of the table) |
+| `grpc_server_health_probe_up{service}` | a gauge: whether the last run of its probe passed (only for a service that has a probe, once it has run) |
+| `grpc_server_health_probe_duration_seconds{service}` | a gauge: how long the last run took (the time that it was given, if it was given up) |
+| `grpc_server_health_probes_total{service,result}` | runs of the probe, by how they went: `passed`, `failed` or `timed_out` |
+
 **Which process is it?** The endpoint does not name its process in the labels, as Prometheus
 exporters do not: the server that scrapes it adds `instance` (the address it scraped) and `job` itself. For labels of
 your own on every series (`env`, `region`, the name of a replica), give `const_labels` in the options of the registry:

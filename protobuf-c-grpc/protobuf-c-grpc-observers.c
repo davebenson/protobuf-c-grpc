@@ -18,7 +18,7 @@ protobuf_c_grpc_event_kind_name(ProtobufCGrpcEventKind kind)
 		"drain", "protocol_error", "call_started", "call_ended", "call_rejected",
 		"stream_reset", "message_received", "message_sent", "message_error",
 		"call_headers", "validation_failed", "subchannel_state", "lb_addresses", "lb_resolve_failed",
-		"call_finished", "call_retry"
+		"call_finished", "call_retry", "health_changed", "health_probe"
 	};
 
 	return (unsigned) kind < PROTOBUF_C_GRPC_EVENT_N_KINDS ? names[kind] : "?";

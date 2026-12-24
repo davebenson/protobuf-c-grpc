@@ -1626,6 +1626,11 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_BINARY_DIR}/examples)
       target_link_libraries(test-prometheus-labels protobuf-c-grpc-prometheus protobuf-c-grpc)
       add_test(NAME prometheus-labels COMMAND test-prometheus-labels)
+
+      add_executable(test-health-metrics t/health-metrics.c)
+      target_include_directories(test-health-metrics PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/t)
+      target_link_libraries(test-health-metrics protobuf-c-grpc-prometheus protobuf-c-grpc)
+      add_test(NAME health-metrics COMMAND test-health-metrics)
     endif()
 
     if(TARGET protobuf-c-grpc-otlp)

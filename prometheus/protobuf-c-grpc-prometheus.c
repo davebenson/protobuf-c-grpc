@@ -46,8 +46,20 @@ typedef struct ServiceEntry {
 
 typedef struct OtelEntry OtelEntry;
 
+/* What the health service of a server says of a service, and how its probe does (HEALTH_CHANGED and HEALTH_PROBE events) */
+typedef struct HealthGauge {
+	char *service;
+	int serving;			/* 1 SERVING, 0 NOT_SERVING */
+	int have_probe;			/* a run of its probe has been told of */
+	int probe_up;			/* the last run passed */
+	double probe_seconds;		/* how long the last run took */
+	uint64_t probes[3];		/* runs that passed, failed, and took too long */
+	struct HealthGauge *next;
+} HealthGauge;
+
 typedef struct {
 	ServiceEntry *head, *tail;
+	HealthGauge *health;		/* a server's, under the lock of the registry */
 	OtelEntry *ohead, *otail;
 	Counter opened, closed, connect_failed;
 	/* a client's subchannels in each state now (idle, connecting, ready, backoff: gauges), and whether there
@@ -489,6 +501,17 @@ protobuf_c_grpc_prometheus_free(ProtobufCGrpcPrometheus *p)
 		}
 	}
 	for (r = 0; r < 2; r++) {
+		HealthGauge *g = p->role[r].health;
+
+		while (g != NULL) {
+			HealthGauge *next = g->next;
+
+			free(g->service);
+			free(g);
+			g = next;
+		}
+	}
+	for (r = 0; r < 2; r++) {
 		OtelEntry *e = p->role[r].ohead;
 
 		while (e != NULL) {
@@ -864,6 +887,47 @@ pu_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
 	case PROTOBUF_C_GRPC_EVENT_LB_RESOLVE_FAILED:
 		atomic_fetch_add_explicit(&c->role->lb_resolve_failures, 1, memory_order_relaxed);
 		break;
+	case PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED:
+	case PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE: {
+		HealthGauge **pp, *g;
+
+		if (ev->health_service == NULL)
+			break;
+		pthread_mutex_lock(&p->mu);
+		for (pp = &c->role->health; *pp != NULL && strcmp((*pp)->service, ev->health_service) != 0; pp = &(*pp)->next)
+			;
+		g = *pp;
+		if (g == NULL && !(ev->kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED && ev->health_new_status == 3)) {
+			g = calloc(1, sizeof *g);
+			if (g != NULL && (g->service = strdup(ev->health_service)) == NULL) {
+				free(g);
+				g = NULL;
+			}
+			if (g != NULL) {
+				g->next = c->role->health;
+				c->role->health = g;
+				pp = &c->role->health;
+			}
+		}
+		if (g != NULL && ev->kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED) {
+			if (ev->health_new_status == 3) {	/* it is not in the table any more: no gauge */
+				for (pp = &c->role->health; *pp != g; pp = &(*pp)->next)
+					;
+				*pp = g->next;
+				free(g->service);
+				free(g);
+			} else {
+				g->serving = ev->health_new_status == 1;
+			}
+		} else if (g != NULL) {
+			g->have_probe = 1;
+			g->probe_up = ev->probe_result == 0;
+			g->probe_seconds = (double) ev->duration_ns / 1e9;
+			g->probes[(unsigned) ev->probe_result < 3 ? ev->probe_result : 1]++;
+		}
+		pthread_mutex_unlock(&p->mu);
+		break;
+	}
 	default:
 		break;
 	}
@@ -958,7 +1022,9 @@ observer_new(ProtobufCGrpcPrometheus *p, bool server,
 	b->c.prom = p;
 	b->c.role = &p->role[server ? ROLE_SERVER : ROLE_CLIENT];
 	b->c.inner = inner;
-	b->base.interest = inner->interest | PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED);
+	b->base.interest = inner->interest | PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_CALL_FINISHED) |
+			   (server ? PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED) |
+				     PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE) : 0);
 	b->base.wants_duration = 1;
 	b->base.event = pu_event;
 	b->base.service_added = pu_service_added;
@@ -1521,7 +1587,8 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 	int f;
 
 	if (role->head == NULL && role->ohead == NULL && load(&role->opened) == 0 &&
-	    load(&role->closed) == 0 && load(&role->connect_failed) == 0 && load(&role->subchannels_seen) == 0)
+	    load(&role->closed) == 0 && load(&role->connect_failed) == 0 && load(&role->subchannels_seen) == 0 &&
+	    role->health == NULL)
 		return;
 	if (STYLE_OTEL && role->ohead != NULL)
 		render_otel(b, p, which);
@@ -1623,6 +1690,46 @@ render_role(Buf *b, ProtobufCGrpcPrometheus *p, int which)
 	snprintf(help, sizeof help, "Total number of connections of the %s that ended.", who);
 	family(b, name, "counter", help);
 	plain_sample(b, name, load(&role->closed));
+	if (which == ROLE_SERVER && role->health != NULL) {
+		const HealthGauge *g;
+		static const char *const results[3] = { "passed", "failed", "timed_out" };
+		unsigned k;
+
+		family(b, "grpc_server_health_serving", "gauge",
+		       "Whether the health service of the server says that the service is serving (1) or not (0).");
+		for (g = role->health; g != NULL; g = g->next) {
+			buf_printf(b, "grpc_server_health_serving{service=\"");
+			buf_label_value(b, g->service);
+			buf_printf(b, "\"%s} %d\n", b->consts, g->serving);
+		}
+		family(b, "grpc_server_health_probe_up", "gauge",
+		       "Whether the last run of the health probe of the service passed (1) or not (0).");
+		for (g = role->health; g != NULL; g = g->next) {
+			if (!g->have_probe)
+				continue;
+			buf_printf(b, "grpc_server_health_probe_up{service=\"");
+			buf_label_value(b, g->service);
+			buf_printf(b, "\"%s} %d\n", b->consts, g->probe_up);
+		}
+		family(b, "grpc_server_health_probe_duration_seconds", "gauge",
+		       "How long the last run of the health probe of the service took (the time that it was given, if it was given up).");
+		for (g = role->health; g != NULL; g = g->next) {
+			if (!g->have_probe)
+				continue;
+			buf_printf(b, "grpc_server_health_probe_duration_seconds{service=\"");
+			buf_label_value(b, g->service);
+			buf_printf(b, "\"%s} %.6f\n", b->consts, g->probe_seconds);
+		}
+		family(b, "grpc_server_health_probes_total", "counter",
+		       "Total number of runs of the health probe of the service, by how they went.");
+		for (g = role->health; g != NULL; g = g->next)
+			for (k = 0; g->have_probe && k < 3; k++) {
+				buf_printf(b, "grpc_server_health_probes_total{service=\"");
+				buf_label_value(b, g->service);
+				buf_printf(b, "\",result=\"%s\"%s} %llu\n", results[k], b->consts,
+					   (unsigned long long) g->probes[k]);
+			}
+	}
 	if (which == ROLE_CLIENT) {
 		family(b, "grpc_client_connect_failures_total", "counter",
 		       "Total number of connection attempts of the client that failed or timed out.");

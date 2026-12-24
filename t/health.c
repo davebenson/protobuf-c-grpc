@@ -11,6 +11,7 @@
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-health.h"
+#include "protobuf-c-grpc/protobuf-c-grpc-log.h"
 #include "health.svc.pb-c.h"
 #include "free-port.h"
 #include "loop-backend.h"
@@ -79,13 +80,57 @@ on_changed(ProtobufCGrpcHealth *health, const char *service, ProtobufCGrpcHealth
 
 /* ---- the server, and a client of it ---- */
 
+/* what the observers of the server were told of health */
+typedef struct {
+	unsigned n;
+	struct {
+		int kind;
+		char service[32], message[64], text[400];
+		int old_status, new_status, probe_result;
+		uint64_t duration_ns;
+		int level;
+	} e[32];
+} HealthEvents;
+
+static HealthEvents events;
+static bool events_wanted;
+
+static void
+on_event(ProtobufCGrpcObserver *self, const ProtobufCGrpcEvent *ev)
+{
+	unsigned i = events.n++;
+
+	(void) self;
+	if (i >= 32)
+		return;
+	events.e[i].kind = (int) ev->kind;
+	snprintf(events.e[i].service, sizeof events.e[i].service, "%s", ev->health_service != NULL ? ev->health_service : "?");
+	snprintf(events.e[i].message, sizeof events.e[i].message, "%s", ev->message != NULL ? ev->message : "");
+	events.e[i].old_status = ev->health_old_status;
+	events.e[i].new_status = ev->health_new_status;
+	events.e[i].probe_result = ev->probe_result;
+	events.e[i].duration_ns = ev->duration_ns;
+	events.e[i].level = (int) ev->level;
+	protobuf_c_grpc_event_format(ev, PROTOBUF_C_GRPC_LOG_TEXT, sizeof events.e[i].text, events.e[i].text);
+}
+
+static ProtobufCGrpcObserver health_observer = {
+	PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED) | PROTOBUF_C_GRPC_EVENT_BIT(PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE),
+	0, on_event
+};
+
 static ProtobufCGrpcServer *
 start(ProtobufCGrpcHealth *health, unsigned port)
 {
 	ProtobufCGrpcServerOptions so = PROTOBUF_C_GRPC_SERVER_OPTIONS_INIT;
 	ProtobufCGrpcServer *server;
 	ProtobufCError error = PROTOBUF_C_ERROR_INIT;
+	ProtobufCGrpcObserver *observers[] = { &health_observer };
 
+	if (events_wanted) {
+		so.observers = observers;
+		so.n_observers = 1;
+	}
 	so.io = test_loop_new_io(loop);
 	server = protobuf_c_grpc_server_new(&so);
 	test_assert(server != NULL);
@@ -585,8 +630,14 @@ test_probe_async(void)
 	{
 		ProtobufCGrpcHealthProbeRun *under_way = tp.held;
 
+		unsigned runs;
+
 		protobuf_c_grpc_server_free(server);
 		spin(100);
+		/* the server is destroyed (nothing held it): the probes stop with it, though the table is still there */
+		runs = tp.n_runs;
+		spin(300);
+		test_assert(tp.n_runs == runs && tp.n_abandoned >= 2);
 		protobuf_c_grpc_health_free(health);
 		protobuf_c_grpc_health_probe_done(under_way, true, NULL);
 	}
@@ -666,6 +717,103 @@ test_probe_and_manual(void)
 	puts("health: a probe and the program both have to say SERVING, a name that goes takes its probe, and a shutdown stops the probes ok");
 }
 
+/* events: each change of what a service says, with why, and each run of a probe, with how it went */
+static void
+test_events(void)
+{
+	ProtobufCGrpcHealthProbeOptions po;
+	TestProbe tp;
+	ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);
+	ProtobufCGrpcServer *server;
+	unsigned port = test_free_port();
+	unsigned i, passed = 0, failed = 0, timed_out = 0, changes_to_serving = 0;
+	bool saw_attach_unknown = false, saw_waiting = false, saw_probe_reason = false, saw_text_changed = false, saw_text_probe = false;
+
+	memset(&events, 0, sizeof events);
+	events_wanted = true;
+	memset(&tp, 0, sizeof tp);
+	tp.sync = true;
+	tp.sync_ok = true;
+	po = probe_options(&tp);
+	po.failures_to_unhealthy = 1;
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Db", &po) == 0);
+	server = start(health, port);
+
+	/* the table was attached: what each service says is told, as the first of it */
+	test_assert(events.n >= 2);
+	for (i = 0; i < 2; i++) {
+		test_assert(events.e[i].kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED && events.e[i].old_status == UNKNOWN_SERVICE &&
+			    events.e[i].new_status == NOT_SERVING);
+		if (strcmp(events.e[i].service, "") == 0 && strcmp(events.e[i].message, "set by the program") == 0)
+			saw_attach_unknown = true;
+		if (strcmp(events.e[i].service, "example.Db") == 0 && strcmp(events.e[i].message, "waiting for the first probe") == 0)
+			saw_waiting = true;
+	}
+	test_assert(saw_attach_unknown && saw_waiting);
+
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Db") == SERVING, 3000);
+	tp.sync_ok = false;
+	tp.fail_reason = "the cache is cold";
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Db") == NOT_SERVING, 3000);
+	tp.sync = false;			/* now it hangs: a run that is given up */
+	WAIT_FOR(tp.n_abandoned >= 1, 3000);
+	protobuf_c_grpc_health_probe_done(tp.held, true, NULL);		/* (the late answer: nothing) */
+	tp.held = NULL;
+	test_assert(protobuf_c_grpc_health_set_status(health, "example.Part", SERVING) == 0);
+	test_assert(protobuf_c_grpc_health_set_status(health, "", SERVING) == 0);
+
+	for (i = 0; i < events.n && i < 32; i++) {
+		if (events.e[i].kind == PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE) {
+			test_assert(strcmp(events.e[i].service, "example.Db") == 0);
+			if (events.e[i].probe_result == 0) {
+				passed++;
+				test_assert(events.e[i].level == PROTOBUF_C_GRPC_LOG_DEBUG);
+			} else if (events.e[i].probe_result == 1) {
+				failed++;
+				test_assert(events.e[i].level == PROTOBUF_C_GRPC_LOG_WARN);
+				if (strcmp(events.e[i].message, "the cache is cold") == 0)
+					saw_probe_reason = true;
+			} else {
+				timed_out++;
+				test_assert(events.e[i].duration_ns >= 100 * 1000000u && strcmp(events.e[i].message, "probe timed out") == 0);
+			}
+			if (strstr(events.e[i].text, "health_probe") != NULL && strstr(events.e[i].text, "service=example.Db") != NULL &&
+			    strstr(events.e[i].text, "result=") != NULL)
+				saw_text_probe = true;
+		} else if (events.e[i].new_status == SERVING) {
+			changes_to_serving++;
+			test_assert(events.e[i].level == PROTOBUF_C_GRPC_LOG_INFO);
+		} else if (events.e[i].new_status == NOT_SERVING) {
+			test_assert(events.e[i].level == PROTOBUF_C_GRPC_LOG_WARN);
+		}
+		if (events.e[i].kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED &&
+		    strstr(events.e[i].text, "health_changed") != NULL && strstr(events.e[i].text, "was=not_serving") != NULL &&
+		    strstr(events.e[i].text, "now=serving") != NULL)
+			saw_text_changed = true;
+	}
+	test_assert(passed >= 1 && failed >= 1 && timed_out >= 1 && saw_probe_reason);
+	test_assert(changes_to_serving >= 3);	/* the probe's first success, "example.Part" (new: from unknown), and "" */
+	test_assert(saw_text_changed && saw_text_probe);
+
+	/* the shutdown is told with its reason */
+	events.n = 0;
+	protobuf_c_grpc_server_shutdown(server, 300, NULL, NULL);
+	{
+		bool shutting = false;
+
+		for (i = 0; i < events.n && i < 32; i++)
+			if (events.e[i].kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED && strcmp(events.e[i].message, "shutting down") == 0 &&
+			    events.e[i].new_status == NOT_SERVING)
+				shutting = true;
+		test_assert(shutting);
+	}
+	events_wanted = false;
+	protobuf_c_grpc_server_free(server);
+	spin(100);
+	protobuf_c_grpc_health_free(health);
+	puts("health: the observers are told of every change with why, and of every run of a probe with how it went ok");
+}
+
 int
 main(void)
 {
@@ -679,5 +827,6 @@ main(void)
 	test_probe_flap();
 	test_probe_async();
 	test_probe_and_manual();
+	test_events();
 	return 0;
 }

@@ -157,6 +157,16 @@ typedef enum ProtobufCGrpcEventKind {
 	 *  `status` and `message` are those of the attempt that ended; for waiting for a connection, `message`
 	 *  says why there is none. INFO. */
 	PROTOBUF_C_GRPC_EVENT_CALL_RETRY,
+	/** What the health service (protobuf-c-grpc-health.h, docs/HEALTH.md) says of a service has changed, or it was first said (when the
+	 *  table is attached to the server, for each service that it has): `health_service`, from `health_old_status` to
+	 *  `health_new_status` (the numbers of the protocol: 1 SERVING, 2 NOT_SERVING, 3 SERVICE_UNKNOWN: it is not in the table), and `message`
+	 *  says why (for NOT_SERVING the first source that says so: "set by the program", "shutting down", what its probe said). A server's.
+	 *  INFO; WARN for a change to NOT_SERVING. */
+	PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED,
+	/** A run of a service's health probe is over: `health_service`, `probe_result` (0 it passed, 1 it failed, 2 it took too long and
+	 *  was given up), `duration_ns` (how long it took, or the time it was given), and `message` (the probe's reason for failing). A
+	 *  server's. DEBUG for a pass, WARN for the others. */
+	PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE,
 
 	PROTOBUF_C_GRPC_EVENT_N_KINDS
 } ProtobufCGrpcEventKind;
@@ -256,6 +266,12 @@ typedef struct ProtobufCGrpcEvent {
 	 *  the following), transparent retries (of a refused stream), and hedges. The attempts that never
 	 *  left the client (see wait for ready) are none of them. 0 for the other events. */
 	unsigned n_retries, n_transparent_retries, n_hedges;
+	/** HEALTH_CHANGED and HEALTH_PROBE: the service (full name; "" is the server as a whole), valid during the call only. NULL for the others. */
+	const char *health_service;
+	/** HEALTH_CHANGED: what it said, and says (1 SERVING, 2 NOT_SERVING, 3 SERVICE_UNKNOWN). 0 for the other events. */
+	int health_old_status, health_new_status;
+	/** HEALTH_PROBE: 0 it passed, 1 it failed, 2 it took too long. */
+	int probe_result;
 } ProtobufCGrpcEvent;
 
 typedef struct ProtobufCGrpcObserver ProtobufCGrpcObserver;

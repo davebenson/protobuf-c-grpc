@@ -4,7 +4,7 @@
 (`protobuf-c-grpc-health.h`, `t/health.c`; for now with protobuf-c 1.5.3, like the service-config one): `Check` and
 `Watch` answer from a table of names and statuses that the program keeps with `set_status()`, the server's
 graceful shutdown says `NOT_SERVING` for all of it before the first GOAWAY, and the program may be told of every
-change. **Still design**, below: the recent calls, and the events and gauges. See [TODO.md](TODO.md), item 4.
+change. The events and the gauges are there too. **Still design**, below: the recent calls. See [TODO.md](TODO.md), item 4.
 
     ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);   /* "" starts as NOT_SERVING */
     protobuf_c_grpc_health_attach(health, server, NULL);               /* the server answers Health from it */
@@ -159,11 +159,18 @@ does not override a failing probe.
 
 ## Observing it
 
-* `health` events (see [EVENTS.md](EVENTS.md)): each change of a service's
-  status, with the source and the reason. Log these; they are how you find out
-  *why* the balancer stopped sending you traffic.
-* Gauges in [METRICS.md](METRICS.md) for each service: the current status, and
-  the probe's last result and duration, and the window's error rate.
+**Implemented.** The server's observers ([EVENTS.md](EVENTS.md)) are told:
+
+* `health_changed`: each change of what a service says, with the source that is to blame ("set by the program", "shutting down", what its
+  probe said, "waiting for the first probe"); and, when the table is attached to the server, what each service says to begin with. WARN
+  for a change to `NOT_SERVING`: log these; they are how you find out *why* the balancer stopped sending you traffic.
+* `health_probe`: each run of a probe, how it went and how long it took (DEBUG for a pass, WARN for the others).
+
+The text log writes them as
+`WARN health_changed side=server service=example.Db was=serving now=not_serving msg="the database does not answer"` and
+`WARN health_probe side=server service=example.Db result=timed_out dur=2.000s msg="probe timed out"`. The Prometheus exporter ([METRICS.md](METRICS.md))
+makes gauges from them for each service: `grpc_server_health_serving`, `grpc_server_health_probe_up`,
+`grpc_server_health_probe_duration_seconds` and a counter of runs by result. (The window's error rate will join them with the recent calls.)
 
 ## What it is not
 

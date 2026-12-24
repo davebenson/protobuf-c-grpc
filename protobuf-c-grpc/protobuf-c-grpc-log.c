@@ -232,6 +232,18 @@ format_event(const ProtobufCGrpcEvent *ev, ProtobufCGrpcLogFormat format, size_t
 		field_u64(&f, "added", ev->n_added);
 		field_u64(&f, "removed", ev->n_removed);
 	}
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED || ev->kind == PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE)
+		field_str(&f, "service", ev->health_service != NULL ? ev->health_service : "");
+	if (ev->kind == PROTOBUF_C_GRPC_EVENT_HEALTH_CHANGED) {
+		static const char *const names[4] = { "unknown", "serving", "not_serving", "service_unknown" };
+
+		field_str(&f, "was", names[(unsigned) ev->health_old_status < 4 ? ev->health_old_status : 0]);
+		field_str(&f, "now", names[(unsigned) ev->health_new_status < 4 ? ev->health_new_status : 0]);
+	} else if (ev->kind == PROTOBUF_C_GRPC_EVENT_HEALTH_PROBE) {
+		static const char *const results[3] = { "passed", "failed", "timed_out" };
+
+		field_str(&f, "result", results[(unsigned) ev->probe_result < 3 ? ev->probe_result : 1]);
+	}
 	if (ev->path != NULL)
 		field_str(&f, "path", ev->path);
 	if (ev->headers != NULL && ev->n_headers > 0)
