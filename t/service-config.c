@@ -120,6 +120,27 @@ test_lb(void)
 	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"errorUtilizationPenalty\": -1}}]}", "errorUtilizationPenalty", NULL);
 	refused("{\"loadBalancingConfig\": [{\"weighted_round_robin\": {\"blackout\": \"1s\"}}]}", "no setting", NULL);
 
+	/* least_request, with its default and with a choice count */
+	c = parse("{\"loadBalancingConfig\": [{\"least_request_experimental\": {}}]}");
+	lb = protobuf_c_grpc_service_config_new_lb_policy(c);
+	test_assert(lb != NULL && strcmp(lb->name, "least_request") == 0);
+	lb->destroy(lb);
+	protobuf_c_grpc_service_config_free(c);
+	c = parse("{\"loadBalancingConfig\": [{\"least_request_experimental\": {\"choiceCount\": 4}}]}");
+	lb = protobuf_c_grpc_service_config_new_lb_policy(c);
+	test_assert(lb != NULL && strcmp(lb->name, "least_request") == 0);
+	lb->destroy(lb);
+	protobuf_c_grpc_service_config_free(c);
+	c = parse("{\"loadBalancingConfig\": [{\"least_request_experimental\": {\"choiceCount\": 50}}]}");	/* 10 */
+	lb = protobuf_c_grpc_service_config_new_lb_policy(c);
+	test_assert(lb != NULL);
+	lb->destroy(lb);
+	protobuf_c_grpc_service_config_free(c);
+	refused("{\"loadBalancingConfig\": [{\"least_request_experimental\": {\"choiceCount\": 1}}]}", "choiceCount", NULL);
+	refused("{\"loadBalancingConfig\": [{\"least_request_experimental\": {\"choiceCount\": 2.5}}]}", "choiceCount", NULL);
+	refused("{\"loadBalancingConfig\": [{\"least_request_experimental\": {\"choiceCount\": \"2\"}}]}", "choiceCount", NULL);
+	refused("{\"loadBalancingConfig\": [{\"least_request_experimental\": {\"choices\": 2}}]}", "no setting", NULL);
+
 	refused("{\"loadBalancingConfig\": [{\"xds\": {}}]}", "no policy that we have", NULL);
 	refused("{\"loadBalancingConfig\": [{}]}", "names no policy", NULL);
 	refused("{\"loadBalancingConfig\": [{\"roundrobin\": {}}]}", "roundrobin", NULL);

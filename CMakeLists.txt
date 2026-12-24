@@ -550,7 +550,7 @@ if(PROTOVALIDATE_FOUND)
 endif()
 option(WITH_LB "Build the client-side load balancer" ON)
 if(WITH_LB)
-  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c)
+  add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c lb/protobuf-c-grpc-lb-least-request.c)
   target_include_directories(protobuf-c-grpc-lb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-c-grpc)
   target_link_libraries(protobuf-c-grpc-lb PUBLIC protobuf-c-grpc PRIVATE Threads::Threads)
@@ -1437,6 +1437,16 @@ if(BUILD_TESTS)
           protobuf-c-grpc-lb protobuf-c-grpc-${lib})
         add_test(NAME lb-${backend} COMMAND test-lb-${backend})
         set_tests_properties(lb-${backend} PROPERTIES TIMEOUT 60)
+
+        add_executable(test-least-request t/least-request.c
+          t/loop-backend-${backend}.c
+          ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.pb-c.c ${CMAKE_CURRENT_BINARY_DIR}/examples/greeter.svc.pb-c.c)
+        target_include_directories(test-least-request PRIVATE
+          ${CMAKE_CURRENT_SOURCE_DIR}/t
+          ${CMAKE_CURRENT_BINARY_DIR}/examples)
+        target_link_libraries(test-least-request protobuf-c-grpc-lb protobuf-c-grpc-${lib})
+        add_test(NAME least-request COMMAND test-least-request)
+        set_tests_properties(least-request PROPERTIES TIMEOUT 120)
 
         if(PROTOBUF_C_HAS_FEATURES)
           add_executable(test-wrr t/wrr.c

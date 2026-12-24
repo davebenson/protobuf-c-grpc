@@ -17,7 +17,7 @@ was found by reading it and has not been tested.
 | [Cancellation](#cancellation) | Clients and handlers |
 | [Compression](#compression) | Supported: negotiated, ranked, per call |
 | [Custom Backend Metrics](#custom-backend-metrics) | Supported (ORCA; needs protobuf-c 1.5.3): server reports, `weighted_round_robin` |
-| [Custom Load Balancing Policies](#custom-load-balancing-policies) | Supported (optional library): `pick_first`, `round_robin`, `weighted_round_robin`, your own |
+| [Custom Load Balancing Policies](#custom-load-balancing-policies) | Supported (optional library): `pick_first`, `round_robin`, `least_request`, `weighted_round_robin`, your own |
 | [Custom Name Resolution](#custom-name-resolution) | Supported (optional library): static list, DNS, your own |
 | [Deadlines](#deadlines) | Mostly supported |
 | [Debugging](#debugging) | Events and a log for connections and calls; statistics; no channelz |
@@ -240,7 +240,7 @@ policy is told of each call's report and can ask for the out-of-band streams, an
 
 **To improve**
 
-* `least_request` (gRFC A48), which needs no reports.
+* More of A58 and A48's neighbours: outlier detection, and the other policies that gRPC has.
 
 ## Custom Load Balancing Policies
 
@@ -252,16 +252,16 @@ Supported by the optional `protobuf-c-grpc-lb` library: see
 
 A policy is a struct of three functions: `update` (the subchannels now, in the
 resolver's order), `pick` (the subchannel for a new call, or NULL to fail it) and
-`destroy`. `pick_first` and `round_robin` are the two that come with it; each is
-about 60 lines, as examples. A client that does not use the library has one
-connection to one server, as before.
+`destroy`; and, for one that balances by load, `call_finished` (a call ended, with its
+status and the backend's [ORCA report](#custom-backend-metrics)), the number of calls under
+way on a subchannel, and `oob_interval_ms`/`oob_report` (reports from the backends out of
+band). `pick_first`, `round_robin`, `least_request` and `weighted_round_robin` come with
+it; the first two are about 60 lines each, as examples. A client that does not use the
+library has one connection to one server, as before.
 
 **To improve**
 
-* A policy is not told when a call ends, so it cannot balance by load (least
-  requests, or by [backend metrics](#custom-backend-metrics)).
-* Weights (`ProtobufCGrpcLbAddress::weight` is kept and not used), subsetting and
-  outlier detection.
+* `ProtobufCGrpcLbAddress::weight` is kept and not used; no subsetting; no outlier detection.
 
 ## Custom Name Resolution
 

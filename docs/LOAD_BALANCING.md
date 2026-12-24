@@ -259,6 +259,15 @@ ready. (gRPC's `round_robin`.)
 It balances *calls*, so a long-lived stream stays where it started. It does not know
 how loaded a server is.
 
+### `least_request`
+
+`protobuf_c_grpc_lb_policy_least_request_new(&options)`. For each call, `choice_count` (2 to 10; 2 by default) of
+the ready subchannels are drawn at random, and the call goes to the one with the fewest calls under way (the first
+drawn, if they are equal): "the power of two choices". A backend that calls pile up on gets fewer, and it needs
+nothing from the backend, so it works against any server. (gRPC's `least_request`, gRFC A48; in a service config
+`least_request_experimental` with `choiceCount`.) While none is ready it waits for one that is connecting, as `round_robin`
+does.
+
 ### `weighted_round_robin`
 
 `protobuf_c_grpc_lb_policy_weighted_round_robin_new(&options)`. Like `round_robin`, but each ready subchannel gets a share

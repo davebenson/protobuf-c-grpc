@@ -257,7 +257,7 @@ code is refined and measured again. In the order of work agreed (December 2026):
    - [x] **ORCA, the policy interface**: `call_finished` (status and the parsed report of the trailers), the subchannel's
      `n_calls`, and `oob_interval_ms`/`oob_report`, with the client running the out-of-band streams (`t/lb-orca.c`).
    - [x] **ORCA, `weighted_round_robin`** (A58): `lb/protobuf-c-grpc-lb-wrr.c`, `t/wrr.c`; the service config selects it.
-   - [ ] **`least_request`** (A48): the policy over `n_calls` (power of two choices); needs no ORCA.
+   - [x] **`least_request`** (A48): `lb/protobuf-c-grpc-lb-least-request.c`, `t/least-request.c`; needs no ORCA.
    - [ ] **Load shedding / back-pressure** from finer stats (queue depth, wait time, per method): health is a first source,
      not the mechanism.
 5. [ ] **Channelz**, `grpc.channelz.v1`, over the statistics that the server and the client keep, for

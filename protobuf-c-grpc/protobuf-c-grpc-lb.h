@@ -221,6 +221,28 @@ ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_new(void);
  *  with the reason in `error` (may be NULL). */
 ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_round_robin_try_new(ProtobufCError *error);
 
+/** The settings of `least_request` (gRFC A48). */
+typedef struct ProtobufCGrpcLbLeastRequestOptions {
+	/** sizeof(ProtobufCGrpcLbLeastRequestOptions). */
+	size_t struct_size;
+	/** How many ready subchannels are looked at for each call: 2 to 10 (more is 10). 2 in INIT. */
+	unsigned choice_count;
+} ProtobufCGrpcLbLeastRequestOptions;
+
+#define PROTOBUF_C_GRPC_LB_LEAST_REQUEST_OPTIONS_INIT { sizeof(ProtobufCGrpcLbLeastRequestOptions), 2 }
+
+/**
+ * gRPC's `least_request` (gRFC A48), "the power of two choices": for each call, `choice_count` of the ready subchannels are
+ * drawn at random, and the call goes to the one with the fewest calls under way (the first drawn, if they are equal). Unlike
+ * `round_robin` it follows what a backend is doing, so a slow one that calls pile up on gets fewer; unlike
+ * `weighted_round_robin` it needs nothing from the backend. While none is ready it waits for one that is connecting, as
+ * `round_robin` does. `options` NULL: the defaults.
+ */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_least_request_new(const ProtobufCGrpcLbLeastRequestOptions *options);
+/** The same, but a failure is returned: NULL, with the reason in `error` (may be NULL). */
+ProtobufCGrpcLbPolicy *protobuf_c_grpc_lb_policy_least_request_try_new(const ProtobufCGrpcLbLeastRequestOptions *options,
+								       ProtobufCError *error);
+
 /** The settings of `weighted_round_robin` (gRFC A58); the INIT has the spec's defaults. */
 typedef struct ProtobufCGrpcLbWeightedRoundRobinOptions {
 	/** sizeof(ProtobufCGrpcLbWeightedRoundRobinOptions). */

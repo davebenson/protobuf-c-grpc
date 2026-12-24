@@ -20,7 +20,7 @@ typedef struct {
 	ProtobufCGrpcWaitForReady wait_for_ready;	/* DEFAULT: it does not say */
 } Entry;
 
-typedef enum { LB_NONE, LB_PICK_FIRST, LB_ROUND_ROBIN, LB_WEIGHTED_ROUND_ROBIN } LbKind;
+typedef enum { LB_NONE, LB_PICK_FIRST, LB_ROUND_ROBIN, LB_WEIGHTED_ROUND_ROBIN, LB_LEAST_REQUEST } LbKind;
 
 struct ProtobufCGrpcServiceConfig {
 	Entry *entries;
@@ -28,6 +28,7 @@ struct ProtobufCGrpcServiceConfig {
 	size_t cap_entries;
 	LbKind lb;
 	ProtobufCGrpcLbWeightedRoundRobinOptions wrr;	/* if lb is LB_WEIGHTED_ROUND_ROBIN */
+	ProtobufCGrpcLbLeastRequestOptions lr;		/* if it is LB_LEAST_REQUEST */
 	unsigned max_tokens;		/* 0: no throttling */
 	double token_ratio;
 };
@@ -274,6 +275,28 @@ read_wrr(Parse *p, const Google__Protobuf__Struct *st, ProtobufCGrpcLbWeightedRo
 	return true;
 }
 
+/* the settings of least_request (gRFC A48): `choiceCount`, a whole number from 2 (more than 10 is 10) */
+static bool
+read_least_request(Parse *p, const Google__Protobuf__Struct *st, ProtobufCGrpcLbLeastRequestOptions *o)
+{
+	for (size_t i = 0; st != NULL && i < st->n_fields; i++) {
+		const char *key = st->fields[i]->key;
+		const Google__Protobuf__Value *v = st->fields[i]->value;
+
+		if (v == NULL)
+			continue;
+		if (strcmp(key, "choiceCount") == 0) {
+			if (v->kind_case != GOOGLE__PROTOBUF__VALUE__KIND_NUMBER_VALUE || !(v->number_value >= 2) ||
+			    v->number_value != (double) (uint64_t) v->number_value)
+				return FAIL(p, "least_request.choiceCount must be a whole number, 2 or more");
+			o->choice_count = v->number_value > 10 ? 10 : (unsigned) v->number_value;
+		} else if (!p->options.ignore_unknown) {
+			return FAIL(p, "least_request has no setting \"%s\"", key);
+		}
+	}
+	return true;
+}
+
 /* the first policy of the list that we have; the old single-policy field if there is no list */
 static bool
 read_lb(Parse *p, const ServiceConfigMsg *m)
@@ -297,6 +320,15 @@ read_lb(Parse *p, const ServiceConfigMsg *m)
 		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_ROUND_ROBIN:
 			c->lb = LB_ROUND_ROBIN;
 			break;
+		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_LEAST_REQUEST_EXPERIMENTAL: {
+			ProtobufCGrpcLbLeastRequestOptions o = PROTOBUF_C_GRPC_LB_LEAST_REQUEST_OPTIONS_INIT;
+
+			if (!read_least_request(p, l->least_request_experimental, &o))
+				return false;
+			c->lr = o;
+			c->lb = LB_LEAST_REQUEST;
+			break;
+		}
 		case PROTOBUF_C_GRPC__SERVICE_CONFIG__LOAD_BALANCING_CONFIG__POLICY_WEIGHTED_ROUND_ROBIN: {
 			ProtobufCGrpcLbWeightedRoundRobinOptions o = PROTOBUF_C_GRPC_LB_WEIGHTED_ROUND_ROBIN_OPTIONS_INIT;
 
@@ -312,7 +344,7 @@ read_lb(Parse *p, const ServiceConfigMsg *m)
 	}
 	if (m->n_load_balancing_config > 0) {
 		if (c->lb == LB_NONE)
-			return FAIL(p, "loadBalancingConfig has no policy that we have (pick_first, round_robin, weighted_round_robin)");
+			return FAIL(p, "loadBalancingConfig has no policy that we have (pick_first, round_robin, weighted_round_robin, least_request)");
 		return true;
 	}
 #pragma GCC diagnostic push
@@ -434,6 +466,8 @@ protobuf_c_grpc_service_config_new_lb_policy(const ProtobufCGrpcServiceConfig *c
 		return protobuf_c_grpc_lb_policy_round_robin_new();
 	case LB_WEIGHTED_ROUND_ROBIN:
 		return protobuf_c_grpc_lb_policy_weighted_round_robin_new(&config->wrr);
+	case LB_LEAST_REQUEST:
+		return protobuf_c_grpc_lb_policy_least_request_new(&config->lr);
 	default:
 		return NULL;
 	}

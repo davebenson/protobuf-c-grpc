@@ -354,7 +354,7 @@ pkgconfig_DATA += libprotobuf-c-grpc-protovalidate.pc
 endif
 # the client-side load balancer (no dependencies of its own)
 lib_LTLIBRARIES += libprotobuf-c-grpc-lb.la
-libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c
+libprotobuf_c_grpc_lb_la_SOURCES = lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c lb/protobuf-c-grpc-lb-least-request.c
 libprotobuf_c_grpc_lb_la_CPPFLAGS = $(AM_CPPFLAGS)
 libprotobuf_c_grpc_lb_la_LIBADD = libprotobuf-c-grpc.la
 libprotobuf_c_grpc_lb_la_LDFLAGS = -version-info 0:0:0 -no-undefined
@@ -877,6 +877,13 @@ t_test_lb_poll_SOURCES = t/lb.c t/loop-backend-poll.c
 nodist_t_test_lb_poll_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
 t_test_lb_poll_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_lb_poll_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+check_PROGRAMS += t/test-least-request
+TESTS += t/test-least-request
+t_test_least_request_SOURCES = t/least-request.c t/loop-backend-poll.c
+nodist_t_test_least_request_SOURCES = examples/greeter.pb-c.c examples/greeter.svc.pb-c.c examples/greeter.pb-c.h examples/greeter.svc.pb-c.h
+t_test_least_request_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
+t_test_least_request_LDADD = libprotobuf-c-grpc-lb.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+EXTRA_DIST += t/least-request.c
 check_PROGRAMS += t/test-connectivity
 TESTS += t/test-connectivity
 t_test_connectivity_SOURCES = t/connectivity.c t/loop-backend-poll.c

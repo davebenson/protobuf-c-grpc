@@ -213,17 +213,16 @@ WRR is the one that ORCA was made for, and the one that Envoy and the gRPC clien
 other languages are tested against. There are other uses of the same knowledge, and
 the same two additions to the policy interface make them possible:
 
-* **`least_request`** (gRFC A48): "power of two choices": pick two backends at random
-  and take the one with fewer calls under way. It needs **no cooperation from the
-  server**, only the call-finished notice (to count calls in flight), so it works
-  against any server, ORCA or not. It reacts at once, where WRR waits for a report; it
-  cannot see what the server's work costs, which WRR can.
+* **`least_request`** (gRFC A48, **implemented**: `protobuf_c_grpc_lb_policy_least_request_new()`,
+  `t/least-request.c`): "power of two choices": draw `choiceCount` (2 by default, 10 at most) of the
+  ready backends at random and take the one with the fewest calls under way. It needs **no cooperation from the
+  server**, only the count of calls under way, so it works against any server, ORCA or not. It reacts at once, where WRR
+  waits for a report; it cannot see what the server's work costs, which WRR can.
 * **Custom policies.** `named_metrics` and `utilization` carry what only the
   application knows (a queue, a cache's state); a program's own policy can read them.
 
-Neither replaces WRR if the point is a mixed fleet with Envoy and other languages,
-which is why it is wanted anyway; `least_request` is the cheap complement and could be
-built first, as it only needs the call-finished notice.
+`least_request` does not replace WRR if the point is a mixed fleet with Envoy and other languages, which is why both are
+there; it is the cheap complement, and the one to use against backends that do not report.
 
 ## Order of work
 
@@ -235,7 +234,7 @@ built first, as it only needs the call-finished notice.
 3. The two additions to the policy interface (call-finished with trailers; OOB
    subscription).
 4. `weighted_round_robin`, and its service-config parsing.
-5. `least_request`, if wanted.
+5. `least_request` (done).
 
 ## What it is not
 
