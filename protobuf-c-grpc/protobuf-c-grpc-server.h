@@ -116,6 +116,25 @@ typedef struct ProtobufCGrpcLoad {
  */
 int protobuf_c_grpc_server_get_load(ProtobufCGrpcServer *server, ProtobufCGrpcLoad *out);
 
+/**
+ * Have the server call `destroy(data)` when it is destroyed: which, for a server with an I/O system, is some time after
+ * protobuf_c_grpc_server_free(), when its connections are closed, and after it has stopped using its services. For what a
+ * service of a library's own needs to outlive (the server's free is not at once). Called in the order of the calls. 0, or -1
+ * if out of memory (nothing is kept; the caller frees `data`).
+ */
+int protobuf_c_grpc_server_own(ProtobufCGrpcServer *server, void *data, void (*destroy)(void *data));
+
+/** The I/O system that the server runs on (NULL for a server without one); the server's own, not a new reference. */
+ProtobufCGrpcIoSystem *protobuf_c_grpc_server_io(const ProtobufCGrpcServer *server);
+
+/**
+ * Have `func(server, data)` called when protobuf_c_grpc_server_shutdown() begins, before the first GOAWAY is sent: for what is
+ * to say that the server is going away first (a health service answers NOT_SERVING). One hook: a second call replaces it;
+ * NULL removes it. Not called by protobuf_c_grpc_server_free(). Whatever `data` is must live as long as the server.
+ */
+void protobuf_c_grpc_server_set_shutdown_hook(ProtobufCGrpcServer *server,
+					      void (*func)(ProtobufCGrpcServer *server, void *data), void *data);
+
 /** The number of connections that the server has now (accepted, and not yet closed). O(1); on the loop's thread. */
 size_t protobuf_c_grpc_server_n_connections(const ProtobufCGrpcServer *server);
 

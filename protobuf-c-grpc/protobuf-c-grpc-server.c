@@ -599,6 +599,12 @@ protobuf_c_grpc__server_free_registry(ProtobufCGrpcServer *server)
 	protobuf_c_grpc__obs_free(&server->obs);
 	protobuf_c_grpc__load_free(server->load);
 	server->load = NULL;
+	/* what the services of libraries needed to outlive (their last use was above) */
+	for (size_t k = 0; k < server->n_owned; k++)
+		server->owned[k].destroy(server->owned[k].data);
+	free(server->owned);
+	server->owned = NULL;
+	server->n_owned = 0;
 #if PROTOBUF_C_GRPC_HAVE_REGISTRY
 	protobuf_c_grpc__server_free_orca(server);
 #endif
@@ -909,6 +915,39 @@ protobuf_c_grpc_server_listen(ProtobufCGrpcServer *server, const char *host,
 		protobuf_c_grpc__fatal("server_listen", &error);
 }
 
+int
+protobuf_c_grpc_server_own(ProtobufCGrpcServer *server, void *data, void (*destroy)(void *data))
+{
+	struct ServerOwned *p;
+
+	if (server == NULL || destroy == NULL)
+		return -1;
+	p = realloc(server->owned, (server->n_owned + 1) * sizeof *p);
+	if (p == NULL)
+		return -1;
+	server->owned = p;
+	p[server->n_owned].data = data;
+	p[server->n_owned].destroy = destroy;
+	server->n_owned++;
+	return 0;
+}
+
+ProtobufCGrpcIoSystem *
+protobuf_c_grpc_server_io(const ProtobufCGrpcServer *server)
+{
+	return server != NULL ? server->io : NULL;
+}
+
+void
+protobuf_c_grpc_server_set_shutdown_hook(ProtobufCGrpcServer *server,
+					 void (*func)(ProtobufCGrpcServer *server, void *data), void *data)
+{
+	if (server == NULL)
+		return;
+	server->shutdown_hook = func;
+	server->shutdown_hook_data = data;
+}
+
 size_t
 protobuf_c_grpc_server_n_connections(const ProtobufCGrpcServer *server)
 {
@@ -943,6 +982,8 @@ protobuf_c_grpc_server_shutdown(ProtobufCGrpcServer *server, uint64_t grace_ms,
 		return;
 	server->draining = true;
 	server->shutdown_pending = true;
+	if (server->shutdown_hook != NULL)	/* before the first GOAWAY: what says that it is going away goes first */
+		server->shutdown_hook(server, server->shutdown_hook_data);
 	server->shutdown_done = done;
 	server->shutdown_data = data;
 	for (i = 0; i < server->n_listeners; i++)

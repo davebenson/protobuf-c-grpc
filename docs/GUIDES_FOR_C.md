@@ -24,7 +24,7 @@ was found by reading it and has not been tested.
 | [Error Handling](#error-handling) | Supported |
 | [Flow Control](#flow-control) | Advisory when sending; client only when receiving |
 | [Graceful Shutdown](#graceful-shutdown) | Supported: `protobuf_c_grpc_server_shutdown()`, over when the connections are none |
-| [Health Checking](#health-checking) | By implementing the service yourself |
+| [Health Checking](#health-checking) | Supported (optional library): a table of statuses, `NOT_SERVING` at shutdown; no probe yet |
 | [Interceptors](#interceptors) | By wrapping services |
 | [Keepalive](#keepalive) | Supported (off by default) |
 | [Load Balancing](#load-balancing) | Supported (optional library): DNS and `round_robin`; connection counts and a ready hook |
@@ -498,18 +498,22 @@ that an HTTP/1.1 client made (`http1`) have no GOAWAY: they close at the end of 
 
 [Guide](https://grpc.io/docs/guides/health-checking/)
 
-There is no built-in `grpc.health.v1.Health` service. You can compile
-`health.proto` and implement it: `Check` can answer, or fail with `NOT_FOUND`
-for an unknown service, and `Watch` is told by its response stream's `cancel`
-that its client has gone.
+The optional library `protobuf-c-grpc-health` (needs protobuf-c 1.5.3 for now) is a
+`grpc.health.v1.Health` service over a table that the program keeps: `protobuf_c_grpc_health_attach()` puts it on
+a server, `protobuf_c_grpc_health_set_status(health, "example.Greeter", ...)` says what each service is, and `Check`
+and `Watch` answer from it (`NOT_FOUND` for a name that is not in it; `Watch` says `SERVICE_UNKNOWN` and goes on). The
+server's graceful shutdown says `NOT_SERVING` for everything by itself, before the first GOAWAY. See [HEALTH.md](HEALTH.md),
+which is also about making the answer mean something.
 
 Clients do no health checking.
 
 **To improve**
 
-* A built-in service (`o.health = true`) with a call to set each service's
-  status.
-* Report `NOT_SERVING` automatically during graceful shutdown.
+* Deciding by itself: a probe of the program's own (asynchronous, one at a time, a timeout is a failure) and the
+  recent calls (the share that the server failed; calls that do not finish), as [HEALTH.md](HEALTH.md) designs.
+* Health `events` and gauges.
+* Health checking by the client (gRFC A17), as part of the balancing.
+* On protobuf-c before 1.5.3.
 
 ## Interceptors
 

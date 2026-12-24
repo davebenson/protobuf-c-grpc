@@ -360,6 +360,19 @@ libprotobuf_c_grpc_lb_la_LIBADD = libprotobuf-c-grpc.la
 libprotobuf_c_grpc_lb_la_LDFLAGS = -version-info 0:0:0 -no-undefined
 grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-lb.h
 pkgconfig_DATA += libprotobuf-c-grpc-lb.pc
+# the gRPC health service (grpc.health.v1) as a table of names and statuses: see docs/HEALTH.md
+# (protobuf-c 1.5.3 for now: its generated code is made by the plugin that goes with it)
+if PBC_FEATURES
+lib_LTLIBRARIES += libprotobuf-c-grpc-health.la
+libprotobuf_c_grpc_health_la_SOURCES = health/protobuf-c-grpc-health.c \
+	health/health.pb-c.c health/health.pb-c.h health/health.svc.pb-c.c health/health.svc.pb-c.h
+libprotobuf_c_grpc_health_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/health
+libprotobuf_c_grpc_health_la_LIBADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
+libprotobuf_c_grpc_health_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+grpcinclude_HEADERS += protobuf-c-grpc/protobuf-c-grpc-health.h
+pkgconfig_DATA += libprotobuf-c-grpc-health.pc
+endif
+EXTRA_DIST += libprotobuf-c-grpc-health.pc.in health/health.proto t/health.c
 # gRPC service config (JSON), read into balancer and retry settings: see docs/SERVICE_CONFIG.md
 # (protobuf-c 1.5.3: its schema is built with the plugin that refers to ProtobufCFeatures)
 if PBC_FEATURES
@@ -927,6 +940,11 @@ t_test_load_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(builddir)/examples
 t_test_load_LDADD = libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 EXTRA_DIST += t/load.c t/orca.c t/lb-orca.c t/wrr.c
 if PBC_FEATURES
+check_PROGRAMS += t/test-health
+TESTS += t/test-health
+t_test_health_SOURCES = t/health.c t/loop-backend-poll.c
+t_test_health_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/t -I$(srcdir)/health
+t_test_health_LDADD = libprotobuf-c-grpc-health.la libprotobuf-c-grpc.la $(PROTOBUF_C_LIBS)
 check_PROGRAMS += t/test-wrr
 TESTS += t/test-wrr
 t_test_wrr_SOURCES = t/wrr.c t/loop-backend-poll.c

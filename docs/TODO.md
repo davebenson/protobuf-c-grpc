@@ -251,6 +251,13 @@ code is refined and measured again. In the order of work agreed (December 2026):
    status, an asynchronous probe (one outstanding, timeout counts as failure, flap control) and, only when configured,
    the recent calls (server-fault error rate, calls that do not finish). It only reports. The client side that the
    balancer wants is a separate point (load balancing).
+   - [x] **The table**: `protobuf-c-grpc-health` (`t/health.c`): `Check`/`Watch` over names the program sets, `NOT_SERVING` for
+     all of it when the server's graceful shutdown begins (a server shutdown hook), a `changed` callback. Protobuf-c 1.5.3 only
+     for now (its generated code is not checked against 1.5.2: ungate when the Linux host has run it).
+   - [ ] **The probe** (asynchronous, one outstanding per service, a timeout is a failure, flap control).
+   - [ ] **The recent calls** (opt-in): the server's failures over a window, calls that do not finish; hysteresis; on the
+     figures of `protobuf_c_grpc_server_get_load()`.
+   - [ ] `health` events and gauges.
    - [x] **ORCA, the server side** ([ORCA.md](ORCA.md); `t/orca.c`, `t/load.c`): opt-in per-call report in the trailers,
      `OpenRcaService`, recorders for the server and for a call, built-in `application_utilization`/rps/eps from
      `protobuf_c_grpc_server_get_load()` (the figures that health will share). Needs protobuf-c 1.5.3.

@@ -1,8 +1,19 @@
 # Health
 
-**Status: design.** Nothing here is implemented yet. It is the contract the
-module `protobuf-c-grpc-health` (a separate library, like the service-config
-one) will keep. See [TODO.md](TODO.md), item 4.
+**Status:** the table is implemented, in the separate library `protobuf-c-grpc-health`
+(`protobuf-c-grpc-health.h`, `t/health.c`; for now with protobuf-c 1.5.3, like the service-config one): `Check` and
+`Watch` answer from a table of names and statuses that the program keeps with `set_status()`, the server's
+graceful shutdown says `NOT_SERVING` for all of it before the first GOAWAY, and the program may be told of every
+change. **Still design**, below: the probe, the recent calls, and the events and gauges. See [TODO.md](TODO.md), item 4.
+
+    ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);   /* "" starts as NOT_SERVING */
+    protobuf_c_grpc_health_attach(health, server, NULL);               /* the server answers Health from it */
+    protobuf_c_grpc_health_set_status(health, "", PROTOBUF_C_GRPC_HEALTH_SERVING);   /* when it can do its job */
+    protobuf_c_grpc_health_set_status(health, "example.Greeter", PROTOBUF_C_GRPC_HEALTH_NOT_SERVING);
+    protobuf_c_grpc_health_free(health);     /* whenever: the server's own service outlives it, answering UNAVAILABLE */
+
+`initial_status` of the options chooses what `""` says before the program has said anything (`NOT_SERVING`
+by default: see "Start unhealthy", below). Everything is for the loop's thread.
 
 A server answers `grpc.health.v1.Health` (`Check`, and `Watch` for a stream of
 changes) so that a load balancer, Kubernetes, or `grpc_health_probe` can decide
@@ -15,7 +26,7 @@ about an unhealthy server is the balancer's decision.
 
 ## What the answer is
 
-Health is kept for each *service name*. `""` is the server as a whole; the others
+Health is kept for each *service name*. `""` (the empty string) is the server as a whole; the others
 are full service names (`example.Greeter`). `Check` of a name that was never
 registered answers `NOT_FOUND`, as the protocol says; `Watch` of it says
 `SERVICE_UNKNOWN` and then waits.
@@ -57,7 +68,7 @@ job**, tested the way the job uses them.
   `Greeter` and `Admin` should not drop `Greeter` because `Admin`'s cache is cold.
   Clients and balancers that name a service get that service's answer.
 * **Start unhealthy, become healthy.** Until the first probe has succeeded
-  the answer is `NOT_SERVING` (the default; `initial_serving` changes it). A
+  the answer is `NOT_SERVING` (the default; `initial_status` changes it). A
   server that has not shown it works should not be given traffic.
 * **Prefer a probe over a flag.** A flag that your program sets when it
   starts and clears when it fails says what the program *believes*. A probe

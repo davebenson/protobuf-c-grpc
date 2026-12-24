@@ -548,6 +548,22 @@ if(PROTOVALIDATE_FOUND)
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
   grpc_pc(protobuf-c-grpc-protovalidate)
 endif()
+# the gRPC health service (grpc.health.v1) as a table of names and statuses: see docs/HEALTH.md
+# (protobuf-c 1.5.3 for now: its generated code is made by the plugin that goes with it)
+if(PROTOBUF_C_HAS_FEATURES)
+  add_library(protobuf-c-grpc-health health/protobuf-c-grpc-health.c health/health.pb-c.c health/health.svc.pb-c.c)
+  target_include_directories(protobuf-c-grpc-health PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/health)
+  target_link_libraries(protobuf-c-grpc-health PUBLIC protobuf-c-grpc)
+  target_compile_options(protobuf-c-grpc-health PRIVATE -Wall -Wextra)
+  set_source_files_properties(health/health.pb-c.c health/health.svc.pb-c.c PROPERTIES COMPILE_OPTIONS "-w")
+  set_target_properties(protobuf-c-grpc-health PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+  install(TARGETS protobuf-c-grpc-health ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES protobuf-c-grpc/protobuf-c-grpc-health.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/protobuf-c-grpc)
+  grpc_pc(protobuf-c-grpc-health)
+endif()
 option(WITH_LB "Build the client-side load balancer" ON)
 if(WITH_LB)
   add_library(protobuf-c-grpc-lb lb/protobuf-c-grpc-lb.c lb/protobuf-c-grpc-lb-static.c lb/protobuf-c-grpc-lb-dns.c lb/protobuf-c-grpc-lb-wrr.c lb/protobuf-c-grpc-lb-least-request.c)
@@ -1425,6 +1441,15 @@ if(BUILD_TESTS)
       add_test(NAME cancel-${backend}
         COMMAND test-cancel-${backend})
       set_tests_properties(cancel-${backend} PROPERTIES TIMEOUT 60)
+
+      if(TARGET protobuf-c-grpc-health AND backend STREQUAL "poll")
+        add_executable(test-health t/health.c t/loop-backend-${backend}.c)
+        target_include_directories(test-health PRIVATE
+          ${CMAKE_CURRENT_SOURCE_DIR}/t ${CMAKE_CURRENT_SOURCE_DIR}/health)
+        target_link_libraries(test-health protobuf-c-grpc-health protobuf-c-grpc-${lib})
+        add_test(NAME health COMMAND test-health)
+        set_tests_properties(health PROPERTIES TIMEOUT 120)
+      endif()
 
       if(WITH_LB AND backend STREQUAL "poll")
         add_executable(test-lb-${backend} t/lb.c

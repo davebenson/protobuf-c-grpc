@@ -302,6 +302,13 @@ struct ProtobufCGrpcServer {
 	size_t told_conns;		/* what the program was last told */
 	bool notify_posted;		/* a notice is posted, or running: the server is not freed under it */
 	bool draining;			/* shutdown() was called */
+	void (*shutdown_hook)(ProtobufCGrpcServer *, void *);
+	void *shutdown_hook_data;
+	struct ServerOwned {
+		void *data;
+		void (*destroy)(void *);
+	} *owned;			/* what the server destroys when it is (protobuf_c_grpc_server_own()) */
+	size_t n_owned;
 	bool shutdown_pending;		/* ...and its done() has not been called */
 	void (*shutdown_done)(ProtobufCGrpcServer *, void *);
 	void *shutdown_data;
