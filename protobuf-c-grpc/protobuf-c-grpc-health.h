@@ -10,7 +10,8 @@
  *     protobuf_c_grpc_health_set_status(health, "example.Greeter", PROTOBUF_C_GRPC_HEALTH_NOT_SERVING);   // one part of it
  *
  * Health only reports: it never refuses calls. A program that has ways of knowing that it works (a database it can reach, a
- * cache that is warm) says so with set_status() when they change; a graceful shutdown of the server
+ * cache that is warm) says so with set_status() when they change, or gives a *probe*, a check that the library runs every few
+ * seconds (protobuf_c_grpc_health_set_probe()); a graceful shutdown of the server
  * (protobuf_c_grpc_server_shutdown()) says NOT_SERVING for everything by itself, before the first GOAWAY, so that a balancer takes
  * the server out of rotation while it can still finish its calls. Everything here is for the loop's thread.
  */
@@ -96,6 +97,62 @@ ProtobufCGrpcHealthStatus protobuf_c_grpc_health_get_status(const ProtobufCGrpcH
 
 /** Every service says NOT_SERVING from now on, and stays so: what happens by itself when the server's shutdown begins. */
 void protobuf_c_grpc_health_shutdown(ProtobufCGrpcHealth *health);
+
+/* ---- probes ---- */
+
+/** One run of a probe: the probe is given it, and tells the outcome with protobuf_c_grpc_health_probe_done(). */
+typedef struct ProtobufCGrpcHealthProbeRun ProtobufCGrpcHealthProbeRun;
+
+/**
+ * Check that the service works, and say so with protobuf_c_grpc_health_probe_done(run, ok, reason), once, whenever it knows: before
+ * this returns, or later, from the loop's thread. It does not return the answer, because a check that waits for a socket must
+ * not block the loop. It is not called again until the outcome of this run is known (or `timeout_ms` has passed: then it counts
+ * as a failure, and `done` is ignored when it comes). It must not free the table or change the probes.
+ */
+typedef void (*ProtobufCGrpcHealthProbeFunc)(ProtobufCGrpcHealth *health, const char *service,
+					     ProtobufCGrpcHealthProbeRun *run, void *probe_data);
+
+/** Tell what a probe found: `ok`, or not, with `reason` (copied; for the log, and for `changed`; NULL: "probe failed"). Call it once for
+ *  every run, even after `abandoned` (it is then ignored, and frees the run). */
+void protobuf_c_grpc_health_probe_done(ProtobufCGrpcHealthProbeRun *run, bool ok, const char *reason);
+
+typedef struct ProtobufCGrpcHealthProbeOptions {
+	/** sizeof(ProtobufCGrpcHealthProbeOptions): the INIT sets it. */
+	size_t struct_size;
+	/** Required. */
+	ProtobufCGrpcHealthProbeFunc probe;
+	void *probe_data;
+	/** Called when a run took longer than `timeout_ms`, and is given up: what `probe_data` held for it can be freed once
+	 *  its protobuf_c_grpc_health_probe_done() has come (that call is still to be made). Optional. */
+	void (*abandoned)(ProtobufCGrpcHealth *health, const char *service, void *probe_data);
+	/** The time from the end of one run (its outcome, or its timeout) to the start of the next: so runs never pile up behind
+	 *  a slow check. 5000 in the INIT. */
+	uint64_t interval_ms;
+	/** How long a run may take: after it, it is a failure ("probe timed out"). Keep it under the timeout of whoever asks for the
+	 *  health (a balancer's own), or they give up first. 2000 in the INIT. */
+	uint64_t timeout_ms;
+	/** Failures in a row that make the service NOT_SERVING (so one dropped packet changes nothing), and successes in a row that
+	 *  make it SERVING again. (Until it has worked once the first success is enough.) 2 and 2 in the INIT. */
+	unsigned failures_to_unhealthy, successes_to_healthy;
+} ProtobufCGrpcHealthProbeOptions;
+
+#define PROTOBUF_C_GRPC_HEALTH_PROBE_OPTIONS_INIT \
+	{ sizeof(ProtobufCGrpcHealthProbeOptions), NULL, NULL, NULL, 5000, 2000, 2, 2 }
+
+/**
+ * Give a service a probe (or replace its probe; `options` NULL takes it away). From then on the service is SERVING only while
+ * its probe says it works, as well as what the program set: until the first run has succeeded it is NOT_SERVING ("waiting for the
+ * first probe"). A name that was not in the table is now (its status is SERVING until the program sets it, so the probe decides);
+ * for "" set `initial_status` to SERVING, or the program's NOT_SERVING keeps it down. The first run is at once (from the loop), and the
+ * probes run once the table is attached to a server, until the server's shutdown begins. protobuf_c_grpc_health_remove() takes the probe
+ * away with the name. Returns `PROTOBUF_C_ERROR_INVALID_ARGUMENT` for options that are not usable.
+ */
+ProtobufCErrorCode protobuf_c_grpc_health_set_probe(ProtobufCGrpcHealth *health, const char *service,
+						    const ProtobufCGrpcHealthProbeOptions *options);
+
+/** Why a service is NOT_SERVING (the first source that says so: "shutting down", "set by the program", what its probe said, "waiting
+ *  for the first probe"), or "" if it is SERVING or not in the table. Valid until the next call that changes the table. */
+const char *protobuf_c_grpc_health_get_reason(const ProtobufCGrpcHealth *health, const char *service);
 
 /** How many `Watch` calls are under way. */
 size_t protobuf_c_grpc_health_n_watchers(const ProtobufCGrpcHealth *health);

@@ -1,6 +1,8 @@
 /*
- * The gRPC health service as a table (protobuf-c-grpc-health.h, docs/HEALTH.md).
+ * The gRPC health service as a table (protobuf-c-grpc-health.h, docs/HEALTH.md): what the program says of each service, what its
+ * probe says, and the shutdown of the server, and who watches it.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,6 +13,7 @@
 
 typedef struct Watcher Watcher;
 typedef struct Entry Entry;
+typedef struct Probe Probe;
 
 /* The service that the server has: it is the server's, and is there until the server is destroyed, which is some time after
  * the program frees the server; so it is not the table's, which the program may free at once. `health` is NULL once it has. */
@@ -20,11 +23,36 @@ typedef struct HealthSvc {
 	int refs;			/* the table's, and the server's */
 } HealthSvc;
 
+/* One run of a probe: the library has it while it is the probe's current one, the program until it says how it went. */
+struct ProtobufCGrpcHealthProbeRun {
+	Probe *probe;			/* NULL once it is over (or the probe is gone): its outcome is then ignored */
+	int refs;
+	bool program_done;
+};
+
+/* The probe of a service: runs, one at a time, with a wait between them. */
+struct Probe {
+	ProtobufCGrpcHealth *health;
+	Entry *entry;
+	ProtobufCGrpcHealthProbeOptions o;
+	ProtobufCGrpcIoSystem *io;	/* once started: kept (the table may outlive the server) */
+	void *timer;			/* the wait before a run, or the time that a run has */
+	enum { PROBE_STOPPED, PROBE_WAITING, PROBE_RUNNING } phase;
+	ProtobufCGrpcHealthProbeRun *current;
+	bool healthy;			/* what the probe says: it is working */
+	bool ever_healthy;		/* it has been working once: until then the first success is enough */
+	unsigned n_fail, n_ok;		/* in a row */
+	char reason[96];		/* of the last failure */
+};
+
 /* A service that is in the table, or that someone watches that is not (`present` false: it says SERVICE_UNKNOWN). */
 struct Entry {
 	char *name;
 	bool present;
-	ProtobufCGrpcHealthStatus status;
+	ProtobufCGrpcHealthStatus status;	/* what the program said (SERVING until it does, for a service that has a probe) */
+	Probe *probe;
+	ProtobufCGrpcHealthStatus shown;	/* what it last said, to the program and the watchers */
+	char reason[96];		/* why it says NOT_SERVING, when it does */
 	Watcher *watchers;
 	Entry *next;
 };
@@ -51,12 +79,51 @@ struct ProtobufCGrpcHealth {
 	size_t n_watchers;
 };
 
+/* ---- what a service says ---- */
+
 static ProtobufCGrpcHealthStatus
 effective(const ProtobufCGrpcHealth *h, const Entry *e)
 {
 	if (!e->present)
 		return PROTOBUF_C_GRPC_HEALTH_SERVICE_UNKNOWN;
-	return h->shutting_down ? PROTOBUF_C_GRPC_HEALTH_NOT_SERVING : e->status;
+	if (h->shutting_down || e->status == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ||
+	    (e->probe != NULL && !e->probe->healthy))
+		return PROTOBUF_C_GRPC_HEALTH_NOT_SERVING;
+	return PROTOBUF_C_GRPC_HEALTH_SERVING;
+}
+
+/* The first source that says NOT_SERVING. */
+static const char *
+not_serving_reason(const ProtobufCGrpcHealth *h, const Entry *e)
+{
+	if (h->shutting_down)
+		return "shutting down";
+	if (e->status == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING)
+		return "set by the program";
+	if (e->probe != NULL && !e->probe->healthy)
+		return e->probe->reason[0] != '\0' ? e->probe->reason : "waiting for the first probe";
+	return "";
+}
+
+static void
+watchers_tell(ProtobufCGrpcHealth *h, Entry *e);
+
+/* Something that a service's answer depends on has changed: if the answer did, tell the program and the watchers. `why` is
+ * what changed it, for a change to SERVING or to unknown; a change to NOT_SERVING says which source disagrees. */
+static void
+refresh(ProtobufCGrpcHealth *h, Entry *e, const char *why)
+{
+	ProtobufCGrpcHealthStatus old_status = e->shown, now = effective(h, e);
+	const char *reason;
+
+	if (now == old_status)
+		return;
+	e->shown = now;
+	reason = now == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? not_serving_reason(h, e) : why;
+	snprintf(e->reason, sizeof e->reason, "%s", now == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? reason : "");
+	if (h->options.changed != NULL)
+		h->options.changed(h, e->name, old_status, now, reason, h->options.changed_data);
+	watchers_tell(h, e);
 }
 
 static Entry *
@@ -85,6 +152,7 @@ find_or_make(ProtobufCGrpcHealth *h, const char *name)
 		free(e);
 		return NULL;
 	}
+	e->shown = PROTOBUF_C_GRPC_HEALTH_SERVICE_UNKNOWN;
 	e->next = h->entries;
 	h->entries = e;
 	return e;
@@ -105,6 +173,202 @@ entry_maybe_free(ProtobufCGrpcHealth *h, Entry *e)
 			free(e);
 			return;
 		}
+}
+
+/* ---- probes ---- */
+
+static void
+run_unref(ProtobufCGrpcHealthProbeRun *run)
+{
+	if (--run->refs == 0)
+		free(run);
+}
+
+/* The probe is not to run any more: its timer is stopped, and the run that is under way is given up. */
+static void
+probe_stop(Probe *p)
+{
+	ProtobufCGrpcHealthProbeRun *run = p->current;
+
+	if (p->phase == PROBE_STOPPED)
+		return;
+	p->phase = PROBE_STOPPED;
+	if (p->timer != NULL)
+		p->io->timer_stop(p->io, p->timer);
+	if (run != NULL) {
+		p->current = NULL;
+		run->probe = NULL;		/* its outcome, when it comes, is ignored */
+		run_unref(run);			/* the library's */
+		if (p->o.abandoned != NULL)
+			p->o.abandoned(p->health, p->entry->name, p->o.probe_data);
+	}
+}
+
+static void
+probe_free(Probe *p)
+{
+	probe_stop(p);
+	if (p->timer != NULL)
+		p->io->timer_free(p->io, p->timer);
+	if (p->io != NULL && p->io->ref != NULL && p->io->destroy != NULL)
+		p->io->destroy(p->io);		/* our reference */
+	free(p);
+}
+
+/* What a run found: counted, and the probe says it works or not by the rule of the flap control. */
+static void
+probe_record(Probe *p, bool ok, const char *reason)
+{
+	if (ok) {
+		p->n_ok++;
+		p->n_fail = 0;
+		if (!p->healthy && (!p->ever_healthy || p->n_ok >= p->o.successes_to_healthy)) {
+			p->healthy = true;
+			p->ever_healthy = true;
+			p->reason[0] = '\0';
+			refresh(p->health, p->entry, "probe passed");
+		}
+	} else {
+		p->n_fail++;
+		p->n_ok = 0;
+		snprintf(p->reason, sizeof p->reason, "%s", reason != NULL && reason[0] != '\0' ? reason : "probe failed");
+		if (p->healthy && p->n_fail >= p->o.failures_to_unhealthy) {
+			p->healthy = false;
+			refresh(p->health, p->entry, p->reason);
+		}
+	}
+	/* what it says now is why it is NOT_SERVING, if it is: a failure of the probe changes the reason without changing the answer */
+	if (p->entry->shown == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING)
+		snprintf(p->entry->reason, sizeof p->entry->reason, "%s", not_serving_reason(p->health, p->entry));
+}
+
+static void
+probe_wait(Probe *p)
+{
+	p->phase = PROBE_WAITING;
+	p->io->timer_start(p->io, p->timer, p->o.interval_ms);
+}
+
+static void
+probe_fire(void *arg)
+{
+	Probe *p = arg;
+
+	if (p->phase == PROBE_WAITING) {
+		ProtobufCGrpcHealthProbeRun *run = calloc(1, sizeof *run);
+
+		if (run == NULL) {		/* no memory for a run: it is a failure, and again later */
+			probe_record(p, false, "out of memory");
+			probe_wait(p);
+			return;
+		}
+		run->probe = p;
+		run->refs = 2;			/* the library's, and the program's */
+		p->current = run;
+		p->phase = PROBE_RUNNING;
+		p->io->timer_start(p->io, p->timer, p->o.timeout_ms);
+		p->o.probe(p->health, p->entry->name, run, p->o.probe_data);	/* (it may have said how it went already) */
+	} else if (p->phase == PROBE_RUNNING) {
+		ProtobufCGrpcHealthProbeRun *run = p->current;
+
+		/* too long: given up, and counted as a failure; if its outcome comes it is ignored */
+		p->current = NULL;
+		run->probe = NULL;
+		run_unref(run);
+		if (p->o.abandoned != NULL)
+			p->o.abandoned(p->health, p->entry->name, p->o.probe_data);
+		probe_record(p, false, "probe timed out");
+		probe_wait(p);
+	}
+}
+
+void
+protobuf_c_grpc_health_probe_done(ProtobufCGrpcHealthProbeRun *run, bool ok, const char *reason)
+{
+	Probe *p;
+
+	if (run == NULL || run->program_done)
+		return;
+	run->program_done = true;
+	p = run->probe;
+	if (p != NULL && p->current == run) {
+		p->current = NULL;
+		run->probe = NULL;
+		p->io->timer_stop(p->io, p->timer);	/* its time is over */
+		probe_record(p, ok, reason);
+		probe_wait(p);
+		run_unref(run);			/* the library's */
+	}
+	run_unref(run);				/* the program's */
+}
+
+/* Begin to run (the server's I/O system is there): the first run is at once, from the loop. */
+static void
+probe_start(Probe *p, ProtobufCGrpcIoSystem *io)
+{
+	if (p->phase != PROBE_STOPPED || p->health->shutting_down || p->timer != NULL)
+		return;
+	p->io = io;
+	if (io->ref != NULL)
+		io->ref(io);			/* the table may outlive the server */
+	p->timer = io->timer_new(io, probe_fire, p);
+	if (p->timer == NULL)
+		return;
+	p->phase = PROBE_WAITING;
+	io->timer_start(io, p->timer, 0);
+}
+
+ProtobufCErrorCode
+protobuf_c_grpc_health_set_probe(ProtobufCGrpcHealth *health, const char *service,
+				 const ProtobufCGrpcHealthProbeOptions *options)
+{
+	Entry *e;
+	Probe *p;
+
+	if (health == NULL || service == NULL)
+		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	if (options == NULL) {			/* none: it is taken away */
+		e = find(health, service);
+		if (e != NULL && e->probe != NULL) {
+			probe_free(e->probe);
+			e->probe = NULL;
+			refresh(health, e, "probe removed");
+		}
+		return PROTOBUF_C_ERROR_OK;
+	}
+	if (options->struct_size < sizeof *options || options->probe == NULL || options->interval_ms == 0 ||
+	    options->timeout_ms == 0 || options->failures_to_unhealthy == 0 || options->successes_to_healthy == 0)
+		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
+	e = find_or_make(health, service);
+	if (e == NULL)
+		return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+	p = calloc(1, sizeof *p);
+	if (p == NULL) {
+		entry_maybe_free(health, e);
+		return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
+	}
+	p->health = health;
+	p->entry = e;
+	p->o = *options;
+	if (e->probe != NULL)
+		probe_free(e->probe);		/* replaced */
+	e->probe = p;
+	if (!e->present) {			/* the probe decides: the program has said nothing */
+		e->present = true;
+		e->status = PROTOBUF_C_GRPC_HEALTH_SERVING;
+	}
+	if (health->server != NULL)
+		probe_start(p, protobuf_c_grpc_server_io(health->server));
+	refresh(health, e, "probe set");
+	return PROTOBUF_C_ERROR_OK;
+}
+
+const char *
+protobuf_c_grpc_health_get_reason(const ProtobufCGrpcHealth *health, const char *service)
+{
+	const Entry *e = health != NULL && service != NULL ? find(health, service) : NULL;
+
+	return e != NULL && e->present ? e->reason : "";
 }
 
 /* ---- Watch ---- */
@@ -248,20 +512,10 @@ health_check(Grpc__Health__V1__Health__AsyncSvc *svc, const Grpc__Health__V1__He
 
 /* ---- the table ---- */
 
-static void
-changed(ProtobufCGrpcHealth *h, const Entry *e, ProtobufCGrpcHealthStatus old_status, const char *reason)
-{
-	ProtobufCGrpcHealthStatus now = effective(h, e);
-
-	if (now != old_status && h->options.changed != NULL)
-		h->options.changed(h, e->name, old_status, now, reason, h->options.changed_data);
-}
-
 ProtobufCErrorCode
 protobuf_c_grpc_health_set_status(ProtobufCGrpcHealth *health, const char *service, ProtobufCGrpcHealthStatus status)
 {
 	Entry *e;
-	ProtobufCGrpcHealthStatus old_status;
 
 	if (health == NULL || service == NULL)
 		return PROTOBUF_C_ERROR_INVALID_ARGUMENT;
@@ -270,11 +524,9 @@ protobuf_c_grpc_health_set_status(ProtobufCGrpcHealth *health, const char *servi
 	e = find_or_make(health, service);
 	if (e == NULL)
 		return PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED;
-	old_status = effective(health, e);
 	e->present = true;
 	e->status = status;
-	changed(health, e, old_status, "set by the program");
-	watchers_tell(health, e);
+	refresh(health, e, "set by the program");
 	return PROTOBUF_C_ERROR_OK;
 }
 
@@ -282,17 +534,18 @@ void
 protobuf_c_grpc_health_remove(ProtobufCGrpcHealth *health, const char *service)
 {
 	Entry *e;
-	ProtobufCGrpcHealthStatus old_status;
 
 	if (health == NULL || service == NULL || service[0] == '\0')
 		return;
 	e = find(health, service);
 	if (e == NULL || !e->present)
 		return;
-	old_status = effective(health, e);
+	if (e->probe != NULL) {
+		probe_free(e->probe);
+		e->probe = NULL;
+	}
 	e->present = false;
-	changed(health, e, old_status, "removed");
-	watchers_tell(health, e);
+	refresh(health, e, "removed");
 	entry_maybe_free(health, e);
 }
 
@@ -312,11 +565,12 @@ protobuf_c_grpc_health_shutdown(ProtobufCGrpcHealth *health)
 	if (health == NULL || health->shutting_down)
 		return;
 	health->shutting_down = true;
-	/* every service says NOT_SERVING from here on: those that said SERVING are told of it, and so are their watchers */
+	/* every service says NOT_SERVING from here on, and no probe is run: those that said SERVING are told of it, and so are
+	 * their watchers */
 	for (e = health->entries; e != NULL; e = e->next) {
-		if (e->present)
-			changed(health, e, e->status, "shutting down");
-		watchers_tell(health, e);
+		if (e->probe != NULL)
+			probe_stop(e->probe);
+		refresh(health, e, "shutting down");
 	}
 }
 
@@ -353,6 +607,7 @@ int
 protobuf_c_grpc_health_attach(ProtobufCGrpcHealth *health, ProtobufCGrpcServer *server, ProtobufCError *error)
 {
 	HealthSvc *hs;
+	Entry *e;
 
 	if (health == NULL || server == NULL || health->server != NULL || protobuf_c_grpc_server_io(server) == NULL) {
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_INVALID_ARGUMENT,
@@ -379,6 +634,9 @@ protobuf_c_grpc_health_attach(ProtobufCGrpcHealth *health, ProtobufCGrpcServer *
 	}
 	health->hs = hs;
 	health->server = server;
+	for (e = health->entries; e != NULL; e = e->next)	/* the probes that were set before: now they can run */
+		if (e->probe != NULL)
+			probe_start(e->probe, protobuf_c_grpc_server_io(server));
 	if (protobuf_c_grpc_server_add_shutdown_hook(server, server_shutdown_hook, hs) != 0) {
 		/* (the service is there, and the table is attached; only the shutdown is not told of by itself) */
 		protobuf_c_grpc__error_set(error, PROTOBUF_C_ERROR_RESOURCE_EXHAUSTED,
@@ -418,6 +676,8 @@ protobuf_c_grpc_health_try_new(const ProtobufCGrpcHealthOptions *options, Protob
 	}
 	e->present = true;
 	e->status = options->initial_status;
+	e->shown = effective(h, e);		/* (nobody to tell yet) */
+	snprintf(e->reason, sizeof e->reason, "%s", e->shown == PROTOBUF_C_GRPC_HEALTH_NOT_SERVING ? "set by the program" : "");
 	return h;
 }
 
@@ -443,6 +703,10 @@ protobuf_c_grpc_health_free(ProtobufCGrpcHealth *health)
 	for (e = health->entries; e != NULL; e = e->next) {
 		Watcher *w;
 
+		if (e->probe != NULL) {
+			probe_free(e->probe);
+			e->probe = NULL;
+		}
 		for (w = e->watchers; w != NULL; w = w->next) {
 			w->health = NULL;
 			w->entry = NULL;

@@ -1,10 +1,10 @@
 # Health
 
-**Status:** the table is implemented, in the separate library `protobuf-c-grpc-health`
+**Status:** the table and the probe are implemented, in the separate library `protobuf-c-grpc-health`
 (`protobuf-c-grpc-health.h`, `t/health.c`; for now with protobuf-c 1.5.3, like the service-config one): `Check` and
 `Watch` answer from a table of names and statuses that the program keeps with `set_status()`, the server's
 graceful shutdown says `NOT_SERVING` for all of it before the first GOAWAY, and the program may be told of every
-change. **Still design**, below: the probe, the recent calls, and the events and gauges. See [TODO.md](TODO.md), item 4.
+change. **Still design**, below: the recent calls, and the events and gauges. See [TODO.md](TODO.md), item 4.
 
     ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);   /* "" starts as NOT_SERVING */
     protobuf_c_grpc_health_attach(health, server, NULL);               /* the server answers Health from it */
@@ -76,30 +76,37 @@ job**, tested the way the job uses them.
 
 ## The probe
 
-The program supplies an **asynchronous** function:
+**Implemented** (`protobuf_c_grpc_health_set_probe()`, `t/health.c`). The program supplies an **asynchronous** function, which is
+given the *run* that it is to answer:
 
     void probe(ProtobufCGrpcHealth *health, const char *service,
-               ProtobufCGrpcHealthProbeDone done, void *probe_data);
+               ProtobufCGrpcHealthProbeRun *run, void *probe_data);
 
-and calls `done(health, service, ok, reason)` when it knows (on the loop's
-thread, from anywhere on the loop). It does not return a value, because a check
-that waits on a socket must not block the loop, and a check that hangs must not
-hang the server.
+and tells how it went with `protobuf_c_grpc_health_probe_done(run, ok, reason)`, once, whenever it knows (before `probe`
+returns, or later, on the loop's thread). It does not return a value, because a check that waits on a socket must not block the loop,
+and a check that hangs must not hang the server.
 
-* **At most one probe is outstanding for a service.** The next one is
-  scheduled `probe_interval_ms` after the last one *finished* (or timed out), so
-  probes never pile up behind a slow dependency.
-* **A probe that does not finish is a failure.** After `probe_timeout_ms`
-  the probe counts as failed ("probe timed out") and the next is scheduled. If
-  `done` arrives later, it is ignored (it is not a success, and not a second
-  failure). The probe's `probe_data` is yours to free in that case: the library
-  tells you with the `abandoned` callback, if you set one.
-* **Flap control.** It takes `failures_to_unhealthy` failures in a row to go
-  `NOT_SERVING` (default 2) and `successes_to_healthy` in a row to go back
-  (default 2), so one dropped packet changes nothing, and a server that is
-  half-working does not alternate for every probe.
-* **A slow success is a success.** Latency is yours to judge: make the probe
-  say `ok = false` when the answer took too long to be useful.
+    ProtobufCGrpcHealthProbeOptions po = PROTOBUF_C_GRPC_HEALTH_PROBE_OPTIONS_INIT;
+    po.probe = check_database;
+    po.interval_ms = 5000;            /* the defaults: 5 s between runs, a run may take 2 s, 2 failures to go and 2 successes to return */
+    protobuf_c_grpc_health_set_probe(health, "example.Greeter", &po);
+
+* **At most one run is outstanding for a service.** The next one is started `interval_ms` after the last one *ended* (its outcome,
+  or its timeout), so runs never pile up behind a slow dependency. The first is at once, when the table is on a server.
+* **A run that does not finish is a failure.** After `timeout_ms` the run counts as failed ("probe timed out"), `abandoned` is
+  called (so that what `probe_data` held for it can be freed), and the next run is scheduled. If its `done` comes later, it is
+  ignored (it is not a success, and not a second failure): that is why `done` is given the run, and not the service, which could
+  not tell a late answer from the answer of the run that is under way. Call it once for every run all the same, as it frees the run.
+* **Flap control.** It takes `failures_to_unhealthy` failures in a row to go `NOT_SERVING` (default 2) and `successes_to_healthy`
+  in a row to go back (default 2), so one dropped packet changes nothing, and a server that is half-working does not alternate
+  for every probe. Until the service has worked once the **first success** is enough to begin.
+* **Before the first success the service is `NOT_SERVING`** ("waiting for the first probe"), and while the probe fails the reason
+  (`protobuf_c_grpc_health_get_reason()`, and what `changed` is told) is the probe's own words.
+* **With what the program says:** both must say `SERVING`. A service that has a probe and that the program has not set is `SERVING` as far
+  as the program goes, so the probe decides; for `""` set `initial_status` to `SERVING`, or the program's `NOT_SERVING` keeps it down.
+* **A slow success is a success.** Latency is yours to judge: make the probe say `ok = false` when the answer took too long to be useful.
+* **The probes stop when the server's shutdown begins** (and everything says `NOT_SERVING`); `protobuf_c_grpc_health_remove()` takes the
+  probe away with the name, and `set_probe(..., NULL)` takes only the probe.
 
 Defaults: interval 5 s, timeout 2 s (it should be well under the interval).
 Choose a timeout below the balancer's own health check timeout, or the balancer

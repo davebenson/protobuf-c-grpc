@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "protobuf-c-grpc/protobuf-c-grpc.h"
 #include "protobuf-c-grpc/protobuf-c-grpc-health.h"
@@ -346,6 +347,325 @@ test_table_freed_first(void)
 	puts("health: freeing the server and then the table with a stream open is clean ok");
 }
 
+/* ---- probes ---- */
+
+/* A probe that the test drives: it answers at once (sync), or keeps the run for the test to answer (async) */
+typedef struct {
+	bool sync;			/* answer at once with `sync_ok` */
+	bool sync_ok;
+	unsigned n_runs;		/* started */
+	unsigned n_abandoned;
+	unsigned outstanding;		/* started and not answered or given up */
+	unsigned max_outstanding;
+	int64_t started_ms[64];
+	ProtobufCGrpcHealthProbeRun *held;	/* the last run, when async */
+	const char *fail_reason;
+} TestProbe;
+
+static int64_t
+now_ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t) t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void
+test_probe_run(ProtobufCGrpcHealth *health, const char *service, ProtobufCGrpcHealthProbeRun *run, void *data)
+{
+	TestProbe *tp = data;
+
+	(void) health; (void) service;
+	if (tp->n_runs < 64)
+		tp->started_ms[tp->n_runs] = now_ms();
+	tp->n_runs++;
+	tp->outstanding++;
+	if (tp->outstanding > tp->max_outstanding)
+		tp->max_outstanding = tp->outstanding;
+	if (tp->sync) {
+		tp->outstanding--;
+		protobuf_c_grpc_health_probe_done(run, tp->sync_ok, tp->sync_ok ? NULL : tp->fail_reason);
+	} else {
+		tp->held = run;
+	}
+}
+
+static void
+test_probe_abandoned(ProtobufCGrpcHealth *health, const char *service, void *data)
+{
+	TestProbe *tp = data;
+
+	(void) health; (void) service;
+	tp->n_abandoned++;
+	tp->outstanding--;
+}
+
+/* the test answers the run that it holds */
+static void
+answer(TestProbe *tp, bool ok)
+{
+	ProtobufCGrpcHealthProbeRun *run = tp->held;
+
+	test_assert(run != NULL);
+	tp->held = NULL;
+	tp->outstanding--;
+	protobuf_c_grpc_health_probe_done(run, ok, ok ? NULL : "the disk is full");
+}
+
+static ProtobufCGrpcHealthProbeOptions
+probe_options(TestProbe *tp)
+{
+	ProtobufCGrpcHealthProbeOptions po = PROTOBUF_C_GRPC_HEALTH_PROBE_OPTIONS_INIT;
+
+	po.probe = test_probe_run;
+	po.probe_data = tp;
+	po.abandoned = test_probe_abandoned;
+	po.interval_ms = 60;
+	po.timeout_ms = 150;
+	return po;
+}
+
+/* a service whose probe decides: NOT_SERVING until the first success; then it takes two failures in a row to go, and two successes to
+ * come back; the reason says why */
+static void
+test_probe_flap(void)
+{
+	ProtobufCGrpcHealthProbeOptions po;
+	TestProbe tp;
+	ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);
+	ProtobufCGrpcServer *server;
+	ProtobufCGrpcClient *client;
+	ProtobufCAsyncSvc *svc;
+	Watched w;
+	Changes changes;
+	ProtobufCGrpcHealthOptions o = PROTOBUF_C_GRPC_HEALTH_OPTIONS_INIT;
+	unsigned port = test_free_port();
+
+	protobuf_c_grpc_health_free(health);
+	memset(&changes, 0, sizeof changes);
+	o.changed = on_changed;
+	o.changed_data = &changes;
+	health = protobuf_c_grpc_health_new(&o);
+	memset(&tp, 0, sizeof tp);
+	tp.sync = true;
+	tp.sync_ok = false;
+	tp.fail_reason = "the database does not answer";
+	po = probe_options(&tp);
+	/* set before the table is on a server: it begins when it is */
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Db", &po) == 0);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Db") == NOT_SERVING);
+	test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, "example.Db"), "waiting for the first probe") == 0);
+	spin(150);
+	test_assert(tp.n_runs == 0);		/* no I/O system yet */
+	server = start(health, port);
+	client = new_client(port);
+	svc = protobuf_c_grpc_client_add_service(client, &grpc__health__v1__health__svc_descriptor, NULL);
+	watch(svc, "example.Db", &w);
+	WAIT_FOR(w.n == 1, 3000);
+	test_assert(w.status[0] == NOT_SERVING);
+
+	/* it fails: still NOT_SERVING, and the reason is the probe's */
+	WAIT_FOR(tp.n_runs >= 2, 3000);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Db") == NOT_SERVING);
+	test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, "example.Db"), "the database does not answer") == 0);
+
+	/* the first success is enough to begin (it is the first) */
+	tp.sync_ok = true;
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Db") == SERVING, 3000);
+	WAIT_FOR(w.n == 2, 3000);
+	test_assert(w.status[1] == SERVING);
+	test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, "example.Db"), "") == 0);
+
+	/* one failure changes nothing: two in a row do */
+	tp.sync_ok = false;
+	tp.fail_reason = "slow";
+	{
+		unsigned runs = tp.n_runs;
+
+		WAIT_FOR(tp.n_runs >= runs + 1, 3000);
+		spin(10);
+		if (tp.n_runs == runs + 1)	/* only one failure so far */
+			test_assert(protobuf_c_grpc_health_get_status(health, "example.Db") == SERVING);
+	}
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Db") == NOT_SERVING, 3000);
+	WAIT_FOR(w.n == 3, 3000);
+	test_assert(w.status[2] == NOT_SERVING);
+	test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, "example.Db"), "slow") == 0);
+
+	/* and it takes two successes in a row to be trusted again: a success between two failures does not do it */
+	tp.sync_ok = true;
+	{
+		unsigned runs = tp.n_runs;
+
+		WAIT_FOR(tp.n_runs >= runs + 1, 3000);
+		tp.sync_ok = false;			/* the next fails: one success, then a failure */
+		WAIT_FOR(tp.n_runs >= runs + 2, 3000);
+		spin(10);
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.Db") == NOT_SERVING);
+	}
+	tp.sync_ok = true;
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Db") == SERVING, 3000);
+	WAIT_FOR(w.n == 4, 3000);
+	test_assert(w.status[3] == SERVING);
+	test_assert(tp.max_outstanding == 1);	/* never two at once */
+
+	/* told to the program, each with its why: it began waiting for the probe, the first success, the failures of the probe in its own
+	 * words, and the return */
+	test_assert(changes.n == 4);
+	test_assert(strcmp(changes.service[0], "example.Db") == 0 && changes.old_status[0] == UNKNOWN_SERVICE &&
+		    changes.new_status[0] == NOT_SERVING && strcmp(changes.reason[0], "waiting for the first probe") == 0);
+	test_assert(changes.old_status[1] == NOT_SERVING && changes.new_status[1] == SERVING &&
+		    strcmp(changes.reason[1], "probe passed") == 0);
+	test_assert(changes.old_status[2] == SERVING && changes.new_status[2] == NOT_SERVING &&
+		    strcmp(changes.reason[2], "slow") == 0);
+	test_assert(changes.old_status[3] == NOT_SERVING && changes.new_status[3] == SERVING);
+	protobuf_c_grpc_client_free(client);
+	spin(50);
+	protobuf_c_grpc_server_free(server);
+	spin(100);
+	protobuf_c_grpc_health_free(health);
+	puts("health: a probe decides: NOT_SERVING until it works, two failures to go and two successes to return, with the reason ok");
+}
+
+/* a probe that takes its time: one run at a time, the next only an interval after the end of the last; one that takes too long is a
+ * failure, and its late answer is ignored */
+static void
+test_probe_async(void)
+{
+	ProtobufCGrpcHealthProbeOptions po;
+	TestProbe tp;
+	ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);
+	ProtobufCGrpcServer *server;
+	unsigned port = test_free_port();
+	int64_t answered_at;
+
+	memset(&tp, 0, sizeof tp);
+	po = probe_options(&tp);
+	po.failures_to_unhealthy = 1;
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Slow", &po) == 0);
+	server = start(health, port);
+
+	WAIT_FOR(tp.held != NULL, 3000);
+	test_assert(tp.n_runs == 1 && protobuf_c_grpc_health_get_status(health, "example.Slow") == NOT_SERVING);
+	spin(80);				/* it has not answered yet, and no second run is started */
+	test_assert(tp.n_runs == 1);
+	answer(&tp, true);			/* now it works */
+	answered_at = now_ms();
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Slow") == SERVING);
+	WAIT_FOR(tp.held != NULL, 3000);
+	test_assert(tp.n_runs == 2);
+	test_assert(tp.started_ms[1] - answered_at >= 50);	/* an interval after the end of the last, not after its start */
+
+	/* too long: the timeout counts as a failure (1 is enough here), and the program is told that it is given up */
+	{
+		ProtobufCGrpcHealthProbeRun *late = tp.held;
+
+		WAIT_FOR(tp.n_abandoned == 1, 3000);
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.Slow") == NOT_SERVING);
+		test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, "example.Slow"), "probe timed out") == 0);
+		tp.held = NULL;
+		/* the next run is made; the late answer of the first is ignored: it does not make the service SERVING, nor count as the
+		 * answer of the run that is under way */
+		WAIT_FOR(tp.held != NULL && tp.n_runs == 3, 3000);
+		protobuf_c_grpc_health_probe_done(late, true, NULL);
+		spin(20);
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.Slow") == NOT_SERVING);
+		test_assert(tp.held != NULL);		/* the third is still waiting for its own answer */
+		answer(&tp, true);
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.Slow") == NOT_SERVING);	/* one success: two are wanted */
+		WAIT_FOR(tp.held != NULL && tp.n_runs == 4, 3000);
+		answer(&tp, true);
+		test_assert(protobuf_c_grpc_health_get_status(health, "example.Slow") == SERVING);
+	}
+	test_assert(tp.max_outstanding == 1);
+
+	/* the table is freed with a run under way: its answer, when it comes, is ignored (a sanitizer checks the rest) */
+	WAIT_FOR(tp.held != NULL, 3000);
+	{
+		ProtobufCGrpcHealthProbeRun *under_way = tp.held;
+
+		protobuf_c_grpc_server_free(server);
+		spin(100);
+		protobuf_c_grpc_health_free(health);
+		protobuf_c_grpc_health_probe_done(under_way, true, NULL);
+	}
+	spin(100);
+	puts("health: a slow probe runs one at a time, an interval after the last, a timeout is a failure, and a late answer is ignored ok");
+}
+
+/* a probe and what the program says: both must say SERVING; a shutdown stops the probes */
+static void
+test_probe_and_manual(void)
+{
+	ProtobufCGrpcHealthProbeOptions po;
+	TestProbe tp;
+	ProtobufCGrpcHealth *health = protobuf_c_grpc_health_new(NULL);
+	ProtobufCGrpcServer *server;
+	unsigned port = test_free_port();
+	unsigned runs;
+
+	memset(&tp, 0, sizeof tp);
+	tp.sync = true;
+	tp.sync_ok = true;
+	po = probe_options(&tp);
+	server = start(health, port);
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Both", &po) == 0);	/* set after: it begins at once */
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Both") == SERVING, 3000);
+
+	/* the program says no: NOT_SERVING though the probe is well */
+	test_assert(protobuf_c_grpc_health_set_status(health, "example.Both", NOT_SERVING) == 0);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Both") == NOT_SERVING);
+	test_assert(strcmp(protobuf_c_grpc_health_get_reason(health, "example.Both"), "set by the program") == 0);
+	spin(150);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Both") == NOT_SERVING);	/* a probe that passes does not undo it */
+	test_assert(protobuf_c_grpc_health_set_status(health, "example.Both", SERVING) == 0);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Both") == SERVING);
+
+	/* and the probe says no: setting SERVING does not override it */
+	tp.sync_ok = false;
+	tp.fail_reason = "no";
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Both") == NOT_SERVING, 3000);
+	test_assert(protobuf_c_grpc_health_set_status(health, "example.Both", SERVING) == 0);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Both") == NOT_SERVING);
+
+	/* the probe is taken away: what the program said is what counts */
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Both", NULL) == 0);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Both") == SERVING);
+	runs = tp.n_runs;
+	spin(200);
+	test_assert(tp.n_runs == runs);
+
+	/* a probe that is not usable is refused; a name that goes takes its probe with it */
+	po.probe = NULL;
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Bad", &po) == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	po = probe_options(&tp);
+	po.interval_ms = 0;
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Bad", &po) == PROTOBUF_C_ERROR_INVALID_ARGUMENT);
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Bad") == UNKNOWN_SERVICE);
+	tp.sync_ok = true;
+	po = probe_options(&tp);
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Gone", &po) == 0);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Gone") == SERVING, 3000);
+	protobuf_c_grpc_health_remove(health, "example.Gone");
+	runs = tp.n_runs;
+	spin(200);
+	test_assert(tp.n_runs == runs && protobuf_c_grpc_health_get_status(health, "example.Gone") == UNKNOWN_SERVICE);
+
+	/* a shutdown stops the probes: no more runs, and everything says NOT_SERVING */
+	test_assert(protobuf_c_grpc_health_set_probe(health, "example.Both", &po) == 0);
+	WAIT_FOR(protobuf_c_grpc_health_get_status(health, "example.Both") == SERVING, 3000);
+	protobuf_c_grpc_server_shutdown(server, 300, NULL, NULL);
+	runs = tp.n_runs;
+	test_assert(protobuf_c_grpc_health_get_status(health, "example.Both") == NOT_SERVING);
+	spin(300);
+	test_assert(tp.n_runs == runs);
+	protobuf_c_grpc_server_free(server);
+	spin(100);
+	protobuf_c_grpc_health_free(health);
+	puts("health: a probe and the program both have to say SERVING, a name that goes takes its probe, and a shutdown stops the probes ok");
+}
+
 int
 main(void)
 {
@@ -356,5 +676,8 @@ main(void)
 	test_watch();
 	test_shutdown();
 	test_table_freed_first();
+	test_probe_flap();
+	test_probe_async();
+	test_probe_and_manual();
 	return 0;
 }

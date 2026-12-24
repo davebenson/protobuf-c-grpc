@@ -254,7 +254,8 @@ code is refined and measured again. In the order of work agreed (December 2026):
    - [x] **The table**: `protobuf-c-grpc-health` (`t/health.c`): `Check`/`Watch` over names the program sets, `NOT_SERVING` for
      all of it when the server's graceful shutdown begins (a server shutdown hook), a `changed` callback. Protobuf-c 1.5.3 only
      for now (its generated code is not checked against 1.5.2: ungate when the Linux host has run it).
-   - [ ] **The probe** (asynchronous, one outstanding per service, a timeout is a failure, flap control).
+   - [x] **The probe** (`protobuf_c_grpc_health_set_probe()`): asynchronous, one outstanding per service, a timeout is a failure and a late
+     answer is ignored, flap control, the first success is enough to begin; stops at the shutdown.
    - [ ] **The recent calls** (opt-in): the server's failures over a window, calls that do not finish; hysteresis; on the
      figures of `protobuf_c_grpc_server_get_load()`.
    - [ ] `health` events and gauges.
